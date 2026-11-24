@@ -49,6 +49,7 @@ Hypothesis (yours): the Spark has plenty of compute but little bandwidth, so spe
 deeper-but-shared network, which costs compute at train time and extra serial steps at decode.
 
 Status: **partially verified, needs care.**
+- Official: 273 GB/s (128 GB LPDDR5X, 256-bit). See findings.md §1.
 - Measured CPU-side streaming bandwidth on this box: ~35 GB/s read, ~52 GB/s (2r+1w), ~41 GB/s copy.
   This is the CPU's view; the GPU path may differ, so it bounds decode speed only loosely.
 - The argument is plausible but the *arithmetic intensity* matters. Looped layers help if you are
@@ -56,8 +57,11 @@ Status: **partially verified, needs care.**
   **worse**, not better. This needs measurement, not assumption: tokens/sec for R=1,2,3,4 at matched
   parameter count, at realistic batch sizes (roleplay is usually batch 1!).
 
-- Note: batch-1 decoding is latency-bound, not throughput-bound. The bandwidth saving from sharing
-  weights benefits *throughput* workloads more than interactive single-stream roleplay.
+- **Correction (see findings.md §5): at batch 1 looping is bytes-neutral.** Dense D params read
+  once costs the same bytes as L unique params read R times when D = L*R. So loops do not save
+  decode bandwidth at batch 1. What they buy is **depth at equal weight bytes** -- more serial
+  steps at constant decode cost. That is a capacity argument, and it is the correct one to make.
+- Latency is explicitly NOT a constraint for this project. The binding resource is weight bytes.
 
 ## What the evidence does NOT support (keeping ourselves honest)
 
