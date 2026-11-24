@@ -8,3 +8,9 @@ data/*.npy
 data/*.bin
 *.safetensors
 *.pt
+
+# private corpora: novels, preference data, transcripts
+data/private/
+data/raw/
+data/processed/
+experiments/*/runs/
