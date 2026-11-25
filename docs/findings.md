@@ -1150,3 +1150,67 @@ comparison point if Qwen4 ships in that shape — a v5+ question, not a v4 one.
 **Decision:** v4 donates from `Qwen3.5-0.8B`, the smallest member of the *same* `qwen3_5`
 family as the 27B (identical 3:1 linear/full pattern, identical 248k vocab). The retrofit
 recipe proven there carries up; a recipe on Flash-Next would not carry to the 27B.
+
+---
+
+## 11. Gemma 4 as a donor family — better fit than Qwen in three ways, with one hard limit
+
+User suggestion. Checked the whole line (all **ungated**, unlike Gemma 2/3 and Qwen 3.8).
+
+| model | d | layers | heads / kv | pattern | params | bf16 | **train (16 B/p)** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| **Gemma-4-E2B** | 1536 | 35 | 8 / 1 | 5 sliding : 1 full | ~3.9B | 7 GiB | **58 GiB — fits** |
+| Gemma-4-E4B | 2560 | 42 | 8 / 2 | same | ~8.2B | 15 GiB | 122 GiB — inference only |
+| Gemma-4-12B | 3840 | 48 | 16 / 8 | same | ~13B | 24 GiB | 194 GiB — inference only |
+| Gemma-4-26B-A4B | 2816 | 30 | 16 / 8 | same, **MoE** (128 experts) | ~26B | 48 GiB | 387 GiB — inference only |
+| Gemma-4-31B | 5376 | 60 | 32 / 16 | same | ~34B | 63 GiB | 507 GiB — inference only |
+
+All five share vocab **262,144**, `head_dim` 256, and the **same 5:1 sliding/full pattern**
+— so, like the Qwen3.5 line, a recipe proven on the smallest member carries up.
+
+### Why Gemma 4 fits us better than Qwen
+
+1. **The outer stages already exist.** H-Net's design is *local stages + a global inner
+   net*. Gemma 4 is literally that: 5 of every 6 layers are **sliding-window attention**
+   (window 512 at E2B, 1024 above), 1 in 6 is full. The natural looped unit is a 6-layer
+   period, and a retrofit would loop *the same local/global mix the model was trained with*.
+   Our windowed-attention stand-in becomes the donor's own architecture.
+2. **E2B is trainable on this box.** 58 GiB for full continued training — the thing the
+   retrofit needs and that **no Qwen3.8 model allows**. Qwen3.5-0.8B is the only other
+   option, and it is 5× smaller.
+3. **Multimodal with a larger vocab.** E2B ships vision + audio towers (262k vocab). The
+   vision plan has a tower already present.
+
+### The one hard limit: time, not memory
+
+Extrapolating our measured 80 KB/s at 75M by 1/params gives E2B ≈ 1.5 KB/s → **587 days** at
+20 B/param. **This extrapolation is 50× outside its measured range and is almost certainly
+far too pessimistic** — a 4B model's throughput is dominated by matmul efficiency, not the
+small-model overheads we measured. But I have no measurement at that scale, so the honest
+statement is: **E2B fits in memory; its wall-clock is unknown until measured.** That
+measurement (a few hundred steps) is the first thing to do before committing to it.
+
+A retrofit needs far less than 20 B/param — continued training, not pretraining — so the
+relevant budget is maybe 1–2 B/param. Still unknown until measured.
+
+### The decision this sets up
+
+| | Qwen3.5-0.8B | Gemma-4-E2B |
+| --- | --- | --- |
+| params | 0.75B | ~3.9B |
+| memory for full training | ~12 GiB | **58 GiB — fits** |
+| outer stage family | gated DeltaNet (linear) | **sliding-window attention — H-Net's own design** |
+| vocab | 248k | 262k |
+| same-family 27B+ target | Qwen3.8-27B (`qwen3_5`) | Gemma-4-31B |
+| wall-clock on this box | hours (measured) | **unknown** |
+
+**My position:** Gemma-4-E2B is the better *architectural* donor — its sliding/full mix is
+what H-Net's hierarchy is made of, and it is 5× larger with room to train. Qwen3.5-0.8B
+remains the better *first* donor because its cost is known. **Do 0.8B first to prove the
+recipe in hours, then move to E2B once throughput at 4B is measured.** If E2B turns out to
+run at even 10 KB/s, a 1 B/param retrofit is ~4 days and it becomes the main line.
+
+### Not suitable
+
+- **26B-A4B** is MoE (128 experts) — same looping-MoE problem as Qwen Flash-Next (§10).
+- **E4B / 12B / 31B** do not fit for training. 31B is the scale-up destination, not a donor.
