@@ -373,3 +373,45 @@ The fast `causal_conv1d` kernel asserts `x.is_cuda()`. The first "mixed dtype" e
 CPU fallback path, not a model bug. **Smoke-test the stack on CUDA**, which is where training
 runs anyway. The fp32 exactness test (§11) still runs on CPU because it bypasses the kernels
 via the reference path — which is why it passed there.
+
+---
+
+## 13. Measured cost of the two arms — and a change to what the twin is for
+
+At the spec configuration (R=4 over 4 periods, `loop=[8,24)`, 16,384 tokens/step):
+
+| arm | step time | torch peak | host | 2,000 steps |
+| --- | --- | --- | --- | --- |
+| **byte-first** | **4.7 s** (1.18 s × 4 accum) | 72 GiB | 25 GiB | **2.6 h** |
+| **token twin** | **23.6 s** | 72 GiB | **83 GiB** | **13 h** |
+
+Smaller micro-batches fit in memory (bs1×ga16 → 31 GiB host) but do not help: ~22 s/step is
+compute, not memory. With only 2 looped periods the twin is still 16 s — the loop is most
+of the cost.
+
+**Why the twin is 5× slower than the thing it controls:** the byte arm runs the donor stack
+over ~50 compressed chunks per 1024 bytes; the twin runs it over the full 1024 tokens, four
+times. This is the H-Net compute argument (findings.md §"4× faster") appearing *inside the
+control arm*. The twin is paying full price for a fixed tokenizer; the byte arm is not.
+
+### Also: `loop=[8,24)` leaves no unique exit
+
+0.8B has only 6 periods. `loop_start=8` + 4 periods consumes all 16 remaining layers, so
+the spec's "one period each as a unique entry and exit" is not satisfiable at this scale with
+R=4 over 4 periods. Options: loop 3 periods (12 layers) and keep periods 5–6 as the exit, or
+accept no exit at R=4. **Chosen: loop 3 periods, keep one as the exit** — it matches the
+spec's design and costs 25% less.
+
+### The twin's role, restated
+
+The spec said the twin is "a cheap control run in parallel". At 13 h for 2,000 steps it is
+not cheap, and at 83 GiB host it cannot run in parallel with anything. So:
+
+- the twin runs **after** the byte arm, not alongside it;
+- it runs at **fewer steps** (500) — enough to answer the spec's §5 question ("does the
+  chunker cost anything vs a fixed tokenizer?") because that question is about the *gap*
+  at matched steps, not the end of a long run;
+- the byte arm is the primary run and the one that gets the full 2,000 steps.
+
+This does not weaken the control. The pre-committed rule compares the arms **at matched
+steps on recall**, and 500 matched steps is enough to see a chunker that is broken.
