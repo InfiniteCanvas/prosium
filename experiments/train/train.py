@@ -192,6 +192,16 @@ def main():
         tcfg.out_dir = args.out or "runs/smoke"
         args.d_model, args.n_blocks, args.n_loops, args.n_heads = 128, 2, 2, 4
 
+    # Same rule as train_hnet2.py: a router's chunk rate is a batch statistic, and on a
+    # tiny corpus it measures corpus composition rather than model behaviour. Refuse
+    # rather than warn - see AGENTS.md, "Smoke tests: never use a tiny corpus".
+    if not args.smoke and tcfg.max_corpus_bytes < 300_000_000:
+        sys.exit(
+            f"refusing to run with --max-corpus-bytes {tcfg.max_corpus_bytes:,}: "
+            f"minimum is 300,000,000 (300 MB).\n"
+            "Shorten the run with fewer steps, not with less data."
+        )
+
     mcfg = ModelConfig(
         d_model=args.d_model,
         n_blocks=args.n_blocks,
