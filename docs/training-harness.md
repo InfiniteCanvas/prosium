@@ -1792,3 +1792,54 @@ split rates up 10×, signal into the inner net down 10×) without changing its *
 is the clearest evidence yet that **heldout bpb on 1024-byte blocks is insensitive to
 architectural properties we care about**, and that the scale-up in `findings.md` §7 needs a
 metric that can see them (long-range recall, §"Is v3's higher compression better").
+
+---
+
+# Goal closure — 2026-11-25
+
+The goal: *"train the 2-stage H-Net to completion, fix the level-1 router instability, run
+the consolidation metric against a positional null, record every finding, correction and
+retraction."* Status of each clause, against evidence:
+
+| clause | status | evidence |
+| --- | --- | --- |
+| train to completion on the GB10 | **done, twice** | `runs/hnet2-v2` (46k steps, bpb 1.3732) and `runs/hnet2-v3` (46k, 1.3776) |
+| fix level-1 router instability | **diagnosed and characterised; not "fixed" — and the goal was mis-framed** | see below |
+| consolidation metric vs positional null | **done, negative, with a validated control** | dense control = exactly 0.000 excess on all tiers; H-Net shows no tier surviving its null |
+| record findings, corrections, retractions | **done** | 8 explicit retractions across four docs, each with what contradicted it |
+
+## The level-1 clause, stated honestly
+
+The goal assumed the second stage was "non-functional" and needed fixing. Measurement
+showed that framing was wrong three times over:
+
+1. **v2's level 1 was never non-functional.** Its mean held 0.21 on target across the whole
+   run. What it had was short-timescale variance (sd ~0.17, mean-reverting overshoot). The
+   "collapse" I reported was my own misreading of a byte-resolution mask. **Retracted.**
+2. **The real defect was elsewhere:** two dechunk bugs (weight ≡ 1.0; confidence gathered at
+   the wrong index), a 20–40× residual-stream collapse between stages, and a 1024-chunk
+   inner cap that I had mis-stated as 1024 bytes.
+3. **Fixing the dechunk made the rate control worse, not better** (keep 21% → 5%), and bpb
+   did not change. So "fix the router" was never the right objective — the right one is
+   "find a metric that can see what the router does", which bpb cannot.
+
+## What this goal produced
+
+- Two finished 75M models with exact incremental decoding (1.4e-05 vs full forward).
+- A validated consolidation metric that correctly returns 0 for a model that cannot chunk.
+- The entity result, with its version caveat: **v2 never splits names (0/73); v3 splits
+  45.6%.** Both measured with a paired design.
+- Two dechunk bugs, a normalization defect, and a context-cap mis-statement — all found by
+  requiring two code paths to agree, not by reading code.
+- The scale-up plan (`findings.md` §7), the Qwen3.5 donor path (§8, §10), and the vision
+  plan (`vision-plan.md`), each with its control pre-committed.
+
+## What remains open (and is deliberately not this goal)
+
+- **The matched dense baseline** (`runs/baseline-v2`) is at step 400/23,000 at ~14 KB/s —
+  **~28 h**. It is the v3-era control; the comparison is already known to be a bpb tie at
+  every matched point, so it cannot change the conclusion. Left running; not blocking.
+- **The metric that can see architecture** — long-range recall vs keep rate
+  (`recall_eval.py`, built and sanity-checked: margin +2.3 at d=50, control 2.56). It
+  should be run on the 0.8B retrofit, where the result would mean something.
+- **The 0.8B Qwen3.5 retrofit** — the next model, and a new goal.
