@@ -1018,3 +1018,83 @@ inner net) rather than a construction error — which is consistent with the dec
 history, and is the thing a stage-boundary norm would prevent.
 
 `scale_trace` now runs at every eval and prints `scale[s0=… inner_in=… inner_out=…]`.
+
+---
+
+## 10. The 27B target: what it actually is, and what this box can do
+
+User direction: work toward **Qwen3.8-27B** as the pretrained donor for the final version,
+with the caveat that Qwen4-27B may exist by then.
+
+### The donor is not the model we were planning around
+
+Verified from its config (`Qwen/Qwen3.8-27B`, `Qwen3_5ForConditionalGeneration`):
+
+| | |
+| --- | --- |
+| type | **multimodal** — ships a 27-layer vision tower (d=1152, the SigLIP width already tested in §6) |
+| text hidden | d=5120, 64 layers, vocab 248,320 |
+| attention | **hybrid**: 48 `linear_attention` (gated DeltaNet) + 16 `full_attention`, pattern 3:1 |
+| full attention | every 4th layer, GQA 24 q-heads / 4 kv-heads |
+| linear attention | 16 key-heads, 48 value-heads, head dim 128, conv kernel 4 |
+
+It is a **`qwen3_5` architecture**, not `qwen3`. The small bases I had been about to
+recommend (`Qwen3-0.6B-Base`, `Qwen3-4B-Base`: dense attention, SwiGLU) are a *different*
+architecture and are **not** a faithful small-scale stand-in.
+
+### Why the hybrid is good news for us specifically
+
+H-Net's reference implementation uses **Mamba-2** for its outer stages. We substituted
+windowed attention because `mamba-ssm` / `causal-conv1d` would not build on aarch64 +
+CUDA 13 + sm_121a (`hnet-2stage.md`, "documented deviation"). Qwen3.8 ships a **working,
+pretrained linear-attention implementation** in 48 of its 64 layers. Retrofitting onto it
+would, for the first time, give us the reference's *actual* outer-stage family rather than
+our stand-in. That removes the biggest "results are not comparable to the paper" caveat
+the project has carried.
+
+It also means the loop should wrap a **mix** of linear and full-attention layers — a
+4-layer period (3 linear + 1 full) is the natural looped unit, so R passes reuse a complete
+attention pattern. Looping only the full-attention layers would break the 3:1 rhythm.
+
+### What this box can and cannot do with 27B
+
+| approach | memory | verdict |
+| --- | --- | --- |
+| full continued training (what the retrofit needs) | **~432 GiB** | **3.5× the 121.6 GiB box** |
+| bf16 + 8-bit Adam, no fp32 master | 162 GiB | does not fit |
+| **LoRA on a frozen 27B** | 55 GiB | fits — and is the wrong design |
+
+Time at 27B, extrapolated from the measured 80 KB/s at 75M (throughput ~1/params): 20
+B/param is 540 GB ≈ **77 years**. The figure is absurd on purpose: 27B is not a larger
+version of our run, it is a different machine.
+
+**The LoRA trap.** It fits, and it would freeze the inner net — so the routers would be the
+only thing training and the linear/attention blocks would never adapt to chunk inputs. That
+is the "frozen boundaries" design Cartesia measured as worse, and the exact thing the
+retrofit was meant to avoid. **Do not take it.**
+
+### The honest ladder
+
+The *recipe* — loop a complete attention period, add routers, norm every stage boundary,
+continue-train the whole model — is identical at 75M and 27B. So it should be proven where
+it is cheap:
+
+| stage | donor | params | training cost | answers |
+| --- | --- | --- | --- | --- |
+| **now** | a small **hybrid** base, if one exists at ~0.5–1B | ~0.5–1B | days | does the retrofit transfer, and do linear layers accept chunk inputs? |
+| next | the smallest `qwen3_5` family member | 2–4B | weeks | does it hold at scale, on the *same* architecture? |
+| final | Qwen3.8-27B (or Qwen4-27B) | 27B | **needs a different machine** | the product |
+
+**Open item:** find the smallest `qwen3_5`-architecture model. `Qwen3.5-4B-Base` exists and
+is in the same family; whether a 0.5–1B `qwen3_5` exists is not yet checked. A `qwen3`
+small base would answer the *generic* retrofit question but not the hybrid-specific one.
+
+### On "it might not matter because pretrained"
+
+Partly right, and worth being precise. The donor fixes the **inner net's** scale: its blocks
+arrive with RMSNorm pre-norm and a learned expectation of a unit-scale residual stream. It
+does **not** fix the boundaries around it. The collapse in §9 happens in `proj_in` /
+`proj_out` — the projections **we** build to connect our chunker to the inner net. Those
+stay ours, stay unnormalized, and will silence a Qwen block expecting unit input just as
+effectively as they silenced ours. **The stage-boundary norm stays on the list for every
+version; the donor only removes the inner blocks from that list.**
