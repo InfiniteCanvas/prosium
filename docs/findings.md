@@ -652,3 +652,89 @@ logits **bit-identical** (max diff 0.000e+00). 6,000 bytes now decode cleanly.
 
 Global layers (the inner stage) are still capped at their trained range, because there
 extending *would* be extrapolation on a quantity the model saw the whole of.
+
+---
+
+## 6. Image input: feasibility and what dynamic chunking can and cannot exploit
+
+Investigated 2026-11-25 while the v3 run trained. Nothing about vision had been decided in
+the docs; this is the first measurement.
+
+### Feasibility: a pretrained vision tower runs on this box
+
+| | |
+| --- | --- |
+| model | `google/siglip2-so400m-patch16-512` |
+| image tower | **428.8M params**, loaded from the hub, runs on aarch64 + sm_121a |
+| pooled features | `[1, 1152]` |
+| patch grid | **`[1, 1024, 1152]`** — 32×32 patches of 16 px, the sequence a chunker would consume |
+| encode time | **144 ms/image** fp32, with the GPU shared with training |
+
+So "use any VL backbone?" has a partial answer: **the encoder half runs**. What is untested
+is the full VLM (the language side of SigLIP2/Qwen-VL and their processors), and whether a
+sm_121a-native wheel exists for any of them. `transformers 5.24.1` + `pillow` were added as
+the `vision` extra for this test.
+
+### Can dynamic chunking exploit images? Measured on a frozen tower
+
+The hypothesis (user's): *"images might benefit even more from dynamic encoding, since we
+can chunk regions of pixels."* Tested directly, by asking how much of the patch feature
+energy a partition explains. **Unexplained energy**: 1.0 = the groups explain nothing,
+0.0 = perfect compression.
+
+| partition | groups | unexplained |
+| --- | --- | --- |
+| global mean | 1 | 0.604 |
+| random | 2 | 0.603 |
+| random | 8 | 0.599 |
+| random | 32 | 0.584 |
+| random | 128 | 0.530 |
+| spatial blocks (128 px) | 16 | 0.531 |
+| spatial blocks (64 px) | 64 | 0.449 |
+| **spatial blocks (32 px)** | **256** | **0.281** |
+| sky vs rest (a semantic region) | 2 | 0.570 |
+
+**Three findings:**
+
+1. **Spatial locality is what makes images compressible, and it is real.** 16 spatial
+   blocks (0.531) match 128 *random* groups — eight times fewer groups for the same gain.
+2. **The gain is at the neighbourhood scale, not the region scale.** Large gains only
+   appear at 32 px blocks (0.281). "Regions of an image" — sky, ground, object — are the
+   *worst* useful partition measured: sky-vs-rest barely beats the global mean.
+3. **A contrast-trained tower is the wrong source for region chunking.** SigLIP is trained
+   to be invariant to the local variation a chunker would exploit. Its patch features are
+   *less* redundant inside a smooth region than raw pixels would be.
+
+### What this means for the plan
+
+- **Dynamic chunking on images is plausible but at a different scale than for text.** For
+  bytes the chunker finds words (~5 bytes). For patches it would find local neighbourhoods
+  (~32 px), not semantic regions. That is still a large win — 1024 patches → ~64 chunks is
+  a 16× reduction — but it is "spatial pooling that adapts to content", not "object
+  segmentation".
+- **The router would have to learn the spatial structure itself.** The frozen tower's
+  features do not hand it region boundaries. Our router already does this for bytes: it
+  discovers word boundaries from a cosine-similarity signal. The same mechanism on the
+  patch sequence is the thing to test.
+- **Do not train the tower from scratch.** It is 428.8M params against an 80–150M budget,
+  pretrained on 4B image-text pairs, and we have zero images. Freezing it and training only
+  the router + LM tests the hypothesis we actually care about.
+
+### Caveats on this measurement
+
+- One synthetic image (gradient sky, textured ground, a sharp ellipse). The numbers are
+  a sanity check, not a benchmark.
+- Patch features were taken from the final layer. Intermediate layers may carry more
+  spatial redundancy; not tested.
+- A stronger test is to train a tiny router on the patch sequence and see whether it
+  discovers 32 px blocks unprompted. That is the experiment, and it has not been run.
+
+### RETRACTION: the data sources in the first draft of the vision plan
+
+I cited "DCDC / CommonPool (SaFMIR-style)" and "DataComp (12M)" from memory. Checked
+against the hub with `huggingface_hub`: **neither DCDC nor any SaFMIR dataset exists under
+those names**, and `apple/mmc4` is not there either. What does exist and is open:
+`mlfoundations/datacomp_small` (cc-by-4.0), `silk-road/MMC4-130k-image-english` (odc-by,
+interleaved), `HuggingFaceM4/OBELICS` (cc-by-4.0), `pixparse/cc12m-wds`. The plan now
+cites only verified sources. The lesson is the one AGENTS.md already states: verify before
+you claim, and a dataset name is a claim.

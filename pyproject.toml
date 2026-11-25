@@ -14,7 +14,14 @@ dependencies = [
 
 [project.optional-dependencies]
 # data collection only; training does not need these
-collect = ["pyarrow>=16", "transformers>=4.40"]
+collect = [
+    "pyarrow>=16",
+    "transformers>=4.40",
+]
+vision = [
+    "pillow>=10",
+    "transformers>=4.53",
+]
 
 [tool.uv]
 # uv would otherwise prefer PyPI's cu130 wheel
