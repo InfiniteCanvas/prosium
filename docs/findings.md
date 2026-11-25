@@ -1297,3 +1297,13 @@ leftovers remain in `~/.cache/huggingface.ssd.bak/` and need `sudo rm -rf` to re
 
 **Drive is 91% full (94 GB free)** after the move. Both donors now live there:
 E2B 9.6 GB, Qwen3.5-0.8B 1.7 GB. A 27B in bf16 (~55 GB) would not fit alongside them.
+
+### Correction to §12: the E2B throughput was measured on fallback kernels
+
+§12's 1.1 Ktok/s for Gemma-4-E2B was measured while `causal_conv1d` and
+`flash-linear-attention` were **not installed** and transformers was using its reference
+PyTorch implementations ("correct but much slower"). On the 0.8B donor the native Triton
+kernels are **2.4× faster** (1.48 → 3.50 Ktok/s). The E2B number is therefore pessimistic by
+an unknown factor and the "6 days at 0.5 B/param" budget must be re-measured, not quoted.
+This is the second time a throughput figure for this box was wrong in the pessimistic
+direction; the lesson is the same as AGENTS.md states — measure, then claim.

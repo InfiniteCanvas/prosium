@@ -284,3 +284,51 @@ bytes → stage0 → stage1 → RMSNorm(g≈0.02) → proj_in → d=1024
 
 Every boundary now has a norm with an **initialised, not unit, gain**, and every one of
 those gains appears in `scale_trace`.
+
+---
+
+## 11. Step 1 — exactness test: PASS (2026-11-25)
+
+`experiments/train/retro.py::exactness_test` on `Qwen/Qwen3.5-0.8B`, 64 tokens, fp32:
+
+| check | max abs diff |
+| --- | --- |
+| rotary embeddings (ours vs stock) | **0.0** |
+| every transferred layer, layer by layer | **0.0** |
+| final norm + tied head → logits | **0.0** |
+| full stack (R=1, zero gates) vs stock with its looped period removed | **0.0** |
+
+Bit-exact. The converter is correct: weights, mrope plumbing, the `[B,T]` conv positions,
+the kept final norm, and the tied head all transfer. With `n_loops=1` and zero gates,
+`m + 0·(out − h_in) = m`, so the loop is an exact skip — which is the intended identity-at-init
+and is what the last row verifies.
+
+### A finding from the run: the linear-attention kernels are falling back
+
+```
+`causal_conv1d_fn` is falling back to its reference PyTorch implementation because
+`causal_conv1d` is not installed. This is correct but much slower.
+`chunk_gated_delta_rule` is falling back to its reference PyTorch implementation because
+`flash-linear-attention` is not installed. This is correct but much slower.
+```
+
+**Correct, but slow** — and this is the same family of kernels (`causal_conv1d`) that would
+not build for Mamba-ssm.
+
+**Resolved: both install and run natively on the GB10.** `flash-linear-attention 0.6.0` is
+Triton-based (no CUDA compile), and `causal-conv1d 1.7.0` ships an aarch64 wheel. Both
+verified on `sm_121a` in bf16: `chunk_gated_delta_rule` and `causal_conv1d_fn` run. Now
+default dependencies in `pyproject.toml`.
+
+| Qwen3.5-0.8B, bs4×1024, bf16 + AdamW | Ktok/s |
+| --- | --- |
+| reference PyTorch fallback | 1.48 |
+| **native Triton kernels** | **3.50 — 2.4× faster** |
+
+Consequences: (1) v4's cost basis is 3.5 Ktok/s, not 1.5. (2) **The E2B measurement in
+findings.md §12 (1.1 Ktok/s) was taken with the fallback** and is therefore pessimistic by an
+unknown factor — re-measure before quoting a 6-day budget. (3) The Mamba-ssm build problem
+that forced windowed-attention as a stand-in for the reference H-Net's outer stages was a
+*packaging* problem, not an architectural one: the same kernels exist as Triton and install
+cleanly. (The distribution imports as `fla`, not `flash_linear_attention` — note for future
+checks.)
