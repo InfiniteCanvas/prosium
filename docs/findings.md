@@ -922,3 +922,99 @@ If the inner net comes from Pythia, the **dense control** for the same experimen
 "Pythia-160M continued on our data with its own tokenizer removed and byte-level input
 added" — which is itself a retrofit. That comparison is cleaner than the v3-era one and
 costs the same as the looped arm.
+
+---
+
+## 9. Normalization: we have none between stages, and the residual stream collapses
+
+Raised by the user ("how are we normalizing, actually?"). The honest answer was: not
+deliberately. Measured on both finished checkpoints.
+
+### What the code does
+
+| location | norm | status |
+| --- | --- | --- |
+| inside every block | pre-LayerNorm on attn and on FFN | correct, standard |
+| **`proj_in` / `proj_out` between stages** | **none** — bare `nn.Linear` | **the defect** |
+| `chunk()` / `dechunk()` | none | — |
+| router input | none (reference design: identity init, no input norm) | — |
+| before the head | LayerNorm | correct |
+
+The in-block norms are fine. The problem is **between** stages: nothing renormalizes the
+stream when it changes width, so each projection is free to rescale it, and the model used
+that freedom to shrink it.
+
+### The measurement — residual-stream RMS norm at each point (1024 bytes, real text)
+
+| point | v2 (`w=1`) | v3 (`w=p`) |
+| --- | --- | --- |
+| token embedding | 0.06 | 0.06 |
+| after stage-0 encoder (d=256) | **1.25** | **1.18** |
+| stage-0 chunk | 1.15 | 1.13 |
+| → `proj_in` to d=384 | 0.69 | 0.27 |
+| after stage-1 encoder | 0.82 | 0.31 |
+| → `proj_in` to d=768 (inner net input) | **0.21** | **0.02** |
+| after the looped inner net | 0.07 | 0.02 |
+| → `proj_out` back to d=384 | **0.06** | **0.03** |
+
+**The signal that returns from the inner net to the byte stream is 20–40× smaller than
+the signal that entered stage 0.** v3 is 10× worse than v2 at the inner net's input.
+
+### What the inner net actually contributes (v3)
+
+| | |
+| --- | --- |
+| input to the inner net, RMS | 0.0220 |
+| output, RMS | 0.0218 |
+| **what it adds** | **0.0042 — 19% of its own input** |
+| per-token gate mean, loop 0 / loop 1 | 0.000288 / 0.000364 |
+| per-token gate max | 0.061 / 0.046 |
+
+### Three consequences that re-explain earlier findings
+
+1. **The looped inner net is 70% of the parameters and contributes almost nothing.** The
+   gates are ~3e-4, but that is not (only) the gates choosing to be conservative — their
+   *input* is already 50× smaller than the byte stream, so even fully open they would write
+   a signal the downstream stream would barely register. I earlier described GLM-5.4's
+   "first pass writes conservatively" as if our gates had learned the same division of
+   labour. **Retracted as an interpretation**: our gates are small because the signal is
+   small, which is a defect, not a learned policy.
+
+2. **The level-1 router's 5% keep is plausibly a symptom.** The router's `cos(h[t-1], h[t])`
+   is scale-invariant and survives, but it is computed on a representation the model has
+   learned to shrink. A router reading a collapsed stream has little to discriminate on.
+
+3. **The `w = p` dechunk fix cut the signal further.** `p ≈ 0.5` halves each chunk's
+   contribution versus `w = 1`, which is why v3's stream is smaller than v2's at every
+   point. The fix was correct — the forward and backward now agree — but it was made without
+   a norm to absorb the scale change, so it traded one inconsistency for a signal loss.
+
+### The fix, and the trap
+
+Add an RMSNorm after every `proj_in` and `proj_out` — the reference H-Net norms at the stage
+boundary (`hnet/models/hnet.py`). Also norm the chunk stream entering and leaving the inner
+net, so the looped blocks always see a unit-scale input regardless of what the routers do.
+
+**The trap:** inserting a norm into v2 or v3 changes their function — they learned those
+scales. So this is a **training-time change for v4**, not a patch. A cheap, informative
+first step is to measure *how much* inserting the norm hurts each finished checkpoint; if it
+hurts a lot, the models were leaning on the collapse, which is itself a finding.
+
+### Why this was not caught earlier
+
+Every check I ran on these models measured *correctness* — incremental vs full forward,
+RoPE relative position, dechunk forward/backward agreement. All of those pass on a model
+whose signal is 40× too small. **None of them measured magnitude.** A residual-stream scale
+trace costs nothing and would have shown this at step 1,000 of the first run. It belongs in
+the training log next to loss.
+
+### The collapse is learned, not inherited
+
+`scale_trace` at step 0 of a fresh run: `s0_enc=4.91, inner_in=6.23, inner_out=6.03` — the
+inner net receives **more** signal than stage 0 produces. By step 46,000 it receives 1.5% of
+it (0.021 vs 1.34). So the init is sound and training actively shrinks the inner path. That
+makes it an optimisation-path problem (the model found it could lower the loss by muting the
+inner net) rather than a construction error — which is consistent with the dechunk-weight
+history, and is the thing a stage-boundary norm would prevent.
+
+`scale_trace` now runs at every eval and prints `scale[s0=… inner_in=… inner_out=…]`.

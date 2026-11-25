@@ -219,9 +219,15 @@ def main():
                    # summarise the gates: mean per loop, not the full [loops, d] tensor
                    "gates": [round(float(v), 6) for v in
                              raw(model).inner_gate.detach().float().mean(dim=-1).cpu().tolist()]}
+            # residual-stream scale at each stage boundary (findings.md §9)
+            if ex is not None:
+                rec["scale"] = {k: round(v, 4) for k, v in raw(model).scale_trace(ex[:1]).items()}
             log_f.write(json.dumps(rec) + "\n"); log_f.flush()
             ho = f"heldout_bpb={ev['heldout_bpb']:.4f}" if ev else "heldout=NONE"
-            print(f"  EVAL step {step} {ho} gates={rec['gates']}", flush=True)
+            sc = rec.get("scale", {})
+            print(f"  EVAL step {step} {ho} gates={rec['gates']} "
+                  f"scale[s0={sc.get('s0_enc')} inner_in={sc.get('inner_in')} "
+                  f"inner_out={sc.get('inner_out')}]", flush=True)
 
         if (step + 1) % args.ckpt_every == 0 or stop["flag"] or step == args.steps - 1:
             ck = out / f"ckpt_{step+1:07d}.pt"

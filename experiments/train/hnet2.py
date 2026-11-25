@@ -329,6 +329,39 @@ class HNet2ByteLM(nn.Module):
         self.router_ios = [(p0, b0), (inner_io["p1"], inner_io["b1"])]
         return logits, loss
 
+    @torch.no_grad()
+    def scale_trace(self, idx):
+        """RMS norm of the residual stream at each stage boundary.
+
+        Costs one forward pass. Exists because a model whose signal collapses between
+        stages still passes every correctness check (incremental == full forward, RoPE
+        relative position, dechunk forward/backward). None of those measure *magnitude*.
+        The first two finished runs had a 20-40x collapse between stage 0 and the inner
+        net that nothing in the training log showed (findings.md §9).
+        """
+        x = self.tok_emb(idx)
+        out = {"emb": x.float().pow(2).mean().sqrt().item()}
+        h = x
+        for blk in self.stage0.enc:
+            h = blk(h)
+        out["s0_enc"] = h.float().pow(2).mean().sqrt().item()
+        _, b0 = self.stage0.router(h)
+        z, _, _ = chunk(h, b0)
+        zp = self.stage0.proj_in(z + self.stage0.residual_proj(z))
+        out["s1_in"] = zp.float().pow(2).mean().sqrt().item()
+        h1 = zp
+        for blk in self.stage1.enc:
+            h1 = blk(h1)
+        out["s1_enc"] = h1.float().pow(2).mean().sqrt().item()
+        _, b1 = self.stage1.router(h1)
+        w, _, _ = chunk(h1, b1)
+        wp = self.stage1.proj_in(w + self.stage1.residual_proj(w))
+        out["inner_in"] = wp.float().pow(2).mean().sqrt().item()
+        inner = self._inner(wp)
+        out["inner_out"] = inner.float().pow(2).mean().sqrt().item()
+        out["inner_delta"] = (inner - wp).float().pow(2).mean().sqrt().item()
+        return out
+
     def param_stage(self, name: str) -> int:
         """Which hierarchy stage a parameter belongs to (0 outer, 1 middle, 2 inner)."""
         if name.startswith("tok_emb") or name.startswith("stage0."):
