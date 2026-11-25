@@ -148,8 +148,18 @@ class RetroStack(nn.Module):
             self.proj_in = nn.Linear(cfg.d_middle, self.d, bias=False)
             self.in_norm = GainNorm(self.d, cfg.in_gain)
             self.proj_out = nn.Linear(self.d, cfg.d_middle, bias=False)
+            # TWO exit norms at two widths. `out_norm` closes the inner stack at d_middle
+            # (proj_out: d_donor -> d_middle). `head_norm` sits at the top of the hierarchy
+            # at d_outer, after stage 0's proj_out has mapped back down. An earlier version
+            # used one norm for both and the smoke test caught it as a 256-vs-384 mismatch.
             self.out_norm = GainNorm(cfg.d_middle, cfg.out_gain)
-            self.head = nn.Linear(cfg.d_middle, 256, bias=False)
+            self.head_norm = GainNorm(cfg.d_outer, cfg.out_gain)
+            # zero-init the byte head. head_norm delivers inputs at the donor's 3.7 scale,
+            # so a default-initialised head emits logits of RMS ~2 and starts the run at
+            # loss 7.6 - confidently wrong. Zero-init gives exactly uniform (ln 256 = 5.545)
+            # and lets the donor's representation flow in before the head commits.
+            self.head = nn.Linear(cfg.d_outer, 256, bias=False)
+            nn.init.zeros_(self.head.weight)
 
     # ---- donor plumbing -------------------------------------------------------
     def _positions(self, B, T, device):
@@ -199,8 +209,8 @@ class RetroStack(nn.Module):
             inner_io["p1"], inner_io["b1"] = p1, b1
             return y
 
-        x, p0, b0 = self.stage0(idx, run_stage1, emb=self.tok_emb)
-        logits = self.head(self.out_norm(x))
+        x, p0, b0 = self.stage0(self.tok_emb(idx), run_stage1)
+        logits = self.head(self.head_norm(x))
         loss = None
         if targets is not None:
             loss = F.cross_entropy(logits.view(-1, 256), targets.reshape(-1))
@@ -262,8 +272,9 @@ class RetroStack(nn.Module):
             lp = self._loop(e, pe, pos_t)
             out["after_loop"] = rms(lp)
             out["donor_out"] = rms(self.final_norm(self._run(self.exit, lp, pe, pos_t)))
-            out["head_in"] = rms(self.out_norm(self.proj_out(self.final_norm(
+            out["inner_out"] = rms(self.out_norm(self.proj_out(self.final_norm(
                 self._run(self.exit, lp, pe, pos_t)))))
+            out["head_in"] = rms(self.head_norm(x))
         return out
 
 
@@ -284,7 +295,10 @@ class _Stage(nn.Module):
         nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList([Block(d_in, 1024, window) for _ in range(n_dec)])
 
-    def forward(self, x, call_inner, emb=None):
+    def forward(self, x, call_inner):
+        """x: [B, T, d_in] — already embedded. (An earlier version passed raw byte ids
+        here and accepted an unused `emb` kwarg; the encoder then saw integer ids as
+        floats. Caught by the byte-mode smoke test.)"""
         h = x
         for blk in self.enc:
             h = blk(h)

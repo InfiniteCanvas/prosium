@@ -332,3 +332,44 @@ that forced windowed-attention as a stand-in for the reference H-Net's outer sta
 *packaging* problem, not an architectural one: the same kernels exist as Triton and install
 cleanly. (The distribution imports as `fla`, not `flash_linear_attention` — note for future
 checks.)
+
+---
+
+## 12. Step 2 — byte-first stack built; four defects caught by the smoke test
+
+`experiments/train/retro.py` byte mode: **521M params**, R=4 over four 4-layer periods.
+Runs on CUDA; forward, `scale_trace`, gradients all verified.
+
+### What the smoke test caught (each would have cost a training run)
+
+1. **Stage 0 received raw byte ids.** `self.stage0(idx, …)` fed integer ids into the encoder
+   as floats; an `emb=` kwarg was accepted and never used. Fixed: the stage receives
+   `self.tok_emb(idx)`.
+2. **One exit norm at two widths.** `out_norm` was used both inside `_inner` (closes at
+   `d_middle` = 384) and at the byte head (top of hierarchy, `d_outer` = 256). Caught as a
+   256-vs-384 mismatch that *flipped direction* when I "fixed" it once. Split into
+   `out_norm` (384) and `head_norm` (256).
+3. **A freshly-initialised head on 3.7-scale inputs starts the run at loss 7.6** — logits
+   of RMS 2.1, confidently wrong. The donor's own head is effectively zero at init. Fixed:
+   `nn.init.zeros_(head.weight)` → exactly uniform (ln 256 = 5.545).
+4. **Zero-init head means step 0 is a dead step for everything upstream.** The loss is
+   exactly uniform, so its gradient w.r.t. the head's *input* is zero. Measured: step 0 only
+   the head has gradient; from step 1 the routers and gates are live and loss moves
+   (5.55 → 5.06). This is the expected, benign consequence of (3), recorded so a "no
+   gradient at step 0" reading in a future log is not mistaken for a disconnection.
+
+### Scale trace at init — the boundary norms do what the audit designed
+
+| boundary | RMS | target |
+| --- | --- | --- |
+| `inner_in` (after `GainNorm`) | **0.020** | donor native 0.0196 |
+| `donor_out` (after kept `final_norm`) | **3.66** | donor native 3.70 |
+| `inner_out`, `head_in` | **3.70** | donor native |
+| gate means (R=4) | all 0.0 | identity at init |
+
+### A note on CPU
+
+The fast `causal_conv1d` kernel asserts `x.is_cuda()`. The first "mixed dtype" error was the
+CPU fallback path, not a model bug. **Smoke-test the stack on CUDA**, which is where training
+runs anyway. The fp32 exactness test (§11) still runs on CPU because it bypasses the kernels
+via the reference path — which is why it passed there.
