@@ -1214,3 +1214,75 @@ run at even 10 KB/s, a 1 B/param retrofit is ~4 days and it becomes the main lin
 
 - **26B-A4B** is MoE (128 experts) — same looping-MoE problem as Qwen Flash-Next (§10).
 - **E4B / 12B / 31B** do not fit for training. 31B is the scale-up destination, not a donor.
+
+---
+
+## 12. Gemma-4-E2B on the GB10: measured, and the memory ceiling is real
+
+Downloaded to the drive (9.6 GiB, 747 s) and measured directly. Every number below is from
+this box, not extrapolated.
+
+### Throughput — my extrapolation was 3× too pessimistic
+
+| | measured |
+| --- | --- |
+| params | **5.10B** (text + vision + audio towers) |
+| load (bf16, from the USB4 drive) | 67 s |
+| bf16 weights | 9.5 GiB |
+| **train step, bs4 × 1024 tokens, bf16 + AdamW** | **3,698 ms → 1.1 Ktok/s ≈ 5 KB/s of text** |
+| PyTorch-reported training memory | 67.6 GiB |
+
+The 1/params extrapolation from our 75M run predicted 1.54 KB/s; the box delivers 5 KB/s.
+So the extrapolation was **3× too pessimistic**, and the earlier "77 years" figures for
+27B in §10 should be read as ~3× too pessimistic too — still far beyond this box, but the
+number was wrong by 3× and I should not have quoted it as if it were a measurement.
+
+(I first wrote "10× better" on seeing 1.1 Ktok/s; that mixed tokens with bytes. 1.1 Ktok/s
+× 4.5 bytes/token = 5 KB/s, a 3× correction. Recorded because I nearly reported it.)
+
+### The memory ceiling is lower than PyTorch says
+
+A batch-size sweep at bs8×1024, bs16×1024, bs8×2048, bs4×4096 was **OOM-killed by the
+kernel** at the first configuration before printing anything:
+
+```
+kernel: oom-kill ... task=python3 pid=3528646
+NVRM: Out of memory [NV_ERR_NO_MEMORY] ... _memdescAllocInternal
+```
+
+**On the GB10, GPU memory is host memory.** PyTorch's 67.6 GiB was *its* allocation; the
+AdamW step plus the larger batch pushed total system allocation past the 121 GiB the box
+has, and both the kernel and the NVIDIA driver refused. The practical ceiling for full
+continued training of E2B is therefore **bs4 × 1024 with no headroom for a bigger batch**,
+and anything else running on the box at the same time (a dense baseline, a consolidation
+eval) will OOM it. The AGENTS.md figure of "~113 GiB free" is the right budget and it is
+tight.
+
+### What a continued-training budget actually costs
+
+At the measured 1.1 Ktok/s:
+
+| budget | tokens | wall-clock |
+| --- | --- | --- |
+| 0.5 B/param | 0.6 B tok | **6.0 days** |
+| 1 B/param | 1.1 B tok | **11.9 days** |
+| 2 B/param | 2.3 B tok | 23.8 days |
+
+**Even the most minimal retrofit is a week of exclusive GPU time.** That is the honest
+number, and it is 3× better than I feared and 10× worse than "a long weekend".
+
+### Decision, updated
+
+The two-step ladder in §11 stands, now with measured costs on both rungs:
+
+| | Qwen3.5-0.8B | Gemma-4-E2B |
+| --- | --- | --- |
+| full training step | not yet measured (expected ~hours per B/param) | **3.7 s/step at bs4×1024** |
+| minimal retrofit (0.5 B/param) | likely < 1 day | **6 days, exclusive** |
+| memory | ~12 GiB | **67.6 GiB — no headroom** |
+| architecture | linear + full 3:1 | sliding + full 5:1 — H-Net's own |
+
+**0.8B first, unambiguously.** The recipe has to be proven where a failure costs hours,
+not a week, and the E2B memory ceiling means nothing else can run alongside it. E2B is the
+second rung, and it is a 6-day commitment that should only be made once the retrofit has
+been shown to work at 0.8B.
