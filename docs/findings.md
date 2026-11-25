@@ -1286,3 +1286,14 @@ The two-step ladder in §11 stands, now with measured costs on both rungs:
 not a week, and the E2B memory ceiling means nothing else can run alongside it. E2B is the
 second rung, and it is a 6-day commitment that should only be made once the retrofit has
 been shown to work at 0.8B.
+
+### Storage: HF cache moved to the drive
+
+`~/.cache/huggingface` → symlink to `/media/chaana/Data/prosium/hf/`. Done 2026-11-25 with
+`rsync` + byte verification; 74 GB freed on the SSD (381 → 448 GB free). Two root-owned
+944-byte metadata files in two 27B finetunes (not ours, created by a root-run process on
+Nov 17) could not be read or copied and are the only difference; 6.9 GB of root-owned
+leftovers remain in `~/.cache/huggingface.ssd.bak/` and need `sudo rm -rf` to remove.
+
+**Drive is 91% full (94 GB free)** after the move. Both donors now live there:
+E2B 9.6 GB, Qwen3.5-0.8B 1.7 GB. A 27B in bf16 (~55 GB) would not fit alongside them.

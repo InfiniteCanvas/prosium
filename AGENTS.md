@@ -61,6 +61,16 @@ Spark Founders Edition. See `docs/findings.md` §1. Consequences that bite:
 `data/raw` and `data/processed` are **symlinks** into `/media/chaana/Data/prosium/data/`
 (a USB4 NTFS drive). `data/private/` stays on the internal SSD.
 
+**The HuggingFace cache is also on the drive**: `~/.cache/huggingface` is a symlink to
+`/media/chaana/Data/prosium/hf/` (moved 2026-11-25; 74 GB freed on the SSD). Every model
+and dataset `from_pretrained` or `snapshot_download` pulls lands on the drive
+automatically. Consequence: **if the drive is unmounted, any model load fails** with a
+confusing "not a local folder and is not a valid model identifier" error rather than a
+clear unmounted-path message. Check the mount first.
+
+The drive is **91% full (94 GB free)** after the move. A 4B donor is ~10 GB, a 27B is
+~55 GB in bf16 — check `df` before a large pull.
+
 **Before any job that writes under `data/`, run:**
 
     tools/collect/check_mount.sh
@@ -125,7 +135,15 @@ data" for a 150–300M model.
 
 The constraint is **training time, not data**. Measured on this box: the 75M H-Net trains
 at ~80 KB/s, the 94M dense at ~20 KB/s; throughput scales ~1/params. So 150M at 40 B/param
-is ~42 h, 300M is ~167 h, 740M is ~507 h. See `findings.md` §7 before proposing a run.
+is ~42 h, 300M is ~167 h, 740M is ~507 h — but those are a 1/params extrapolation that was
+**measured 3× too pessimistic** at 4B (findings.md §12). Gemma-4-E2B (5.1B) trains at a
+measured **1.1 Ktok/s, bs4×1024, 67.6 GiB, no headroom**: 0.5 B/param is 6 days exclusive.
+See `findings.md` §7 and §12 before proposing a run, and measure before quoting an
+extrapolation as a number.
+
+**On the GB10, GPU memory is host memory.** A larger batch OOM-killed the kernel, not CUDA
+(findings.md §12). Budget against ~113 GiB total system, and run nothing else alongside a
+4B training step.
 
 (Correction: this file earlier said the corpus carried "80–150M". That was BPE-token
 arithmetic applied to a byte-level model — the bytes-per-parameter figure is 4.5× larger.)
