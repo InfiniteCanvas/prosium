@@ -1528,3 +1528,91 @@ binding; it will bind at roughly 68 kB of context.
 
 This is a **decode-time** change. No retraining is required for it, and it is deliberately
 kept out of the v3 retrain so the dechunk fix is the only training-time difference.
+
+## v2 vs v3: the dechunk fix improves bpb but makes the ROUTER WORSE
+
+v3 = same config as v2, with the dechunk weight fixed to `p` (and per-token loop gates).
+Compared at **identical step ranges** — comparing at fractions of each run's length would
+have been wrong, since v3 is only partway through.
+
+| steps | v2 L0 mean/sd | v2 L1 mean/sd | v3 L0 mean/sd | v3 L1 mean/sd |
+| --- | --- | --- | --- | --- |
+| 0–1500 | 0.237 / 0.103 | 0.233 / 0.333 | 0.221 / 0.087 | 0.274 / 0.359 |
+| 1500–3000 | 0.221 / 0.008 | 0.207 / 0.311 | 0.202 / 0.019 | 0.201 / 0.296 |
+| 3000–4500 | 0.223 / 0.005 | 0.151 / 0.131 | 0.207 / 0.016 | 0.187 / 0.218 |
+| 4500–6000 | 0.226 / 0.003 | 0.182 / 0.103 | 0.206 / 0.016 | 0.168 / 0.209 |
+| 6000–7500 | 0.229 / 0.003 | 0.179 / 0.103 | 0.209 / 0.018 | 0.139 / 0.175 |
+
+**Two opposite effects, both real:**
+
+1. **v3 is better on the metric that matters.** Heldout bpb is lower at **all 13** matched
+   evaluation points (−0.002 to −0.023).
+2. **v3's routers are worse controlled.** Level 0's rate spread is ~6× larger (sd 0.018 vs
+   0.003), and level 1's mean is drifting *down* (0.274 → 0.201 → 0.187 → 0.168 → 0.139)
+   rather than settling on the 0.219 target.
+
+### A plausible mechanism (not established)
+
+With `w = 1`, the chunk vector was inserted at full strength regardless of the router's
+confidence, so the router could not reduce the influence of a chunk it was unsure about.
+With `w = p`, it can: lowering `p` attenuates the chunk contribution. That is a shortcut —
+"express uncertainty by muting the chunk" — which trades rate-control stability for a
+smoother forward pass. The rate loss pushes the mean back up, giving the see-saw.
+
+The gradient path also changed: the task gradient reaching the router through the dechunk
+is now proportional to `p`, so a router sitting at low `p` receives proportionally less
+task signal, and the auxiliary losses dominate its update.
+
+**Status: hypothesis, not conclusion.** It is consistent with the data (the model got
+better and the controller got worse) but nothing here isolates the cause. If level 1 keeps
+drifting down in v3, the natural next experiment is to decouple them — e.g. keep `w = p`
+but stop the task gradient from flowing through `p` at the dechunk (a detached weight),
+so the router is shaped by the auxiliary losses and the rate loss alone.
+
+### The per-token gates do what GLM-5.4 describes
+
+Measured on `runs/hnet2-v3/ckpt_0006000.pt`:
+
+| loop | gate mean | gate std | \|gate\| range |
+| --- | --- | --- | --- |
+| 0 | +0.000247 | 0.006200 | 0.00002 – 0.02128 |
+| 1 | +0.000564 | 0.006371 | 0.00000 – 0.02259 |
+
+The per-dimension spread is **25× (loop 0) and 11× (loop 1) the mean**, so the write
+strength is strongly token-dependent — the "division of labour" GLM-5.4 reports. The old
+scalar gates could not express that at all (one number per loop).
+
+## The name-splitting result, re-measured with a properly paired design
+
+The earlier ad-hoc measurement (invented names 1.3% split, ordinary capitalised words
+21.4%) was suggestive but weakly controlled: the names were *substituted into* the text
+while the word control was measured in the *original* text, so the two groups did not
+share a document or a position.
+
+`eval_model.py` now uses a **paired** design. For each document, take the capitalised
+9-letter words it actually contains, and for each build two texts differing only in that
+one token:
+
+- the original text, where the token is an ordinary capitalised word;
+- the modified text, where that same token has been replaced by an invented name.
+
+Position, context, document and length are identical, so the difference isolates the
+identity of the token.
+
+Measured on `runs/hnet2-v2/ckpt_0046000.pt`, 15 documents, 73 paired tokens:
+
+| token | split rate |
+| --- | --- |
+| ordinary capitalised word | **9.6%** |
+| invented name (`Vaelthorn`) | **0.0%** (0 of 73) |
+
+**The router never splits an invented proper noun, while it splits roughly one ordinary
+capitalised word in ten.** This confirms the earlier finding on a stronger design.
+
+### A measurement bug found while rebuilding this
+
+The first version of `eval_model.py` searched for invented names in the *original*
+Gutenberg text, where they do not occur, so its "invented" group was really a mixture of
+real names and arbitrary words — and it reported no difference (11.6% vs 11.0%). The
+paired design is what makes the comparison mean anything. Recorded because the broken
+version looked entirely reasonable and would have supported a wrong conclusion.
