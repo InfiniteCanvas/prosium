@@ -1668,3 +1668,49 @@ it from the task gradient** at the dechunk, so the router is shaped only by the 
 and rate losses — the original design intent, with the task signal routed through the
 chunk selection rather than through `p`. That should recover v2's rate while keeping the
 correct forward.
+
+## Is v3's higher compression *better*? The honest answer: unmeasured
+
+The user's challenge to the previous section, and it is the right one: compression is the
+point of the architecture, v3's bpb is better, so why call 5% keep a "collapse" rather than
+a win?
+
+**Because bpb on 1024-byte blocks cannot answer the question.** The eval is next-byte
+prediction over 1024 bytes. A stream of ~7 inner tokens per 1024 bytes carries enough to
+predict the next byte locally. It says nothing about whether information survives to be
+*used* 5–10 KB later — which is the only thing compression is for. We compress 4× harder
+and never test whether anything was lost.
+
+| | gained | risked |
+| --- | --- | --- |
+| keep ≈ 5% (v3) | 5× cheaper inner net; 119 kB of context in the cache | the inner net reads a summary of a summary |
+| keep ≈ 21% (v2) | more of the byte stream reaches the inner net | 5× the inner cost; 22 kB of context |
+
+A distinction that matters: compression **chosen as a budget** is a design decision;
+compression **drifted into via a shortcut** is uncontrolled. v3 did not learn that 5% is
+optimal — it found that lowering `p` mutes a chunk, which happens to lower the loss. That is
+not evidence the rate is *right*, only that it is *reachable*.
+
+### Retraction of the proposed fix
+
+I proposed "detach `w = p` from the task gradient" to pull the rate back to v2's 21%. That
+**assumed v2's rate was the correct target**, without evidence. Retracted: it is a fix for
+a problem that has not been shown to be a problem.
+
+### The experiment that answers it (not yet run)
+
+**Long-range recall as a function of keep rate**, on both checkpoints:
+
+1. Build prompts where a fact (an invented name, a number) appears once at distance
+   *d ∈ {1, 2, 4, 8, 16} kB*, then must be reproduced.
+2. Measure recall@distance for v2 (21%) and v3 (5%).
+3. Decision rule, committed in advance:
+   - **v3 matches v2 out to 16 kB** → higher compression is free; the collapse is a win;
+     adopt it and consider lowering the rate target deliberately.
+   - **v3 degrades at long range while v2 holds** → the compression is lossy in a way bpb
+     hides; the rate must be controlled, and the detached-gradient fix is then justified.
+   - **both degrade** → neither model has long-range recall at this scale; the question is
+     unanswerable at 75M / 1.5 GB and should be revisited at the next scale.
+
+This is the correct next measurement, and it is cheap: it needs no training, only the two
+existing checkpoints and `incremental.py`, which already decodes past 1024 bytes exactly.

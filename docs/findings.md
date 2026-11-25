@@ -738,3 +738,85 @@ those names**, and `apple/mmc4` is not there either. What does exist and is open
 interleaved), `HuggingFaceM4/OBELICS` (cc-by-4.0), `pixparse/cc12m-wds`. The plan now
 cites only verified sources. The lesson is the one AGENTS.md already states: verify before
 you claim, and a dataset name is a claim.
+
+---
+
+## 7. Scaling up: what a semantically-sound model costs, from measured rates
+
+Decision (user, 2026-11-25): before the long-range-recall-vs-keep-rate experiment can mean
+anything, we need a **larger corpus and a larger model**, so the output is semantically sound
+rather than fluent noise.
+
+### Correction to the data budget I had been quoting
+
+`AGENTS.md` says "bytes seen = (target_tokens_per_param / 4.5) × params". Applying that
+backwards to the corpus: 14.86 GB of bytes is 3.30 B tokens, which at 20 tokens/param
+supports **165M params** in a single pass. But the number that matters is **bytes per
+parameter**, because the model is byte-level:
+
+    14.86 GB / 20 B/param = **743M params** in one pass
+
+I had been quoting ~165M as the corpus's ceiling. That was the BPE-token arithmetic applied
+to a byte-level model and it understated the budget 4.5×. The corpus is *not* the constraint.
+
+### The constraint is training time
+
+Measured on this box: the 75M 2-stage H-Net trains at **~80 KB/s**; the 94M dense baseline
+at **~20 KB/s** (4× slower per byte — the H-Net's global-attention stage runs over ~48
+compressed positions instead of 1024). Throughput scales roughly as 1/params. Projected:
+
+| params | bytes seen | B/param | **H-Net** | dense |
+| --- | --- | --- | --- | --- |
+| 150M | 3.0 GB | 20 | **21 h** | 67 h |
+| 150M | 6.0 GB | 40 | **42 h** | 133 h |
+| 300M | 6.0 GB | 20 | **83 h** | 266 h |
+| 300M | 12.0 GB | 40 | **167 h** | 532 h |
+| 740M | 14.8 GB | 20 | **507 h** | 1,618 h |
+
+**740M is three weeks of continuous running. 300M is three and a half days.** Neither is a
+"next run"; both are campaigns. This is the real budget, and it was not visible until the
+throughput was measured.
+
+### The corpus is big enough; the question is how many times to see it
+
+| passes | bytes seen | 20 B/param | 40 B/param |
+| --- | --- | --- | --- |
+| 1× | 14.9 GB | 743M | 372M |
+| 2× | 29.7 GB | 1,486M | 743M |
+| 4× | 59.4 GB | 2,972M | 1,486M |
+
+For a model at 150–300M, the corpus carries 2–4 passes without repetition being a concern
+(repetition is normal at small scale). **FineWeb-Edu is not needed for a 300M model.** It
+would be needed to go beyond ~750M, which the time budget does not allow anyway.
+
+### A staged path, each stage answering a question
+
+| stage | model | bytes seen | H-Net time | what it answers |
+| --- | --- | --- | --- | --- |
+| **S1** | 150M | 6.0 GB (40 B/param) | **~42 h** | does 2× params fix semantic coherence? |
+| **S2** | 300M | 12 GB (40 B/param) | **~167 h** | does the scaling trend hold? |
+| S3 | 740M | 14.8 GB (20 B/param) | ~507 h | only if S1→S2 shows a clear trend |
+
+**Recommendation: S1 (150M, 6 GB, ~2 days).** It is the smallest step that can plausibly
+produce semantic coherence, it fits in a weekend, and it gives the first real data point for
+the scaling curve. S2 should only be committed to if S1's samples are qualitatively better
+than v3's — which is a judgement on *samples*, not on bpb.
+
+### What must be fixed BEFORE a multi-day run
+
+A 42-hour run is a lot to lose to a bug found at hour 40. Two things are known-broken and
+one is unknown:
+
+1. **The level-1 router drifts to 5% keep in v3** (§5e, measured). Either control it or
+   decide deliberately to allow it — but do not let a 2-day run pick the rate by drift.
+2. **`generate.py` and `eval_model.py` are not in the training loop.** A checkpoint every
+   2,000 steps is fine, but the *sample quality* should be inspected mid-run, not after.
+3. **Unknown: whether 1024-byte blocks are the right training length** for a model meant to
+   use 22–119 kB of context. Longer blocks cost ~4× attention; the benefit is unmeasured.
+
+### Also a budget item: the dense baseline
+
+Every H-Net at scale needs its control. At 150M that is **67 h** for the dense arm alone
+(3× the H-Net). A cheaper control is the **FLOP-matched** one from the pre-committed rule:
+run the dense arm for 1/1.25 of the bytes, ~53 h. Still a campaign. Budget for it or accept
+that the comparison at scale is against the *v3-era* dense run, which is not size-matched.

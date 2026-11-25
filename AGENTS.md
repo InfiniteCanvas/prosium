@@ -114,10 +114,21 @@ converting:
 
     bytes seen = (target_tokens_per_param / 4.5) × params
 
-At 150M params: 20 tok/param → 0.67 GB seen; 80 tok/param → 2.67 GB. The local Gutenberg
-corpus is **14.88 GB**, so it carries an 80–150M model with room to spare — a healthy
-budget here means *seeing the corpus several times*, not collecting more. Do not quote
-"we don't have enough data" for this model size; that applies at ≥300M.
+The corpus budget, in **bytes per parameter** (the model is byte-level, so this is the
+unit that matters):
+
+    14.86 GB of bytes / 20 B/param = **743M params in a single pass**
+
+At 150M params that is 20 B/param after only 1/5 of one pass; 2–4 passes are healthy at
+this scale. **FineWeb-Edu is not needed below ~750M.** Do not quote "we don't have enough
+data" for a 150–300M model.
+
+The constraint is **training time, not data**. Measured on this box: the 75M H-Net trains
+at ~80 KB/s, the 94M dense at ~20 KB/s; throughput scales ~1/params. So 150M at 40 B/param
+is ~42 h, 300M is ~167 h, 740M is ~507 h. See `findings.md` §7 before proposing a run.
+
+(Correction: this file earlier said the corpus carried "80–150M". That was BPE-token
+arithmetic applied to a byte-level model — the bytes-per-parameter figure is 4.5× larger.)
 
 Do not report tokens without saying whether they are bytes or BPE tokens. Report **bpb**,
 never raw loss, when comparing anything.
