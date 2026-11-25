@@ -1401,7 +1401,7 @@ extend the context — the implementation is there and correct, waiting for that
 
 The RoPE cache is sized to the training block size, so byte-level attention cannot exceed
 **1024 bytes** (~250 tokens) even though the byte-level attention is windowed to 256. The
-inner stage's context is longer in *bytes* (1024 bytes → ~48 chunks → ~21 kB of summarised
+inner stage's context is longer in *bytes* (1024 bytes → ~7 chunks on the v3 checkpoint → ~151 kB of summarised
 content) but its own RoPE cache caps it at 1024 chunk positions.
 
 For roleplay, a 1024-byte byte-level receptive field is short. Extending it needs either a
@@ -1524,7 +1524,9 @@ Implemented as:
   chunk positions, matching training.
 
 At the 1024-byte training block the inner stream is ~15 chunks, so this cap is not yet
-binding; it will bind at roughly 68 kB of context.
+binding. **Measured** on `runs/hnet2-v3/ckpt_0042000.pt`: 147.2 bytes per inner chunk, so the
+1024-chunk cap is **~151 kB of byte context**. (Two earlier figures in this file, 21 kB and
+68 kB, were estimates made before measuring and are superseded.)
 
 This is a **decode-time** change. No retraining is required for it, and it is deliberately
 kept out of the v3 retrain so the dechunk fix is the only training-time difference.
@@ -1616,3 +1618,53 @@ Gutenberg text, where they do not occur, so its "invented" group was really a mi
 real names and arbitrary words — and it reported no difference (11.6% vs 11.0%). The
 paired design is what makes the comparison mean anything. Recorded because the broken
 version looked entirely reasonable and would have supported a wrong conclusion.
+
+## CORRECTION: the 1024 cap, and a real finding about v3's level-1 router
+
+### The cap, stated correctly
+
+The byte-level cap **was** removed. All 17 windowed layers have `max_positions=None` and
+decode past 1024 bytes exactly. What still carries a 1024 cap is the inner net's 8 global
+layers — and that cap is in **chunk positions**, not bytes.
+
+Measured on real text (`8 docs × 1024 bytes`):
+
+| checkpoint | stage-0 keep | stage-1 keep | bytes per inner chunk | 1024-chunk cap ≈ |
+| --- | --- | --- | --- | --- |
+| v2 final (`w=1`) | 0.237 | 0.210 | 22.4 | 22.9 kB |
+| v3 step 42k (`w=p`) | 0.181 | **0.052** | 116.6 | **119 kB** |
+
+Two earlier figures in this file — "~21 kB" and "68 kB" — were estimates written before
+measuring. Both are superseded by the table. I also described the cap as "1024 bytes" in
+the YaRN discussion; that was wrong, and it is the kind of error that comes from
+paraphrasing a number instead of looking it up.
+
+### The finding: v3's level-1 router is collapsing, not oscillating
+
+The training log's repeated `keep=0.20/0.00` and `0.01` readings are **not sampling noise**.
+On real held-out text v3's stage-1 router keeps **5.2%** of stage-0 chunks, against a target
+of 21.9%. v2 held 21.0%. So the dechunk fix has caused the middle router to compress ~4×
+harder than it was asked to.
+
+This is the mechanism I hypothesised earlier ("express uncertainty by muting the chunk")
+showing up as a real, measurable rate change — not a hypothesis any more. With `w = p`, a
+low `p` attenuates a chunk's contribution, so the model has a shortcut: suppress `p` and
+the chunk matters less. The rate loss pushes the *mean of b* back, but `b` is thresholded
+at 0.5 and `p` can sit just under it on most positions while the hard rate still reads
+"about right" on a training batch — and then reads 0.05 on documents.
+
+**Consequences, stated honestly:**
+
+- v3's heldout bpb is **better** than v2's at matched steps (all 13 points, −0.002 to
+  −0.023). The collapse is not hurting the loss.
+- But v3's inner net sees **5× fewer tokens** per byte of text. It is a different model:
+  a much more aggressive summariser. Whether that costs anything on long-range tasks is
+  unmeasured, because our eval is 1024-byte next-byte prediction.
+- **v3 is not a clean "v2 with the bug fixed".** It is v2 with the bug fixed *and* a
+  different compression regime. Any v2→v3 comparison confounds the two.
+
+**The experiment this points to** (not run): keep `w = p` in the forward pass but **detach
+it from the task gradient** at the dechunk, so the router is shaped only by the auxiliary
+and rate losses — the original design intent, with the task signal routed through the
+chunk selection rather than through `p`. That should recover v2's rate while keeping the
+correct forward.

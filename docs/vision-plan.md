@@ -311,13 +311,15 @@ bytes past the old 1024 cap (`training-harness.md`, "Context extension"). YaRN w
 approximation where none is needed.
 
 **The inner net is where context binds** — the looped global-attention stage, capped at
-1024 chunk positions. Options, honestly:
+1024 **chunk** positions. In bytes that is 22.9 kB on v2 and 119 kB on v3 (measured,
+`training-harness.md`), because the cap is in chunks and the two models compress
+differently. Options, honestly:
 
 | approach | when it is right | cost |
 | --- | --- | --- |
 | train at longer blocks | the target length is known | ~4× attention at 4× block |
 | YaRN | v3 is already the model of record | free, approximate, **untested on a looped net** |
-| nothing | ~48 chunks per 1024 bytes already summarises a lot | 0 |
+| nothing | 22–119 kB of context is already available (measured) | 0 |
 
 The open question worth testing: **YaRN has never been validated on a looped inner
 network**, where the same weights see the sequence on two passes. Whether per-loop position
@@ -325,5 +327,6 @@ scaling stays coherent across passes is unknown, and this project should measure
 than assume it.
 
 For the vision plan: no YaRN. The patch grid is 1024 positions, inside the cache. For the
-text model: extend the *training* block first; keep YaRN as the cheap fallback if v3 turns
-out to be the model of record.
+text model: the binding limit is **not** 1024 bytes (that cap is gone) — it is 22–119 kB
+at the inner net, which roleplay may not exceed. Extend the training block only if a
+measured task needs more; keep YaRN as the cheap fallback, with the looped-net caveat above.
