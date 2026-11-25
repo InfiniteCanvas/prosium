@@ -1408,3 +1408,123 @@ For roleplay, a 1024-byte byte-level receptive field is short. Extending it need
 larger training block size or position remapping for the windowed byte-level attention —
 not a decode-time patch, because RoPE positions beyond 1024 were never seen in training.
 Recorded as the next context-extension item.
+
+## The matched dense baseline: partial result, and the pre-committed rule fires
+
+The dense arm was stopped at step 2,550 (0.167 GB of 1.51 GB) so the GPU could be used for
+the dechunk-fixed retrain. Comparison at **matched bytes seen** (`compare_runs.py`):
+
+| bytes seen | hnet2 bpb | dense bpb | dense − hnet2 |
+| --- | --- | --- | --- |
+| 0.092 GB | 1.6986 | 1.6275 | **−0.0711** |
+| 0.113 GB | 1.6539 | 1.6275 | −0.0264 |
+| 0.123 GB | 1.6539 | 1.5632 | −0.0907 |
+| 0.143 GB | 1.6070 | 1.5632 | −0.0439 |
+| 0.154 GB | 1.6070 | 1.5093 | −0.0977 |
+| 0.164 GB | 1.6009 | 1.5093 | −0.0915 |
+
+(The picture at 0.033 GB was the *opposite*: hnet2 2.0203 vs dense 2.1798, hnet2 ahead by
+0.16. The curves cross early and the dense model leads thereafter.)
+
+### By the rule committed before the measurement, this is INCONCLUSIVE
+
+The rule recorded earlier in this document:
+
+> If the H-Net has higher heldout bpb → the result is **INCONCLUSIVE**. Not a refutation:
+> the baseline had more compute per byte, so a loss is confounded by exactly the axis
+> Zhipu warn about.
+
+At equal bytes the dense arm does **1.25× the FLOPs** (0.85 ZFLOP vs 0.68 ZFLOP), because
+the H-Net's expensive global-attention stage runs over **48 chunk positions instead of
+1024 bytes** (~455× fewer attention FLOPs). So the dense model is not just a control for
+"same data" — it is also a control with **more compute**.
+
+**Claim made:** none. The honest statement is that at matched bytes, up to 0.164 GB, the
+94M dense model reaches a lower heldout bpb than the 75M 2-stage H-Net, while receiving 25%
+more training compute and 24% more parameters. Whether that gap is a property of the
+architecture, the size difference, or the compute difference **is not resolved by this
+data**, and the pre-committed rule forbids calling it a refutation.
+
+What *is* established from the same data: **dynamic chunking makes training ~4× cheaper
+per byte** (74 KB/s vs 17 KB/s), because the parameter-heavy global-attention stage runs
+on compressed sequences. That is a real property of the architecture, and it is the one
+the bandwidth argument was about.
+
+### The rerun
+
+Per the user's decision, both arms will be rerun after the dechunk fix, so the comparison
+is between two models trained by the same code. The dense arm was stopped at 11% of its
+schedule rather than run to 1.51 GB: at 17 KB/s the full arm needs ~20 h, and the
+FLOP-matched point is the same wall time either way, so a shorter matched point buys the
+same information sooner.
+
+## SECOND dechunk bug: the confidence was gathered at the wrong index
+
+The first bug (weight ≡ 1.0) masked this one completely. Once the weight was fixed, the
+incremental decoder and the full forward disagreed by 4e-1, and the bisection pointed at
+the same function.
+
+```python
+# before
+gathered = x.gather(1, idx.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
+p_sel = p.gather(1, torch.clamp(torch.cumsum(b.long(), 1) - 1, min=0))
+```
+
+- `x` is the **chunk** stream, and `idx` maps byte → chunk index. `gathered[t]` is right.
+- `p` is the router's confidence per **byte** (length T).
+- But `cumsum(b) - 1` is a **chunk index** (range 0..n_chunks-1). So `p.gather` read the
+  confidence of *byte number (chunk index)* — an essentially arbitrary early byte, not the
+  confidence of the chunk the byte belongs to.
+
+The correct value is the confidence at the chunk's **first byte**, which is where the
+boundary was declared. New helper `chunk_start_positions(b)` computes it as a cummax over
+the positions where `b == 1`:
+
+```
+b     = [1, 0, 0, 1, 0]
+starts = [0, 0, 0, 3, 3]      # each byte's chunk-start position
+```
+
+**Why it matters:** with a 1.0 weight this bug was completely invisible — the gather
+result was multiplied by 1. The two mistakes cancelled. Fixing only the weight exposed it
+immediately. Both are now fixed, and both were present in **every training run to date**.
+
+**The trained checkpoint is unaffected by this bug** (w = 1 masked it), but it is affected
+by the *first* one in the sense that its router never received the task signal it was
+supposed to.
+
+### After both fixes, the two decode paths agree exactly again
+
+| check | max abs difference | argmax agreement |
+| --- | --- | --- |
+| real checkpoint, 256 bytes | 1.36e-05 | 100.00% |
+
+## Context extension: RoPE is relative, so a longer context is exact
+
+The byte-level context was hard-capped at 1024 bytes by the RoPE cache size. That is not a
+fundamental limit:
+
+> RoPE attention scores depend only on the **relative** distance between query and key,
+> because `q_m · k_n = qᵀ R(m−n) k`.
+
+The byte-level attention is windowed (W = 256), so every visible pair is within 256
+positions — always inside the range the model was trained on. Extending the RoPE table
+therefore presents **no out-of-distribution relative distance**, and is exact rather than an
+extrapolation.
+
+Verified: with the cache extended past 1024, the logits for the first 900 bytes are
+**bit-identical** (max diff 0.000e+00) to the run that never exceeded the old cap. 6,000
+bytes now decode without error.
+
+Implemented as:
+- windowed layers: `max_positions = None` — the RoPE table grows on demand;
+- **global layers stay capped at `block_size`** (1024 chunk positions). A global layer
+  attends over the whole stream, so extending it *would* be extrapolation on a quantity it
+  was not trained on. The inner stage therefore keeps a sliding window over its last 1024
+  chunk positions, matching training.
+
+At the 1024-byte training block the inner stream is ~15 chunks, so this cap is not yet
+binding; it will bind at roughly 68 kB of context.
+
+This is a **decode-time** change. No retraining is required for it, and it is deliberately
+kept out of the v3 retrain so the dechunk fix is the only training-time difference.

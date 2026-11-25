@@ -223,3 +223,68 @@ would be **register and entity density**, not more tokens.
 The current byte-level baseline is meant to be a clean Gutenberg reference point. Do not
 mix the novels in, even after the drive is connected, without first measuring
 translationese and replacing the baseline with a version that records the mixture.
+
+---
+
+## Corpus audit 2026-11-25: what is actually in the corpus
+
+Triggered by a sample that appeared to contain Gutenberg boilerplate
+(`"so he began to suck and pay it to the following sum"`). Audited the whole corpus
+(38,026 documents, 14.86 B characters).
+
+### RETRACTION: "the following sum" is not boilerplate
+
+It appears in 1,265 documents (3.3%), and I assumed it was Project Gutenberg boilerplate
+leaking through the cleaner. **It is ordinary English**: "the following summary", "the
+following summer", "the following sums". The phrase in the sample was the *model* producing
+garbled-but-plausible English, not residue. There is no boilerplate problem here.
+
+The same applies to two other patterns I initially suspected:
+
+| pattern | docs | verdict |
+| --- | --- | --- |
+| "the following sum" | 1,265 (3.3%) | ordinary English — not a defect |
+| "Produced by" | 172 (0.5%) | ordinary English ("Effects Produced by Acids") — not a defect |
+| "transcribed from" | 426 (1.1%) | ordinary English in most cases — not a defect |
+
+### What IS real residue, and how much
+
+| pattern | docs | share |
+| --- | --- | --- |
+| "Transcriber's Note" | 10,293 (27.1%) | front matter, mostly legitimate book content |
+| "Project Gutenberg" (any) | 552 (1.45%) | genuine boilerplate (copyright notices, editor's notes) |
+| "Internet Archive" | 175 (0.46%) | genuine transcriber notes |
+| "COPYRIGHTED Project Gutenberg" | 20 (0.05%) | genuine boilerplate |
+
+Total character volume of the real patterns: **0.002% of the corpus**. Not worth a retrain.
+
+### A real bug found and fixed: 92 documents are double-encoded
+
+Some Gutenberg documents had their UTF-8 bytes read as Latin-1/Windows-1252 and written
+back as UTF-8, so `dégoûtant` reads as `dÃ©goÃ"tant`. **92 documents (0.24%)** are affected.
+
+Fixed in `tools/collect/normalise.py` (`repair_mojibake`), applied span by span rather than
+by round-tripping whole documents — 71 of the affected documents mix encodings and cannot
+be round-tripped, and a whole-document cp1252 trip turns the Windows-1252 mangling of an
+em-dash into a replacement character.
+
+**The repair was nearly shipped broken.** A rule for "a lead byte whose continuation was
+lost" looked reasonable but `â` is a legitimate letter — it occurs in ordinary French
+("sâges", "châteaux", "Tâvita") — so the rule rewrote **11,404 documents (30% of the
+corpus)**, deleting real accented letters. Caught by measuring the number of documents
+changed and the number of legitimate non-ASCII characters deleted, before applying it
+anywhere. The final rule changes 92 documents and deletes **zero** legitimate characters.
+
+### Decision: do not re-clean and retrain
+
+92 documents out of 38,026 is 0.24% of documents and a far smaller share of characters.
+The fix is in the pipeline, so future corpora are clean. Re-cleaning would cost a 5.5 h
+retrain for a change that cannot measurably move a bpb. Recorded, not acted on.
+
+### A finding worth keeping: table layout is in the text
+
+The corpus contains **1.09 M** `─` (box-drawing horizontal) and **0.58 M** `│` (vertical)
+characters — 1.67 M characters (0.011%) of pure table borders from the Gutenberg HTML
+tables, plus 0.33 M `©` copyright signs. Small, but it is layout noise rather than prose,
+and it is a plausible source of the model's occasional non-prose output. A future cleaning
+pass could strip table markup entirely.

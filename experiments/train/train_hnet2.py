@@ -216,7 +216,9 @@ def main():
                 model.train()
                 ev = {"heldout_loss": tot / n, "heldout_bpb": bpb(tot / n)}
             rec = {"step": step, **ev,
-                   "gates": (raw(model).inner_gate.detach().float().cpu().tolist())}
+                   # summarise the gates: mean per loop, not the full [loops, d] tensor
+                   "gates": [round(float(v), 6) for v in
+                             raw(model).inner_gate.detach().float().mean(dim=-1).cpu().tolist()]}
             log_f.write(json.dumps(rec) + "\n"); log_f.flush()
             ho = f"heldout_bpb={ev['heldout_bpb']:.4f}" if ev else "heldout=NONE"
             print(f"  EVAL step {step} {ho} gates={rec['gates']}", flush=True)

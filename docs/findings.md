@@ -608,3 +608,47 @@ The inner stage — which holds most of the parameters (d=768, 8 blocks x R=2, g
 attention) — runs over **48 chunk positions instead of 1024 bytes**, a ~455x reduction in
 attention FLOPs. That is why the H-Net trains at ~74 KB/s while the 94M dense baseline
 runs at ~17 KB/s on the same box. Chunking is what makes the expensive stage affordable.
+
+## 5e. Two dechunk bugs that masked each other
+
+Both were found by requiring the incremental decoder to match the full forward to float32
+epsilon, not by reading the code. Full detail in `training-harness.md`.
+
+1. **The straight-through weight evaluated to 1.0.** `p_sel + (1.0 - p_sel).detach()` is
+   `1.0` as a value — `.detach()` stops the gradient, it does not change the value. The
+   confidence-weighted dechunk had therefore **never been active** in any run.
+
+2. **The confidence was gathered at the wrong index.** `p` is indexed by byte
+   (length T) but was gathered with `cumsum(b) - 1`, a *chunk* index. It read the
+   confidence of an arbitrary early byte rather than of the chunk the byte belonged to.
+
+Bug 1 masked bug 2 completely: with a weight of 1, the wrong value did not matter. Fixing
+only bug 1 exposed bug 2 immediately (4e-1 disagreement between the two decode paths).
+
+**The reference does neither.** `goombalab/hnet`'s `DeChunkLayer` runs an EMA
+deaggregator through a Mamba-2 chunk scan rather than weighting a gather at all, so there
+was no reference line to match. Our `dechunk` was always our own construction, and it was
+wrong twice.
+
+**What this means for everything measured so far.** The trained checkpoint
+(`runs/hnet2-v2`) is a coherent model — it was trained and evaluated with the same forward
+pass — so its heldout bpb, its chunk rates, and its entity behaviour remain valid
+measurements of *that* model. What is not true of it is the design intent: the router's
+confidence was never modulating the forward pass, so `p` was shaped only by the auxiliary
+and rate losses. That is a plausible reason the router's rate control was the weakest part
+of the model.
+
+A retrain with both fixed is running as `runs/hnet2-v3`.
+
+## 5f. The byte-level context limit was an artefact of the RoPE cache, not of the model
+
+The 1024-byte cap came from precomputing the RoPE table to the training block size. But
+RoPE attention scores depend only on the **relative** distance (`q_m · k_n = qᵀ R(m−n) k`),
+and the byte-level attention is windowed to 256, so a longer context never presents an
+unseen relative distance.
+
+Verified empirically: extending the table past 1024 leaves the first 900 bytes'
+logits **bit-identical** (max diff 0.000e+00). 6,000 bytes now decode cleanly.
+
+Global layers (the inner stage) are still capped at their trained range, because there
+extending *would* be extrapolation on a quantity the model saw the whole of.

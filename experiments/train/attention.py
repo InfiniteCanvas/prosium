@@ -33,6 +33,19 @@ class WindowedAttention(nn.Module):
     def __init__(self, d_model: int, n_heads: int, block_size: int, window: int = -1,
                  dropout: float = 0.0):
         super().__init__()
+        # How many positions this layer may represent.
+        #
+        # A windowed layer may represent arbitrarily many positions: RoPE attention
+        # scores depend only on the RELATIVE distance (m - n), because
+        # q_m . k_n = q^T R(m-n) k. The window keeps every visible pair within W, so a
+        # longer context never presents an out-of-distribution relative distance. This is
+        # verified empirically: extending the RoPE cache leaves the first `block_size`
+        # positions bit-identical.
+        #
+        # A global layer is different: it attends over the whole stream, so its positions
+        # must stay inside the range it was trained on. It is therefore capped at
+        # `block_size` positions.
+        self.max_positions = None if (window is not None and window > 0) else block_size
         if d_model % n_heads:
             raise ValueError("d_model must be divisible by n_heads")
         self.n_heads = n_heads
@@ -51,7 +64,9 @@ class WindowedAttention(nn.Module):
         self._build_rope(block_size)
 
     def _build_rope(self, seq_len: int):
-        t = torch.arange(seq_len, dtype=torch.float32)
+        # keep the table on the same device as inv_freq: the model may be moved to CUDA
+        # after construction, and _extend_rope rebuilds the table at decode time
+        t = torch.arange(seq_len, dtype=torch.float32, device=self.inv_freq.device)
         freqs = torch.outer(t, self.inv_freq)
         emb = torch.cat((freqs, freqs), dim=-1)
         # plain attributes, not buffers: they must not bloat the checkpoint, and they are
@@ -59,6 +74,17 @@ class WindowedAttention(nn.Module):
         self._cos = emb.cos()
         self._sin = emb.sin()
         self._cache_len = seq_len
+
+    def _extend_rope(self, need: int):
+        """Grow the RoPE table on demand.
+
+        Only windowed layers get here: their attention depends on relative positions, so
+        representing a longer context is exact rather than an extrapolation.
+        """
+        if need <= self._cache_len:
+            return
+        new_len = max(need, self._cache_len * 2, 1024)
+        self._build_rope(new_len)
 
     @staticmethod
     def _rotate_half(x):
@@ -73,7 +99,11 @@ class WindowedAttention(nn.Module):
         """
         need = pos_offset + T
         if need > self._cache_len:
-            raise ValueError(f"sequence {need} exceeds RoPE cache {self._cache_len}")
+            if self.max_positions is not None and need > self.max_positions:
+                raise ValueError(
+                    f"sequence {need} exceeds the {self.max_positions}-position limit of "
+                    "this layer (a global-attention layer is capped at its trained range)")
+            self._extend_rope(need)
         # move lazily: the cache is built on CPU at construction and the model may be
         # moved to CUDA afterwards (this bit the 1-stage model too)
         cos = self._cos[pos_offset:need].to(device=q.device, dtype=q.dtype).unsqueeze(0).unsqueeze(0)
@@ -126,6 +156,9 @@ class WindowedAttention(nn.Module):
                 keep = self.window + 1          # +1 for the current position itself
             if cache.get("max_len"):
                 keep = min(keep, cache["max_len"]) if keep else cache["max_len"]
+            if self.max_positions is not None:
+                # a global layer must not see more positions than it was trained on
+                keep = min(keep, self.max_positions) if keep else self.max_positions
             if keep is not None and k.shape[2] > keep:
                 k = k[:, :, -keep:]
                 v = v[:, :, -keep:]

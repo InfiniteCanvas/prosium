@@ -138,33 +138,56 @@ def chunk(x, b):
 def dechunk_weight(p_sel):
     """The weight dechunk applies to each gathered chunk vector.
 
-    HISTORY / BUG: this was written as `p_sel + (1.0 - p_sel).detach()`. That expression
-    evaluates to **identically 1.0** in the forward pass (the detach stops the gradient,
-    it does not change the value) while carrying the gradient of p_sel. So the trained
-    model always inserts the chunk vector at full strength, and the router receives the
-    gradient it would get from a p-weighted dechunk - the forward and the backward
-    disagree. See docs/training-harness.md for the full write-up.
+    The forward value is the router's confidence p, and the gradient is dp - p is already
+    differentiable, so no straight-through estimator is needed.
 
-    It is kept in one place so that the incremental decoder cannot drift from the
-    training path. `dechunk_weight_is_one()` states what it currently evaluates to.
+    HISTORY: this used to be `p_sel + (1.0 - p_sel).detach()`, which evaluates to
+    **identically 1.0** in the forward pass (the detach stops the gradient, it does not
+    change the value) while carrying the gradient of p. The confidence-weighted dechunk was
+    therefore never active in any run before 2026-11-25, and the router was trained against
+    a forward pass it was not actually part of. See docs/training-harness.md.
+
+    Kept in one function so the training path and the incremental decoder cannot drift
+    apart. `dechunk_weight_is_one()` reports the old behaviour for the record.
     """
-    return p_sel + (1.0 - p_sel).detach()
+    return p_sel
 
 
 def dechunk_weight_is_one() -> bool:
-    """True while dechunk_weight's forward value is identically 1.0."""
-    return True
+    """False since the fix: the weight is p, not 1."""
+    return False
+
+
+def chunk_start_positions(b):
+    """For each byte, the position of the FIRST byte of the chunk it belongs to.
+
+    A boundary at position t means "byte t starts a new chunk", so the start of byte t's
+    chunk is the largest t' <= t with b[t'] == 1. Computed as a cummax over the positions
+    where b is 1.
+
+    BUG HISTORY: `dechunk` used to gather the router confidence at the chunk INDEX rather
+    than at the chunk's start byte. `p` is indexed by BYTE (length T) while
+    `cumsum(b)-1` is a chunk index (range 0..n_chunks-1), so it read the confidence of an
+    essentially arbitrary early byte. The bug was invisible while the weight evaluated to
+    1.0; the two mistakes masked each other.
+    """
+    T = b.shape[1]
+    pos = torch.arange(T, device=b.device).unsqueeze(0).expand_as(b)
+    return torch.where(b.bool(), pos, torch.full_like(pos, -1)).cummax(dim=1).values
 
 
 def dechunk(x, idx, p, b):
     """Gather chunk-level vectors back to byte resolution, weighted by boundary confidence.
 
-    Mirrors the reference `DeChunkLayer`: out_t = ste(p_sel) * z_bar[cumsum(b)_t], added to a
-    residual elsewhere.
+    The weight for each byte is the router's confidence at the FIRST byte of that byte's
+    chunk - the byte where the boundary was declared. (The reference `DeChunkLayer` does
+    not weight a gather at all; it runs an EMA deaggregator through a Mamba-2 chunk scan.
+    This is our own construction, and it had two bugs - see docs/training-harness.md.)
     """
     gathered = x.gather(1, idx.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
-    p_sel = p.gather(1, torch.clamp(torch.cumsum(b.long(), 1) - 1, min=0))
-    w = dechunk_weight(p_sel)                # straight-through on the confidence
+    starts = chunk_start_positions(b)
+    p_sel = p.gather(1, starts)
+    w = dechunk_weight(p_sel)                # confidence-weighted
     return w.unsqueeze(-1) * gathered
 
 
