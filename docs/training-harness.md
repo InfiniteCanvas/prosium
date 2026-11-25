@@ -1714,3 +1714,81 @@ a problem that has not been shown to be a problem.
 
 This is the correct next measurement, and it is cheap: it needs no training, only the two
 existing checkpoints and `incremental.py`, which already decodes past 1024 bytes exactly.
+
+---
+
+# v3 FINAL: trained to completion, evaluated against its controls
+
+`runs/hnet2-v3`, 46,000 steps, 335.3 min, dechunk weight fixed to `p` + per-token loop gates.
+
+| | v2 (`w=1`) | v3 (`w=p`) |
+| --- | --- | --- |
+| final heldout bpb | 1.3732 | **1.3776** |
+| heldout bpb at matched steps, 499–6,499 | — | v3 lower at **all 13** points (−0.002 to −0.023) |
+| heldout bpb at 0.36–0.52 GB | — | deltas −0.008 to +0.002 — **converged to a tie** |
+| stage-1 keep on documents | 0.210 | **0.052** |
+| bytes per inner chunk | 22.4 | 116.6 |
+
+**On bpb the two runs are a tie.** v3's early lead vanished by ~0.4 GB; the final 0.004
+gap is within run-to-run noise for a single seed. The dechunk fix did **not** buy a lasting
+loss improvement. I reported the early lead as promising; that was premature and is withdrawn.
+
+## Entity handling: v3 split rates are completely different from v2's
+
+Paired design (`eval_model.py`), 103 paired tokens:
+
+| token | v2 split | **v3 split** |
+| --- | --- | --- |
+| ordinary capitalised word | 9.6% | **93.2%** |
+| invented name | 0.0% | **45.6%** |
+| names split less than words by | ∞ (never) | **2.0×** |
+
+v2 never split a name and rarely split a word. **v3 splits almost every word and half of
+all names.** The *relative* preference survives (names 2× safer than words) but the absolute
+behaviour is a different regime — and it is the level-1 router's 5% keep showing up here: a
+router compressing 4× harder places boundaries in places v2's did not.
+
+The earlier headline "**invented names are never split**" is therefore **true of v2 and
+false of v3.** It must not be stated about "the model" without saying which one.
+
+| in-context learning | first mention | 5th | re-emitted |
+| --- | --- | --- | --- |
+| familiar | 0.63 | 0.01 | 12/18 |
+| invented | 2.91 | 0.04 | 9/18 |
+| nonsense | 5.76 | 0.60 | — |
+
+The learning curve is intact and ordered correctly (familiar < invented < nonsense). Name
+re-emission dropped slightly (9/18 vs v2's 12/18) — consistent with a model that splits
+names more.
+
+## Block C on v3: still no consolidation, and the null now matters more
+
+| tier | v3 excess vs null | verdict | v2 excess |
+| --- | --- | --- | --- |
+| T1 plausible | +0.087 | no evidence | +0.048 |
+| T2 unlikely bigrams | +0.261 | inconclusive | +0.103 |
+| T3 string noise | **+0.404** | inconclusive | −0.129 |
+| real_name | −0.528 | no evidence | +0.378 |
+| common_noun | −0.055 | no evidence | −0.116 |
+
+Dense control: **exactly 0.000 on all five tiers** — the metric is still valid.
+
+By the pre-committed rule (ladder must beat the control **and** `real_name` must not be the
+largest): **negative.** The largest excess is `T3_string_noise` — the tier that should be
+the *hardest* to consolidate — and `T1`, the tier designed to be consolidatable, is "no
+evidence". A genuine consolidation mechanism would rank T1 ≥ T2 ≥ T3; v3 ranks them in
+reverse.
+
+That reverse ranking is itself informative: with v3 splitting everything, chunks-per-name
+starts at ~2 (v2: ~0.1), so there is *headroom* for the first time — and the model uses it
+most on the noise tier, which is **memorisation, not consolidation.** A nonsense string has
+no structure to learn; what drops is raw copy-cost.
+
+## What v3 established, in one paragraph
+
+Two dechunk bugs were fixed and the model trained to the same bpb as before the fix — so the
+bugs were not costing loss. The fix changed the model's *behaviour* (router keep 21% → 5%,
+split rates up 10×, signal into the inner net down 10×) without changing its *quality*. That
+is the clearest evidence yet that **heldout bpb on 1024-byte blocks is insensitive to
+architectural properties we care about**, and that the scale-up in `findings.md` §7 needs a
+metric that can see them (long-range recall, §"Is v3's higher compression better").
