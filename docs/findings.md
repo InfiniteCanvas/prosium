@@ -1128,3 +1128,25 @@ stable enough across it that a recipe proven on 0.8B should carry.
 attention — **executes on aarch64 + sm_121a**. This is the capability the project lacked
 when `mamba-ssm` / `causal-conv1d` would not build; a pretrained implementation of the
 same family now works out of the box.
+
+### Why no Qwen3.8 model is the v4 donor (checked, not assumed)
+
+The entire Qwen3.8 line is three models:
+
+| model | architecture | size | full training | verdict |
+| --- | --- | --- | --- | --- |
+| Qwen3.8-27B | `qwen3_5` dense, d=5120, 64 L | ~22B text | ~350 GiB vs 121.6 | the **destination**, not the donor |
+| Qwen3.8-2.4T-A95B | `qwen3_5_moe`, 512 experts | 2.4T total | — | not a candidate |
+| **Qwen3.8-Flash-Next** | **`qwen4_exp`** MoE, d=2560, 48 L, 512 experts / 10 active | small *active*, large *total* | — | wrong tool, see below |
+
+**Flash-Next is the tempting one and the wrong one.** It is a *different architecture*
+(`qwen4_exp`, not `qwen3_5`) — so a recipe learned on it does not transfer to the 27B. It is
+MoE, and **looping MoE layers is unexplored**: Qwen's expert router would run on every pass,
+and whether expert selection should agree across loop passes is an open question. Stacking
+that on "does looping work for us" makes a failure unattributable. And training memory
+scales with **total** expert parameters, which will not fit. It is a reasonable *product*
+comparison point if Qwen4 ships in that shape — a v5+ question, not a v4 one.
+
+**Decision:** v4 donates from `Qwen3.5-0.8B`, the smallest member of the *same* `qwen3_5`
+family as the 27B (identical 3:1 linear/full pattern, identical 248k vocab). The retrofit
+recipe proven there carries up; a recipe on Flash-Next would not carry to the 27B.
