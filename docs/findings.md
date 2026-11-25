@@ -820,3 +820,105 @@ Every H-Net at scale needs its control. At 150M that is **67 h** for the dense a
 (3× the H-Net). A cheaper control is the **FLOP-matched** one from the pre-committed rule:
 run the dense arm for 1/1.25 of the bytes, ~53 h. Still a campaign. Budget for it or accept
 that the comparison at scale is against the *v3-era* dense run, which is not size-matched.
+
+---
+
+## 8. Retrofitting a pretrained base into the looped inner net (GLM-5.4's path)
+
+Proposed (user, 2026-11-25): do what Zhipu did — convert a pretrained dense model into a
+looped one and continue training the whole thing, so the dynamic encoder is still trained
+jointly but starts from a much better inner net.
+
+### RETRACTION: I said this path was closed to us. It is not.
+
+`hnet-2stage.md` says a retrofit is "impossible" because the encoder must train jointly.
+That overstated it. Zhipu's recipe is **continued training of the whole model after
+conversion**, which is joint training — it just starts from pretrained weights instead of
+random ones. The joint requirement rules out *freezing* the chunker, not *warm-starting*
+the inner net. Retracted.
+
+### Why it is attractive here specifically
+
+Our 75M model, by component:
+
+| component | params | share |
+| --- | --- | --- |
+| inner looped net (8 blocks × 2 passes) | **53.1M** | **70.5%** |
+| stage 1 (enc + dec + router + proj) | 15.6M | 20.8% |
+| stage 0 | 6.4M | 8.5% |
+| tok_emb / head / norm_f | 0.1M | 0.2% |
+
+**70% of the parameters are the looped inner net** — exactly the part a pretrained base
+supplies. And at scale that share grows: at 150M the inner net is where almost all of the
+time goes. A good init there is the single largest lever on the 42-hour budget in §7.
+
+### Candidate donors (all ungated, verified on the hub)
+
+| model | d | layers | heads | ffn | params | fit |
+| --- | --- | --- | --- | --- | --- | --- |
+| **Pythia-160M** | **768** | 12 | 12 | 3072 | 162M | **exact width match** |
+| Pythia-410M | 1024 | 24 | 16 | 4096 | 405M | needs a 768→1024 proj or a wider inner net |
+| SmolLM2-135M | 576 | 30 | 9 | 1536 | 135M | narrower; 30 layers → 4 passes of 8 |
+| SmolLM2-360M | 960 | 32 | 15 | 2560 | 362M | |
+
+**Pythia-160M is the natural donor**: `d_model = 768` is exactly our inner width, 12
+layers fit an 8-block looped stack with 4 to spare, and it uses rotary embeddings like us.
+
+### Mechanical differences to handle (none are blockers)
+
+| | Pythia | ours | conversion |
+| --- | --- | --- | --- |
+| attention | fused `query_key_value` [2304, 768] + bias | split `qkv` [2304, 768], no bias | split rows; fold bias into a zero-init or drop |
+| MLP | GELU, `dense_h_to_4h` / `dense_4h_to_h` | SwiGLU, 3 matrices | **not transferable** — keep Pythia's GELU MLP in the inner net, or re-init the MLP |
+| norm | LayerNorm with bias | LayerNorm | direct |
+| RoPE | rotary, head_dim 64 | rotary, head_dim 64 | direct |
+| embedding / head | 50,304-token vocab | none (byte-level, head is ours) | **discard** |
+
+### The honest limitation — this is a *weaker* form of what Zhipu did
+
+Zhipu loops the middle of a model whose **input is unchanged**: it still sees tokens. Our
+inner net's input **changes**, because the chunker is being trained:
+
+| | bytes per vector at the inner net |
+| --- | --- |
+| Pythia's training input (BPE) | ~4.5 |
+| ours, v2 | ~22 |
+| ours, v3 | ~117 |
+
+So the pretrained layers receive a **5–25× coarser** input distribution than they were
+trained on, produced by a chunker that starts out random. What transfers is the *generic*
+ability to process a sequence of 768-wide vectors with residual attention — not the
+token-specific tuning. Expect the first few hundred steps to **lose** the donor's advantage
+before the chunker produces inputs the blocks can use.
+
+**This is a hypothesis, not a plan with a known payoff.** It could be a large win (the
+attention/MLP weights are a sane init for any sequence model) or it could wash out (the
+input-distribution shift dominates at our scale). It is testable in ~2 hours at 75M.
+
+### The experiment, with its control
+
+| arm | inner-net init | everything else |
+| --- | --- | --- |
+| **R** | Pythia-160M layers 0–7 (attention + GELU MLP) | identical to v3 |
+| **C** | random (v3) | identical to v3 |
+
+Same seed, same data, same LR schedule, same 2,000-step budget for the first look.
+Decision rule, committed in advance:
+
+- **R beats C at 2k / 5k / 10k steps on heldout bpb** → the init transfers; adopt it and
+  size the 150M run around a Pythia donor.
+- **R and C converge to the same curve** → the input shift washes out the advantage; report
+  it, and do not spend a 42-hour run on the retrofit.
+- **R is worse** → the donor's scale (trained on 50k-token inputs) is actively harmful
+  through our chunk inputs; report and abandon.
+
+What must NOT happen: concluding from bpb alone that the retrofit "worked" without the
+samples, because a pretrained init can produce fluent-looking output for thousands of steps
+on the strength of its prior alone, before the chunker has learned anything.
+
+### Also unblocked by this: the dense baseline
+
+If the inner net comes from Pythia, the **dense control** for the same experiment is
+"Pythia-160M continued on our data with its own tokenizer removed and byte-level input
+added" — which is itself a retrofit. That comparison is cleaner than the v3-era one and
+costs the same as the looped arm.

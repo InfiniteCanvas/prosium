@@ -102,21 +102,23 @@ the innermost one where the sequence is shortest and extra depth is cheapest.
 5. Parameter count in the 80-150M band.
 ---
 
-## What we took from GLM-5.4, and why a retrofit is impossible for us
+## What we took from GLM-5.4 — and a correction on the retrofit
 
-GLM-5.4 (Zhipu) converts a **pretrained dense** base into a Loop Transformer by continued
-training on the middle layers. That path is **closed to us**, and the reason is the crux of
-this project:
+GLM-5.4 (Zhipu) converts a **pretrained dense** base into a Loop Transformer by looping its
+middle layers and **continuing to train the whole model**.
 
-> **the dynamic encoder has to be trained jointly with everything else.**
+> **RETRACTION.** This section previously said that path was "impossible for us" because
+> the dynamic encoder must train jointly with everything else. That was overstated. Zhipu's
+> recipe *is* joint training — it starts from pretrained weights instead of random ones.
+> The joint requirement rules out **freezing** the chunker; it does not rule out
+> **warm-starting** the inner net. Analysis and a controlled experiment design are in
+> `findings.md` §8.
 
-A retrofit would start from a model that has no chunker. Adding one afterwards means the
-routers are learning boundaries against a frozen body of representations they did not shape —
-which is exactly the "frozen boundaries" condition Cartesia measured as worse than end-to-end
-(0.7504 vs 0.7488 at 1e19.5, and that comparison is *generous* to the frozen arm). Our own
-earlier detached-router runs were the same mistake.
-
-So: no pretrained shortcut. Everything is trained from scratch, jointly, by necessity.
+What remains true of the original point: a retrofit cannot **skip** joint training. The
+chunker still has to learn to produce inputs the pretrained blocks can use, and our inner
+net's input is 5–25× coarser than the donor's (bytes per vector: ~4.5 for BPE, ~22 for v2,
+~117 for v3). So this is a *weaker* form of what Zhipu did, and whether it pays off is an
+open, testable question — not a given.
 
 ### What we did adopt
 
