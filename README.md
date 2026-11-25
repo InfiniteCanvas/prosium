@@ -27,6 +27,8 @@ Three constraints drive every decision:
 | [docs/design.md](docs/design.md) | The arguments, the constraints, and what the evidence does *not* support. |
 | [docs/research-notes.md](docs/research-notes.md) | Literature summary + ranked open questions. |
 | [docs/data-collection.md](docs/data-collection.md) | **Read before downloading anything.** Corpus plan. |
+| [docs/corpus-status.md](docs/corpus-status.md) | What is actually on disk, measured sizes, and what the cleaning did. |
+| [docs/training-harness.md](docs/training-harness.md) | The training code, what is verified, measured throughput, and the data-budget decision. |
 | [docs/base-model.md](docs/base-model.md) | Base model spec (provisional until the sweep runs). |
 | [docs/architecture-sweep.md](docs/architecture-sweep.md) | The three experiments that decide the design. |
 | [docs/eval.md](docs/eval.md) | How to measure prose without a judge, and the diversity safeguard. |
@@ -43,6 +45,8 @@ Q3 is the novel one and the one that matters most for the roleplay requirement.
 
 ## Design in one picture
 
+![architecture](docs/architecture.svg)
+
     base     250-400M, byte-level, FineWeb-Edu ~8-20B tok    <- train once
       └─ anneal   gutenberg_clean_en          -> literary voice
       └─ sft      dialogue sets (small)       -> format + register
@@ -50,7 +54,7 @@ Q3 is the novel one and the one that matters most for the roleplay requirement.
 
 ## Environment
 
-- Host: DGX Spark, aarch64, 128 GB unified (273 GB/s), driver 580.178.04.
+- Host: **ASUS Ascent GX10** (partner GB10 system, aarch64), 128 GB unified pool→**121.6 GiB usable**, 273 GB/s, driver 580.178.04.
 - Host CUDA userspace is currently broken (`cuInit` → error 304). **Use docker `--gpus all`.**
 - Torch pins matter: only `torch 2.15.0+cu132` carries a native sm_121a cubin.
 

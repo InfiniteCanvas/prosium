@@ -1,0 +1,31 @@
+[project]
+name = "prosium"
+version = "0.1.0"
+description = "Small prose-specialised LM: looped depth, dynamic encoding, byte-level substrate."
+requires-python = ">=3.12"
+
+# Pin exactly. Per docs/findings.md §1: the default aarch64 wheel on PyPI is the cu130
+# build, and the only wheel carrying a native sm_121a cubin is torch 2.15.0+cu132 from
+# download.pytorch.org. An unpinned install silently picks the slower build with no error.
+dependencies = [
+    "torch==2.15.0+cu132",
+    "numpy>=2.0,<3",
+]
+
+[project.optional-dependencies]
+# data collection only; training does not need these
+collect = ["pyarrow>=16", "transformers>=4.40"]
+
+[tool.uv]
+# uv would otherwise prefer PyPI's cu130 wheel
+index-strategy = "unsafe-best-match"
+
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cu132" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true

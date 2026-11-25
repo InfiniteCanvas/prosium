@@ -1,6 +1,6 @@
 # prosium — design notes
 
-Small prose-specialised LM for roleplay (SillyTavern). Target <1B params on one DGX Spark (GB10).
+Small prose-specialised LM for roleplay (SillyTavern). Target <1B params on one GB10 box (ASUS Ascent GX10).
 
 ## The constraint that drives everything
 
@@ -70,6 +70,12 @@ Status: **partially verified, needs care.**
   directly provide (its router is a local adjacent-difference detector: p_t = 1/2(1 - cos(q_t, k_{t-1}))).
 - The 10x-less-data headline is vs a 3B model on a frontier mix; it is not a property we can bank.
 - Looped-layer gains are mostly reported at fixed *parameters*, not fixed FLOPs.
+- **From-scratch looping loses on pretraining compute.** Zhipu's GLM-5.4 report states
+  plainly that "looped models trained from scratch still lag behind unshared models under
+  the same pre-training compute budget", and they therefore *retrofit* an already-pretrained
+  base rather than pretrain looped. Our justification for looping is the **decode
+  bandwidth** constraint (273 GB/s, depth must stay cheap at batch 1), not pretraining
+  efficiency. Those are different claims; do not conflate them. See findings.md §5b.
 
 ## Experiment ladder (ordered by information gained per dollar)
 

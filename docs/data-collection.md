@@ -17,6 +17,27 @@ Key asymmetry: **voice needs very little data; competence needs a lot.**
 A few megabytes of prose you love can move style. Nothing you can collect can teach
 a model what a sword is if it never read anything.
 
+## 0. Where the bytes live
+
+Bulk corpora are on the **external drive**, not the SSD:
+
+    /media/chaana/Data/prosium/data/      <- real files (USB4, ntfs3, ~770 MB/s)
+    data/raw       -> symlink
+    data/processed -> symlink
+    data/private   <- stays on the SSD, small and private by design
+
+Two hazards this layout creates, both handled in the scripts:
+
+- **It is a USB drive.** Unplug it and `data/processed` is an empty mountpoint; a naive
+  `rm -rf data/processed/*` or a "fresh" download then writes to the SSD invisibly.
+  Run `tools/collect/check_mount.sh` before any job that writes there.
+- **NTFS has no POSIX modes or ownership.** `chmod` is a no-op, so nothing there can be a
+  secret. That is why `data/private/` (novels, preferences) does not go on the drive.
+
+Free space: 178 GB at time of writing (206 GB before the Gutenberg pull). FineWeb-Edu at 8–20B tokens needs ~3–8 GB; the
+dialogues ~30 MB. The drive is not the constraint for the training corpora — the GPU and
+the schedule are.
+
 ## 1. The broad corpus (pretrain)
 
 Use **FineWeb-Edu**, not The Pile.
@@ -27,6 +48,37 @@ Use **FineWeb-Edu**, not The Pile.
 
 Target: **8–20B tokens**. This is the expensive stage and the one that sets whether the
 model is competent at all.
+
+### How big is that on disk (measured, 2026-11-24)
+
+The `sample/` directories are the official downsamples and they are **not token-labelled in
+their sizes**, which is the easy way to get this wrong:
+
+| Split | parquet on disk | rows | ≈ tokens |
+| --- | --- | --- | --- |
+| `sample/10BT` | 28.5 GB | ~5.2M | 10B |
+| `sample/100BT` | 286 GB | ~52M | 100B |
+| `sample/350BT` | ~1 TB | — | 350B |
+| full `data/` repo | **6.19 TB** | ~1.3B docs | ~1.3T |
+
+Calibration, measured rather than assumed: dataset `token_count` reconciles with a real
+GPT-2 tokenisation to within 0.01% (0.2153 tok/byte), so the column is trustworthy.
+Per shard: 2.15 GB parquet → 5.2M tokens, i.e. **~0.41 GB of parquet per billion tokens**,
+in 726 row groups of ~5 MB (1000 docs each).
+
+So: **8B tokens ≈ 3.3 GB on disk, 20B ≈ 8.2 GB.** The full 1.3T corpus is the only
+TB-scale thing here, and we never need it.
+
+The cheap way to take it — no need to ever hold a shard whole:
+
+    # stream row groups straight from the CDN, keep only what you want
+    python tools/collect/stream_parquet.py --repo HuggingFaceFW/fineweb-edu \
+        --shards "sample/10BT/{i:03d}_00000.parquet" --n 14 --max-tokens 8e9 \
+        --out data/processed/fineweb_edu.jsonl
+
+A row group is the unit of transfer: 5 MB in, 7 MB out, O(row group) memory. Streaming
+`sample/10BT` end to end pulls ~28 GB (not 2×) if you filter by `int_score` as you go.
+Storage lives on the external drive — see §0.
 
 ## 2. Gutenberg (anneal)
 

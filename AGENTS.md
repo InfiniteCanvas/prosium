@@ -1,0 +1,225 @@
+# AGENTS.md
+
+Instructions for AI agents working in this repo. Read this **and** `docs/` before
+changing anything. The docs are the project's memory; this file is the subset you will
+get wrong if you only skim.
+
+---
+
+## Python: uv, exclusively, no exceptions
+
+There is **one** way to run Python here:
+
+    uv run python script.py
+    uv run python -m pytest
+    uv sync                      # create/refresh .venv from pyproject.toml + uv.lock
+    uv add <pkg>                 # never pip install
+
+`uv` is at `~/.local/bin/uv` and is **not on `PATH`** — either use the full path or
+`export PATH="$HOME/.local/bin:$PATH"`. Do not install uv into the project `.venv`
+(that creates a bootstrap problem: removing `.venv` takes uv with it).
+
+Do **not** use `pip`, `python3 -m venv`, `virtualenv`, `conda`, `pyenv`, or system
+`python3` for anything in this repo. Do not create a second environment "just for
+scratch". If a package is missing, `uv add` it and commit the lockfile change.
+
+Why this is not cosmetic: the default aarch64 torch wheel on PyPI is the **cu130** build,
+and the only wheel carrying a native `sm_121a` cubin for this GPU is **`torch 2.15.0+cu132`**
+from `download.pytorch.org`. An unpinned install silently picks the slower build — no
+error, no warning, just a box that runs slower forever. uv is configured in
+`pyproject.toml` with `index-strategy = "unsafe-best-match"` and an explicit
+`pytorch-cu132` index to prevent exactly that.
+
+Corollary: if `pyproject.toml` and `uv.lock` disagree with what you installed, the lockfile
+is right and your environment is wrong. Run `uv sync`.
+
+---
+
+## The hardware is not what the docs first said
+
+This machine is an **ASUS Ascent GX10** — an OEM partner GB10 system, *not* an NVIDIA DGX
+Spark Founders Edition. See `docs/findings.md` §1. Consequences that bite:
+
+- **121.6 GiB usable memory, not 128.** The official figure is 128 **decimal** GB; `free -g`
+  printing `121` is correct, not a fault, and not missing RAM. Plan against ~113 GiB free.
+- **CUDA now works directly on the host — the old `cuInit` error 304 is gone.**
+  Verified 2026-11-25: `torch 2.15.0+cu132` reports `cuda_available=True`, capability
+  **`(12, 1)`**, and a bf16 matmul executes on `NVIDIA GB10` with no container. `findings.md`
+  §1 still says "work around with docker; do not assume host-inference is available" —
+  that is **stale**; training runs on the host now. Keep the docker path as a fallback if
+  the fault returns, but do not reach for it by default.
+- **`aarch64` only.** No x86-64 artifacts, no wheels that "should be fine".
+- GB10 targets compute capability **12.1** (`121-real` in CMake); CUDA Toolkit **13.0** is
+  the current minimum.
+- Partner OEMs publish firmware independently of NVIDIA — **DGX Spark update instructions
+  do not transfer to this box.** Use ASUS guidance.
+
+---
+
+## Data lives on an external drive, behind symlinks
+
+`data/raw` and `data/processed` are **symlinks** into `/media/chaana/Data/prosium/data/`
+(a USB4 NTFS drive). `data/private/` stays on the internal SSD.
+
+**Before any job that writes under `data/`, run:**
+
+    tools/collect/check_mount.sh
+
+If the drive is unplugged the symlink target is an unmounted mountpoint: writes silently
+land on the SSD instead, and a "clean up" can look like it succeeded. The guard refuses to
+run in that state; do not work around it.
+
+Do not put secrets in `data/processed/`: NTFS has no POSIX modes, so nothing there can be
+private. Private corpora (novels, preferences) go in `data/private/`, which is gitignored.
+
+---
+
+## Read this before training or proposing architecture
+
+The project has **already rejected** some questions as not worth answering. Do not
+re-propose them:
+
+- **Do not benchmark decode speed to decide anything.** At batch 1, looping is
+  *bytes-neutral*: dense `D` params read once costs the same weight bytes as `L` shared
+  params read `R` times when `D = L·R`. Loops are not a decode-speed win and nobody here
+  thinks they are. (This was measured, then discussed, then dropped.)
+- **Do not run a FLOP-matched dense-vs-looped sweep to "find out if looping wins".** The
+  reason for looping is *capacity*: this box has far more compute than bandwidth, so extra
+  serial compute is nearly free. That is an accepted design decision, not a hypothesis
+  under test.
+- The **real** open question is Q3: **does the model consolidate invented names in
+  context?** See `docs/architecture-sweep.md` Block C and `docs/findings.md`.
+
+Target for the first model: **~80–150M params, looped depth, dynamic encoding, emergent
+entity awareness, byte-level.** Build the training harness first; keep the architecture
+minimal and make one change at a time so failures stay attributable.
+
+---
+
+## uv does not re-download: it hardlinks from a 109 GB cache
+
+`~/.cache/uv` was already populated on this box. Installing torch is a cache hit, not a
+2 GB download, and `uv sync` finishes in minutes. If a "reinstall" seems slow, check
+whether you are on a different filesystem than the cache (uv falls back to copying) rather
+than assuming network.
+
+The side effect that confuses everyone: `.venv` reports ~5.3 GB but those bytes are
+**shared** with the cache via hardlinks (same inode, link count 2). `.venv` is not really
+5.3 GB of new disk. Do not measure disk cost with `du -sh .venv`.
+
+## Data budget, stated correctly
+
+The model is **byte-level**: ~4.5 bytes per token. So "tokens per parameter" needs
+converting:
+
+    bytes seen = (target_tokens_per_param / 4.5) × params
+
+At 150M params: 20 tok/param → 0.67 GB seen; 80 tok/param → 2.67 GB. The local Gutenberg
+corpus is **14.88 GB**, so it carries an 80–150M model with room to spare — a healthy
+budget here means *seeing the corpus several times*, not collecting more. Do not quote
+"we don't have enough data" for this model size; that applies at ≥300M.
+
+Do not report tokens without saying whether they are bytes or BPE tokens. Report **bpb**,
+never raw loss, when comparing anything.
+
+---
+
+## Corpora: what exists and what it is for
+
+See `docs/corpus-status.md` for the authoritative table. In brief:
+
+| Corpus | Path | Stage |
+| --- | --- | --- |
+| Gutenberg, cleaned + normalised | `data/processed/gutenberg_norm.jsonl` | pretrain / anneal |
+| Dialogue sets | `data/processed/sft/*.jsonl` | **SFT only, never pretrain** |
+| Novels | `data/private/novels/in/` | **empty — do not fabricate** |
+
+- `role-play-bench` is **eval-only and deliberately not downloaded**. Never train on it.
+- The dialogue sets carry `"split": "sft_only"`. Respect it.
+- The corpus has already had Gutenberg boilerplate stripped and typography normalised
+  corpus-wide. **If you add a new corpus, run it through the same
+  `tools/collect/normalise.py` table** — otherwise curly quotes become a style signal that
+  only exists in one corpus.
+
+---
+
+## Things that are deliberately absent
+
+Do not "helpfully" add these:
+
+- **Tokeniser / packing code.** Byte-level substrate; there is no vocab to train. Packing
+  depends on decisions not yet made.
+- **A base-model training run at 250–400M.** The spec in `docs/base-model.md` is
+  provisional and the first model is 80–150M.
+- **FineWeb-Edu download.** Sized and streamable, not needed yet — the local corpus
+  covers this model size. Do not start a multi-GB pull without asking.
+- **Novel texts.** No synthetic stand-ins, no downloading copyrighted works. The pipeline
+  exists; the user supplies the files.
+
+---
+
+## Verify before you claim
+
+- Numbers in `docs/` are **measured**, with the method stated. If you add a number, say how
+  it was measured. If you cannot measure it, label it as an estimate.
+- Prefer running a small check to asserting. Several claims in this repo began as
+  plausible assumptions and were wrong (e.g. `gutenberg_clean_en` is not clean; the "128 GB"
+  reading; the corpus token estimate).
+- When a doc contradicts a measurement, **fix the doc**, including this one.
+---
+
+## Smoke tests: never use a tiny corpus
+
+**Do not shorten a smoke test by shrinking the corpus.** A router's chunk rate is a *batch
+statistic*; on a corpus with a few dozen documents it measures corpus composition, not
+model behaviour, and it produces confidently wrong conclusions.
+
+This has already cost two false diagnoses:
+
+1. A 20 MB smoke corpus made both routers appear collapsed to the degenerate corner
+   (keep = 0.00 / 1.00). With 300 MB they settled to 0.18–0.26. The loss weights were never
+   the problem.
+2. Router-tuning A/Bs on **two fixed sequences** over 300 steps measured *overfitting
+   speed* rather than stability — faster-learning configs memorised the pair, hit loss
+   0.002, and destabilised downstream modules. That made a harmless change (per-stage LR
+   multipliers) look three times harmful.
+
+**Rules:**
+
+- Minimum **300 MB** of corpus for anything involving routers, chunking, or per-stage
+  statistics. `--max-corpus-bytes 400000000` is the default for short runs.
+- Always sample **fresh batches** each step; never reuse a fixed tensor for >1 step.
+- Always evaluate on **held-out** data and compare `heldout_bpb`, never train loss.
+- Shorten a run by reducing **steps**, not data.
+
+```
+# the correct shape of a 10-minute experiment
+uv run python experiments/train/train_hnet2.py --steps 700 --block-size 512 \
+    --batch-size 4 --grad-accum 2 --max-corpus-bytes 400000000 \
+    --eval-every 200 --log-every 25 --out /tmp/ab-<name>
+```
+
+If a result only reproduces on a tiny corpus, it is not a result.
+
+---
+
+## Process checks: `pgrep -f` matches itself
+
+`pgrep -f "<pattern>"` matches the shell running the `pgrep` command when the pattern
+appears in that command line. This produced **three separate false "STILL RUNNING"
+readings** in this project, including once while the process was actually cleanly stopped.
+
+Use one of these instead:
+
+```
+# correct: only real python processes, no self-match
+ps -eo pid,etime,cmd | grep "[p]ython3 experiments/train"
+
+# correct: bracket trick prevents the match
+pgrep -f "[t]rain_hnet2.py"
+
+# wrong: matches the bash -c wrapper that contains the literal string
+pgrep -f "train_hnet2.py"
+```
+
+When reporting whether a job is alive, report the `ps` output, not a bare `pgrep` result.

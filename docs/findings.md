@@ -1,6 +1,6 @@
 # prosium — findings
 
-Small prose-specialised LM for roleplay (SillyTavern). One DGX Spark (GB10).
+Small prose-specialised LM for roleplay (SillyTavern). One GB10 box (ASUS Ascent GX10).
 
 This file records verified facts, with sources. `design.md` holds the arguments built on them.
 
@@ -25,12 +25,35 @@ Compute headroom is ~3 orders of magnitude larger than bandwidth needs for small
 
 ### Measured on our unit
 
+- **Identity: ASUS Ascent GX10, not NVIDIA DGX Spark Founders Edition.** Read from
+  `/opt/nvidia/dgx-oobe-customizations/customize.json` (`company: "ASUS"`,
+  `deviceType: "Ascent GX10"`) via the NVIDIA `dgx-spark-skills` identification helper.
+  It is a partner GB10 system; treat "DGX Spark" in these docs as shorthand for
+  "GB10-class box", not as the NVIDIA SKU. This matters because partner OEMs publish
+  **firmware independently of NVIDIA**, so DGX-Dashboard-based update instructions and
+  Founders-Edition firmware guidance do not transfer. Use ASUS guidance for firmware.
+- **Memory is 130,593,828,864 B = 121.6 GiB, not 128 GiB as usable memory.** The official
+  figure (128 GB) is decimal: 128e9 B = 119.2 GiB allocated to the system, and the
+  observed 130.6e9 B / 121.6 GiB is consistent with that pool minus firmware carve-out.
+  The two numbers are not in conflict — but `free -g` reporting "121" is correct and
+  must not be read as a fault or as missing RAM. Two consequences for planning:
+  model+optimiser+activations must fit under **~113 GiB available**, and
+  `torch.cuda.mem_get_info()` on the unified pool will report *less* than 128, not 128.
+- 20 logical cores, aarch64 — matches the documented 10 × Cortex-X925 + 10 × Cortex-A725.
 - CPU-side streaming bandwidth: ~35 GB/s read, ~52 GB/s (2r+1w), ~41 GB/s copy.
   This is the CPU's view and understates the GPU path; use 273 GB/s for planning.
-- Host CUDA userspace is currently broken: `cuInit` returns **error 304**.
-  A container with `--gpus all` works fine (nvidia-smi sees GB10, driver 580.178.04).
-  Cause is unknown (`nvCheckOkFailedNoLog ... NV_ERR_NO_MEMORY` seen in the kernel log).
-  **Work around with docker; do not assume host-inference is available.**
+- ~~Host CUDA userspace is currently broken: `cuInit` returns **error 304**.~~
+  **Resolved as of 2026-11-25 — host CUDA works.** Verified with the project's pinned
+  env (`uv sync`, `torch 2.15.0+cu132`): `cuda_available=True`, device capability
+  **`(12, 1)`**, and a bf16 matmul runs on `NVIDIA GB10` directly on the host, no
+  container. The earlier fault was `cuInit` → error 304 with
+  `nvCheckOkFailedNoLog ... NV_ERR_NO_MEMORY` in the kernel log; it is no longer
+  reproducible. **Training runs on the host.** Keep the docker `--gpus all` path as a
+  fallback, not as the default.
+
+  Caveat worth stating: we do not know *why* it started working, so we cannot promise it
+  stays fixed. If `cuInit` fails again, first try `uv run python -c "import torch;
+  print(torch.cuda.is_available())"` before reaching for docker.
 
 ### Software stack (correct pins)
 
@@ -43,7 +66,15 @@ the whole box gets slower with no error.
     UV_EXTRA_INDEX_URL="https://download.pytorch.org/whl/cu132 https://download.pytorch.org/whl/cpu"
 
 Verified: `torch 2.15.0+cu132`, `triton 3.9.0` for cp312/aarch64.
-`torch.float4_e2m1fn_x2` and `torch._scaled_mm` are present.
+
+**Cross-check against NVIDIA's current guidance (2026-11-24):** the `dgx-spark-skills`
+collection states CUDA Toolkit **13.0 is the current minimum supported version**, and
+that GB10 targets compute capability **12.1** (`121-real` for CMake). The `+cu132`
+wheel satisfies that floor. It also warns that for NGC containers you must verify the
+exact arm64 tag against the DGX Spark support matrix rather than inferring compatibility
+from the CUDA version alone — relevant if any sweep runs containerised.
+
+`torch.float4_e2m1fn_x2` and `torch._scaled_mm` are present (verified in `+cu132`).
 
 ---
 
@@ -223,3 +254,357 @@ match the *roleplay register* far better but have unclear licensing.
 - Project at `~/repos/prosium`, git-initialised.
 - Scratch venv/caches from the exploration pass were removed; nothing was installed system-wide.
 - `uv` 0.11.3 at `~/.local/bin/uv`. Host python is PEP-668 externally managed; use venvs.
+### Thermal / power throttling (recurring, 2026-11-25)
+
+This box has been observed running at **~80% of max SM clock** (idle 2398 MHz vs 3003 MHz
+max), with a **power cycle clearing it**. The user reports this has happened before.
+Treat a sudden ~20% throughput drop as environmental, not as a regression in our code.
+
+Check before concluding anything about performance:
+
+    nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.sm,clocks.max.sm,clocks_throttle_reasons.active --format=csv
+
+`nvidia-smi` works directly on the host (see the cuInit note above). Note that on this
+board the throttle-reason field reported `0x0` (no reasons) even when clocks were capped,
+so the important number is **`clocks.sm` vs `clocks.max.sm`**, not the throttle flags.
+
+Measured throughput for reference, so a slowdown is detectable:
+
+| Workload | Throughput |
+| --- | --- |
+| bf16 8192³ matmul (raw GPU ceiling) | ~96 TFLOP/s |
+| 94M looped model, eager, depth 24 | ~7.6 TFLOP/s, 606 ms/step |
+| same, `torch.compile` | ~12.1 TFLOP/s, 381 ms/step (1.6×) |
+| same, dense depth 24 (no loop reuse), eager | 714 ms/step, 19.3 TFLOP/s |
+
+The large gap between 96 and 12 TFLOP/s is **per-op dispatch overhead**, not arithmetic:
+eager training issues many small matmuls. `torch.compile` recovers part of it. If you
+measure well below these numbers and `clocks.sm < clocks.max.sm`, power-cycle.
+
+---
+
+## 4b. Cartesia posts I/II (Oct 2026) — corrections and additions
+
+Read 2026-11-25. Sources:
+<https://www.cartesia.ai/blog/from-tokens-to-bytes-part-1> and
+<https://www.cartesia.ai/blog/from-tokens-to-bytes-part-2>.
+
+Several things in §4 above are now out of date or were never right. The most important
+one invalidates an experiment we actually ran and reported.
+
+### RETRACTED (again): the router is NOT lookahead, and we did not build the "wrong" model
+
+I claimed our causal `cos(qₜ, kₜ₋₁)` router was the criticised LH-Net and that the official
+H-Net differs. Reading the released code (`goombalab/hnet`, `hnet/modules/dc.py`) shows
+that is **false**:
+
+- Training: `cos_sim = cos(q(h[:, :-1]), k(h[:, 1:]))` — an *alignment shift*, not lookahead.
+- Inference: `step()` compares `q(last_hidden_state) · k(hidden_states)` — i.e. boundary at
+  position i is decided from `cos(h_{i-1}, h_i)`, **strictly causal**, only past context.
+
+So the published router is exactly the causal adjacent-difference detector we implemented.
+Our boundary rule was right. What was actually wrong was peripheral to the router:
+the loss formula, the normalisation we bolted on, and the detach.
+
+Separately, our earlier §4 claim that "1-stage H-Net collapses to whitespace boundaries"
+does still describe the 2025 *paper* result; the posts say the current in-house version
+improves on it. That part stands.
+
+### CORRECTION: "1-stage H-Net collapses to whitespace boundaries" is about the OLD model
+
+§4 records, from the 2025 paper, that 1-stage H-Net rediscovers words. These posts
+introduce a **substantially improved in-house H-Net**, and explicitly contrast it with the
+old one, which they now call **LH-Net** ("lazy"/"lookahead"):
+
+- LH-Net decides a boundary only after seeing the start of the next chunk (lookahead).
+  This hurts next-byte prediction and multi-stage hierarchy.
+- The current H-Net does not do this, and its boundaries are **"context-based, not
+  pattern-based"**. Their stage-0 chunks align with stems (`track|ers`, `wonder|ed`,
+  `near|by`) where LH-Net produced `r|hino`, `mas|s`, `e|thical`.
+
+We built a 1-stage H-Net with a pure causal `k_{t-1}` comparison — that is the **LH-Net**
+style, i.e. the model the paper criticises. Our negative consolidation result therefore
+says nothing about the current architecture. **This is a real correction to §4, not a
+nicety.**
+
+### MISSED: the compression ratio is set by a "strong auxiliary loss"
+
+§4 records the ratio loss (eq. 10) and we implemented exactly that. The posts are clearer:
+the chunking loss is an **auxiliary loss** whose job is to hit a **target compression
+ratio**, and in their controlled sweep it is *strong* — the H-Net compression ratio is
+**matched to BPE's 4.57 bytes/chunk** via that loss.
+
+We used `ratio_loss_weight=0.001` and a separate anchor at 1.0, after measuring that
+Eq. (10) alone drags the rate to zero. Their framing suggests our weights are the problem,
+not the loss: Eq. (10) is meant to be the constraint, weighted strongly enough to hold
+~4.5 bytes/chunk, and the *anchor* is what we added because our implementation of (10) has
+no minimum at the target. Worth reconciling against the actual released code before
+trusting our formula.
+
+### MISSED: target compression is ~4.5 bytes/chunk for language
+
+We set `chunk_ratio=0.25` (4 bytes/chunk) for the first run and 0.5 for the second, as a
+resolution hack. The reference point is **BPE-matched, 4.57 bytes/token** for their mix,
+and ~8 bytes/unit for the big 2-stage run (which trained to ~7.x). So ~0.22 keep rate is
+the natural target for prose, and our 0.5 run was not a realistic operating point.
+
+### MISSED: the 2-stage architecture is concrete, and it is not Mamba-only
+
+Their large 2-stage H-Net:
+
+- outer (byte) stage: **4 Mamba-2 layers in the encoder, 4 in the decoder**
+- next stage: a **sliding-window attention block + 4 more Mamba-2 layers on each side**
+- main network: 40-layer Transformer, global attention in every layer
+- compression targets: **4× then 2×** through the two outer encoder stages
+
+That sliding-window attention block is the bit we did not know about, and it is the
+likely reason multi-word groups are found: local attention + SSM gives phrase-level
+context that a pure causal router cannot see.
+
+### MISSED: exact optimisation recipe for the large run
+
+- AdamW (0.9, 0.95), weight decay 0.1, grad clip 1.0
+- **peak LR 2e-4**
+- WSD schedule, **warmup of 5B token-equivalents**, cooldown over the last 15%
+- hyperparameters transferred from the baseline **without extra tuning**
+
+Our peak LR was 1e-3 — 5× theirs — and warmup was 2% of steps. Worth trying their value.
+
+### IMPORTANT: loss-to-loss, not loss-to-compute, is the metric that matters
+
+Part II's central claim: at **equal validation bpb**, byte-level and H-Net models have far
+better **OLMES bpb** than BPE (1.61× for H-Net vs BPE), and BPE-without-pretokenization is
+worse still. The conclusion they draw is that compute-to-loss laws alone can mislead:
+**tokenization quality shows up in how well pretraining transfers, not in validation loss.**
+
+This changes what we should measure. Our entire harness tracks bpb; the argument in these
+posts is that bpb is the *wrong* axis for judging the encoding. For prose the analogue of
+OLMES would be held-out downstream-style measures — plausibly our consolidation metric is
+closer to that spirit than bpb is.
+
+### MISSED: end-to-end beats frozen boundaries, decisively and cheaply measured
+
+Table 2 of Part II is the experiment we should copy. Same architecture, same compression
+ratio, three boundary sources at three FLOP budgets:
+
+| FLOPs | entropy proxy | H-Net proxy (frozen) | end-to-end |
+| --- | --- | --- | --- |
+| 1e19 | 0.8160 | 0.8139 | **0.8001** |
+| 1e19.5 | 0.7623 | 0.7504 | **0.7488** |
+| 1e20 | 0.7138 | 0.7057 | **0.7027** |
+
+End-to-end wins at every budget, and the proxy comparisons are *generous* to the proxies
+(proxy training and inference FLOPs are not counted). This confirms the user's correction:
+the router must train jointly. Our detached-router runs are the "frozen H-Net proxy" row,
+which is the worst non-heuristic option.
+
+### MISSED: pretokenization matters more than the tokenizer choice
+
+Part II quantifies a hidden prior. The regex pretokenizers in GPT-2/cl100k/o200k split text
+into words *before* BPE sees it. Removing it (BPE-NP) makes compression better (6.03 vs
+4.57 bytes/token) but **compute-to-loss worse by 1.48× and loss-to-loss worse by 1.26×**.
+Net: pretokenization is worth ~1.9× when translating compute into downstream performance.
+
+Relevance: our byte-level model has no such prior, which is exactly the "bitter lesson"
+position they advocate. Good for us — but it means we should expect to pay compute that BPE
+does not, and their headline is that H-Net is the only no-prior method that still beats BPE.
+
+### MISSED: in-context tokenization is described qualitatively, and our test is the right idea
+
+Part I, Figure 11: a new concept is split into several chunks, and *"as it encounters the
+same word multiple times, it progressively learns to group the word into fewer chunks."*
+They also describe two other behaviours we never tested:
+
+- **Repeated formats** — repeated phrases get *very large* chunks to conserve compute.
+- **Recurring motifs** — repeated letter/digit blocks (`LURD`, `2526`) get grouped.
+
+So consolidation is not just about names; repeated *structure* compresses more, which
+would be easier to measure (longer spans, more signal) than a 9-byte invented name at low
+keep rates.
+
+### MISSED: their qualitative claim is unquantified — our metric is still novel
+
+Consolidation in the posts is a figure caption, no numbers, no rate, no comparison to a
+tokenized baseline. So the Q3 experiment remains genuinely open even in their own
+write-up. Our instinct to measure it is right; the execution needs to follow their
+(improved, non-LH) architecture.
+
+### What to change in our plan, concretely
+
+1. **Do not treat the negative consolidation result as informative.** It tested the LH-Net
+   boundary. Rebuild the router without lookahead and re-test.
+2. **Train the router end-to-end.** Remove the detach; this is now supported by Table 2,
+   not just by intuition.
+3. **Target ~4.5 bytes/chunk** (keep ≈ 0.22) with a strong auxiliary ratio loss, rather
+   than tuning chunk_ratio for metric convenience.
+4. **Add the sliding-window attention block in the middle stage** when we go 2-stage.
+5. **Use peak LR 2e-4** and a much longer warmup; our 1e-3 was 5× higher with a 2% warmup.
+6. **Report loss-to-loss, not just loss-to-compute.** Pick a downstream-style held-out
+   measure for prose and plot (validation bpb → that measure).
+7. **Test consolidation on repeated structure too**, not only invented proper nouns.
+
+---
+
+## 5b. GLM-5.4 Loop Transformer (Zhipu, 2026-11-23) — what it means for us
+
+Source: <https://z.ai/blog/glm-5.4>. Read 2026-11-25.
+
+Their first flagship on a looped architecture: 28 layers of a 750B base model executed
+twice. Directly relevant because looping is the other half of our architecture.
+
+### CONTRADICTION with our plan: from-scratch looping loses
+
+> "while weight sharing improves parameter efficiency, **looped models trained from scratch
+> still lag behind unshared models under the same pre-training compute budget**. Instead of
+> pre-training from scratch, we adapted an already pre-trained base model into a Loop
+> Transformer through continued training."
+
+`docs/design.md` argues for looping on the grounds that it buys depth "at equal weight
+bytes", which is free because we are bandwidth-bound. That argument is still valid *for
+decode*. But it does **not** support the claim that a looped model trained from scratch is
+the better way to spend pretraining compute — and Zhipu, who shipped this, say it is not.
+
+**Consequence for us:** our design justification should say plainly that we are choosing
+loop-from-scratch for the *deployment* constraint (273 GB/s, small model, must keep depth),
+accepting a likely pretraining-compute penalty. Not that from-scratch looping is compute-
+efficient. It is an explicit trade, not a free win.
+
+Their retrofit path (pretrain dense, then convert middle layers to loops via continued
+training) is also open to us later and would be the cheaper experiment if looping ever
+needs validating at our scale.
+
+### VALIDATES our loop gating — and suggests improving it
+
+> "directly overwriting hidden states causes activation norms to blow up across iterations"
+
+They add **independent per-token gates per iteration**; after training, pass 1 writes
+conservatively (small gates) to keep scales stable, pass 2 opens the gates for refinement.
+Gates also adapt step size to token difficulty.
+
+We already have **zero-initialised per-loop gates**, which is the same idea — but ours are a
+single scalar per loop (`inner_gate` of shape `[n_loops]`). Theirs are per-token. Making
+ours per-token (shape `[n_loops, d_model]`) is a small change and matches their evidence that
+gate behaviour is token-dependent.
+
+### MISSED: their ablation design is the honest comparison
+
+At 30B they ran an **iso-parameter** comparison — same parameter count, looped vs unlooped,
+**~10% more training compute** for the looped version. Findings:
+
+- largest gains on math, scientific reasoning, and long-context;
+- **10–14% fewer output tokens** on most benchmarks, because reasoning shifts from explicit
+  output into implicit loop depth.
+
+**Our comparison is not iso-parameter.** The byte-level baseline is 94M and the 2-stage
+H-Net is 75M. Any bpb difference between them confounds architecture with size. A proper
+test would train a 75M dense against our 75M looped, or a 94M looped against the 94M dense.
+
+### MISSED: decode cost is dominated by KV cache, not weights
+
+> "A naive implementation keeps a full KV cache for every loop iteration, multiplying memory
+> usage with the loop count."
+
+They need a **hybrid KV cache** (global sharing across loops + an independent per-loop
+sliding window) to keep the extra loop's cost to one sliding window rather than a full
+context cache. We have not implemented per-loop KV at all — our loops re-run attention over
+the full sequence. At inference that means R× the KV memory and R× the attention FLOPs.
+
+This matters for our stated decode budget (`findings.md` §2), which counts **weight bytes
+only**. For a looped model the KV cache is part of the picture and our accounting omits it.
+
+### One observation that supports our design choice
+
+They find loops help most on **long reasoning chains** and less elsewhere. Roleplay is not
+long-chain reasoning — it is local coherence over a long context. So the expected benefit of
+looping for our use case is *weaker* than for theirs. Worth stating honestly; it does not
+invalidate loops, but the argument for them rests on the bandwidth constraint, not on the
+kind of gain Zhipu measured.
+
+### Their limitation, which we can probably ignore
+
+> "it tends to get caught in overly long 'marathon thinking' loops"
+
+A generation-control issue at their scale, not something a 75M prose model exhibits.
+
+## 5c. Q3 answered: entity handling works, but not via consolidation
+
+The open question in `docs/architecture-sweep.md` Block C was "does the model consolidate
+invented names in context?". **Answered, with a control, and the answer is no — but the
+requirement behind the question is met by a different mechanism.**
+
+Full tables in `training-harness.md`, section "BLOCK C — CONSOLIDATION METRIC, FINAL RESULT".
+
+**The negative result.** Against a positional null control, the finished 2-stage H-Net shows
+no tier where consolidation exceeds the null and differs from the `real_name` control. The
+byte-level dense baseline returns excess = exactly 0.000 on all five tiers, which validates
+the metric: a model that cannot chunk cannot consolidate, and the null catches that.
+
+**The mechanism.** The router never splits invented names (1.3% of occurrences have an
+internal boundary, vs 21.4% for ordinary capitalised words). A name is already one chunk at
+first mention, so the compression-over-time that the metric measures has no headroom.
+
+**What the model does instead** — and this is what actually matters for the use case:
+
+| | first mention | fifth mention | re-emitted in continuation |
+| --- | --- | --- | --- |
+| familiar `Elizabeth` | 0.41 nats | 0.01 nats | 5/6 samples |
+| invented `Vaelthorn` | 2.76 nats | 0.03 nats | **4/6 samples** |
+| nonsense `Kvrnnthq` | 5.13 nats | 0.67 nats | — |
+
+It learns an unseen name from context with no dictionary and no `<unk>`, and keeps emitting
+it. The `Kvrnnthq` row is the important control: the model memorises *any* byte string but
+can only *predict* one with plausible structure.
+
+**Consequence for the design.** The no-dictionary byte-level requirement is satisfied, and
+satisfied for a stronger reason than "consolidation over time": a novel proper noun is
+treated as one unit from the start. For the SillyTavern use case this is the behaviour we
+wanted. It is not, however, what the metric was built to detect — and the metric correctly
+reports nothing.
+
+## 5d. What we implemented from GLM-5.4, and the two bugs it surfaced
+
+Three changes adopted (see `hnet-2stage.md` for the table): per-token loop gates, the
+from-scratch-looping caveat, and the **hybrid KV cache**.
+
+### Hybrid KV: implemented, correct, and currently pointless at our scale
+
+GLM-5.4's mechanism, implemented as specified and verified exact (incremental hybrid vs
+hybrid full forward: 8.9e-08). Measured inner-stage KV saving: 33% at a sliding window of
+4, 20% at 8, **0% at the default 64** — because our byte-level context is capped at 1024
+bytes, which yields only ~15 inner chunks, shorter than the window. GLM-5.4's hybrid pays
+off at 1M context; ours cannot reach that yet. The code is correct and waiting for a
+longer context.
+
+### The valuable part was not the hybrid KV — it was the incremental decoder
+
+Building it required exact KV caching and exposed two real bugs:
+
+1. **`dechunk`'s straight-through weight evaluates to 1.0 in the forward pass.** The
+   expression `p_sel + (1.0 - p_sel).detach()` is `1.0` as a value; only the gradient
+   behaves as intended. The confidence-weighted dechunk has therefore **never been active**
+   in any of our training runs. Full analysis in `training-harness.md`; the expression is
+   now factored into `dechunk_weight()` so the training path and the decode path cannot
+   drift apart again. **Retraining is required to actually use it — open decision.**
+
+2. **The router is a two-position operator.** `p_t = f(cos(q(h_{t-1}), k(h_t)))`; calling it
+   with a single byte returns `p = 1` and marks every byte a boundary. Any incremental
+   implementation has to feed it two positions.
+
+Neither bug would have been found by reading the code carefully. Both were found by
+*requiring two independent implementations to agree to float32 epsilon* — which is the
+argument for having the incremental decoder at all, even though the hybrid KV itself buys
+nothing yet.
+
+### Also found: the byte-level context is capped at 1024 bytes
+
+The RoPE cache is sized to the training block size. Byte-level attention is windowed to
+256, but positions beyond 1024 cannot be represented at all. For roleplay (~250 tokens of
+byte-level receptive field) this is the binding limitation, and it is a *training* limit,
+not a decode-time one — RoPE positions past 1024 were never seen.
+
+### The 1024-byte cap also explains the training-speed difference
+
+The inner stage — which holds most of the parameters (d=768, 8 blocks x R=2, global
+attention) — runs over **48 chunk positions instead of 1024 bytes**, a ~455x reduction in
+attention FLOPs. That is why the H-Net trains at ~74 KB/s while the 94M dense baseline
+runs at ~17 KB/s on the same box. Chunking is what makes the expensive stage affordable.

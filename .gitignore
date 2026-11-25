@@ -14,3 +14,7 @@ data/private/
 data/raw/
 data/processed/
 experiments/*/runs/
+
+# external-drive data dirs are local symlinks, not repo content
+data/raw
+data/processed

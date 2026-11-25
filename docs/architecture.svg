@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 1120" width="1160" height="1120" role="img" aria-label="prosium architecture: byte-level input, dynamic chunking, looped main network"><defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9a9a9a"/></marker></defs><rect width="1160" height="1120" fill="#ffffff"/><text x="40" y="46" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="24" fill="#1a1a1a" text-anchor="start" font-weight="700">prosium — intended architecture</text>
+<text x="40" y="70" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13" fill="#6b6b6b" text-anchor="start" font-weight="normal">byte-level input · dynamic chunking (H-Net) · looped main network · trained end-to-end</text>
+<rect x="60" y="108" width="300" height="46" rx="6" fill="#e8f0fb" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="130" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">raw bytes  (vocab 256)</text>
+<text x="76" y="147" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#6b6b6b" text-anchor="start" font-weight="normal">no tokenizer, no &lt;unk&gt; possible</text>
+<rect x="60" y="176" width="300" height="74" rx="6" fill="#dcebdc" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="200" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">stage 0 — outer</text>
+<text x="76" y="220" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">encoder: 4 windowed attn (w=256), d=256</text>
+<text x="76" y="238" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#7a3030" text-anchor="start" font-weight="normal">then router A -&gt; chunk  (target 1/4.57)</text>
+<rect x="60" y="272" width="300" height="74" rx="6" fill="#eef4ee" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="296" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">stage 1 — middle</text>
+<text x="76" y="316" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">encoder: 5 windowed attn, d=384</text>
+<text x="76" y="334" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#7a3030" text-anchor="start" font-weight="normal">then router B -&gt; chunk  (target 1/4.57)</text>
+<rect x="60" y="368" width="300" height="92" rx="6" fill="#e3ddf5" stroke="#b9a8e0" stroke-width="1.4" opacity="1"/>
+<text x="76" y="392" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">stage 2 — innermost  (looped)</text>
+<text x="76" y="412" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">8 blocks x R=2 passes, d=768, GLOBAL attn</text>
+<text x="76" y="430" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#6b6b6b" text-anchor="start" font-weight="normal">shared weights: 3x fewer unique params</text>
+<text x="76" y="448" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#4a3d7a" text-anchor="start" font-weight="normal">-&gt; main network panel at right</text>
+<rect x="60" y="482" width="300" height="74" rx="6" fill="#f0f0f0" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="506" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">dechunk x2</text>
+<text x="76" y="526" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">stage1 -&gt; stage0 -&gt; byte resolution</text>
+<text x="76" y="544" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#7a3030" text-anchor="start" font-weight="normal">STE(p) confidence weighting</text>
+<rect x="60" y="578" width="300" height="62" rx="6" fill="#dcebdc" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="602" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">decoders</text>
+<text x="76" y="622" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">4 windowed attn at each level</text>
+<rect x="60" y="662" width="300" height="54" rx="6" fill="#f7f2c8" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="684" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13.5" fill="#1a1a1a" text-anchor="start" font-weight="600">head -&gt; 256 logits</text>
+<text x="76" y="702" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#6b6b6b" text-anchor="start" font-weight="normal">next-byte prediction · metric: bpb</text>
+<line x1="210" y1="154" x2="210" y2="171" stroke="#9a9a9a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<line x1="210" y1="250" x2="210" y2="267" stroke="#9a9a9a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<line x1="210" y1="346" x2="210" y2="363" stroke="#9a9a9a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<line x1="210" y1="460" x2="210" y2="477" stroke="#9a9a9a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<line x1="210" y1="556" x2="210" y2="573" stroke="#9a9a9a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<line x1="210" y1="640" x2="210" y2="657" stroke="#9a9a9a" stroke-width="1.4" marker-end="url(#arrow)"/>
+<rect x="60" y="742" width="300" height="118" rx="6" fill="#fbe6d4" stroke="#9a9a9a" stroke-width="1.4" opacity="1"/>
+<text x="76" y="764" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13" fill="#1a1a1a" text-anchor="start" font-weight="600">router (used at BOTH stages)</text>
+<text x="76" y="786" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">cosₜ = cos(qₜ, kₜ₋₁)   identity init</text>
+<text x="76" y="804" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">pₜ = ½(1 − cosₜ)   bₜ = [pₜ &gt; 0.5]</text>
+<text x="76" y="824" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#6b6b6b" text-anchor="start" font-weight="normal">p₁ = 1 forced · STE on bₜ</text>
+<text x="76" y="842" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#7a3030" text-anchor="start" font-weight="normal">trained end-to-end: no detach</text>
+<rect x="520" y="316" width="560" height="420" rx="6" fill="#faf8ff" stroke="#c9bde8" stroke-width="1.4" opacity="1" stroke-dasharray="5 4"/>
+<text x="540" y="346" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="15" fill="#1a1a1a" text-anchor="start" font-weight="600">main network</text>
+<text x="540" y="366" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">stage2 (innermost) · d_model=768 · 8 blocks · applied R=2× · global attn</text>
+<rect x="544" y="392" width="512" height="150" rx="6" fill="#e3ddf5" stroke="#b9a8e0" stroke-width="1.4" opacity="1"/>
+<text x="560" y="416" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12.5" fill="#4a3d7a" text-anchor="start" font-weight="600">loop r = 0 … R−1</text>
+<rect x="576" y="434" width="190" height="24" rx="6" fill="#ffffff" stroke="#b9a8e0" stroke-width="1.4" opacity="1"/>
+<text x="586" y="451" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="10.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">block 1  (attn+RoPE, SwiGLU)</text>
+<rect x="576" y="464" width="190" height="24" rx="6" fill="#ffffff" stroke="#b9a8e0" stroke-width="1.4" opacity="1"/>
+<text x="586" y="481" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="10.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">block 2  (attn+RoPE, SwiGLU)</text>
+<rect x="576" y="494" width="190" height="24" rx="6" fill="#ffffff" stroke="#b9a8e0" stroke-width="1.4" opacity="1"/>
+<text x="586" y="511" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="10.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">block 3  (attn+RoPE, SwiGLU)</text>
+<text x="782" y="484" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="18" fill="#6b6b6b" text-anchor="start" font-weight="normal">⋮</text>
+<text x="820" y="464" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#6b6b6b" text-anchor="start" font-weight="normal">shared weights across loops</text>
+<text x="820" y="486" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#6b6b6b" text-anchor="start" font-weight="normal">depth = Lb × R = 12</text>
+<text x="820" y="508" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#6b6b6b" text-anchor="start" font-weight="normal">weight bytes ∝ Lb, not depth</text>
+<rect x="544" y="560" width="512" height="92" rx="6" fill="#ffffff" stroke="#d8cef0" stroke-width="1.4" opacity="1"/>
+<text x="560" y="584" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12.5" fill="#1a1a1a" text-anchor="start" font-weight="600">per-loop residual</text>
+<text x="560" y="606" font-family="ui-monospace,SFMono-Regular,Menlo,monospace" font-size="12.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">h ← h + gᵣ[token] · (block(h) − h_in)</text>
+<text x="560" y="628" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#6b6b6b" text-anchor="start" font-weight="normal">gᵣ per-token, zero-init · h_in = h + inject[r]</text>
+<text x="560" y="644" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#6b6b6b" text-anchor="start" font-weight="normal">→ starts as identity; depth is learnable, not forced</text>
+<text x="540" y="716" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#7a3030" text-anchor="start" font-weight="normal">gradient flows back through dechunk into the router</text>
+<text x="540" y="734" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#7a3030" text-anchor="start" font-weight="normal">the router is NOT detached — boundaries learn from the task</text>
+<line x1="360" y1="522" x2="512" y2="522" stroke="#9a9a9a" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+<line x1="512" y1="646" x2="360" y2="646" stroke="#9a9a9a" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#arrow)"/>
+<rect x="520" y="770" width="560" height="232" rx="6" fill="#fff4e5" stroke="#e2b877" stroke-width="1.4" opacity="1"/>
+<text x="540" y="798" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13" fill="#1a1a1a" text-anchor="start" font-weight="600">status — measured on runs/hnet2-v2 (46k steps)</text>
+<text x="546" y="824" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#2e7d32" text-anchor="start" font-weight="700">OK</text>
+<text x="572" y="824" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">2-stage chunking + looped inner net, end-to-end</text>
+<text x="546" y="848" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#2e7d32" text-anchor="start" font-weight="700">OK</text>
+<text x="572" y="848" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">routers hold trained rate on unseen text (0.226 / 0.208)</text>
+<text x="546" y="872" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#2e7d32" text-anchor="start" font-weight="700">OK</text>
+<text x="572" y="872" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">invented names never split: 1.3% vs 21.4% for words</text>
+<text x="546" y="896" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#2e7d32" text-anchor="start" font-weight="700">OK</text>
+<text x="572" y="896" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">per-token loop gates (adopted from GLM-5.4)</text>
+<text x="546" y="920" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#8a6d00" text-anchor="start" font-weight="700">--</text>
+<text x="572" y="920" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">heldout bpb 1.373 · matched dense control still training</text>
+<text x="546" y="944" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11" fill="#c62828" text-anchor="start" font-weight="700">!!</text>
+<text x="572" y="944" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="11.5" fill="#1a1a1a" text-anchor="start" font-weight="normal">no hybrid KV cache: loops cost Rx decode memory</text>
+<rect x="40" y="1020" width="1080" height="70" rx="6" fill="#ffe4e1" stroke="#e0a0a0" stroke-width="1.4" opacity="1"/>
+<text x="60" y="1046" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="13" fill="#1a1a1a" text-anchor="start" font-weight="600">the design constraint everything follows from</text>
+<text x="60" y="1068" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#1a1a1a" text-anchor="start" font-weight="normal">byte-level costs ~4.5 bytes/token; chunking is meant to pay that back. Loops buy depth at equal weight bytes —</text>
+<text x="60" y="1084" font-family="system-ui,-apple-system,Segoe UI,Roboto,sans-serif" font-size="12" fill="#1a1a1a" text-anchor="start" font-weight="normal">not decode speed (bytes-neutral at batch 1). Dynamic encoding and looping must train jointly, not separately.</text></svg>
