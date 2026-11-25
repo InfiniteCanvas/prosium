@@ -197,3 +197,90 @@ collapse. If (a) fails, the next run fixes the chunker, not the loop. If the gat
 - No LoRA — it freezes the inner net, which is the frozen-boundaries design (findings.md §10).
 - No new tokenizer. Byte-level is the project's correctness requirement (`design.md`).
 - No claim that R=4 is better than R=2 until the gate measurement says so.
+
+---
+
+## 10. Audit, 2026-11-25 — three scale boundaries the spec got wrong or omitted
+
+Audited against the donor's actual code and weights (`transformers 5.24.1`), not from
+memory. Three defects found; all are cheap to fix now and expensive to discover mid-run.
+
+### AUDIT-1 — "RMSNorm at the donor boundary" would have been wrong by 50×
+
+The spec said to RMSNorm our chunk vectors to unit scale before `proj_in`. Measured the
+donor's tolerance to input scale (its own embeddings, rescaled; output compared to native by
+cosine):
+
+| input × native | 0.10 | 0.5 | **1.0** | 2.0 | 3.0 | 5.0 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| cos vs native | 0.951 | 0.988 | **1.000** | 0.956 | 0.833 | 0.421 | 0.144 |
+
+**The donor tolerates ~0.5–2× on its input and decorrelates past 3×.** Its embedding rows
+have RMS **0.0196**. A unit-scale norm would feed it 50× native — far off the cliff, and the
+model would have produced fluent-looking garbage that looked like a training failure.
+
+Why it isn't scale-invariant despite pre-norm: the residual is `x + attn(norm(x))`. The norm
+fixes the *branch* input, not `x` itself, so the ratio of `x` to the branch output changes
+with the scale of `x`.
+
+**Fix:** the boundary norm must be a **learnable-gain RMSNorm initialised to the donor's
+native scale**, i.e. `y = g ⊙ rmsnorm(x)` with `g` initialised so that `rms(y) ≈ 0.02`. Then
+the first steps see native scale and the gain can adapt. **Never unit-scale into the donor.**
+
+### AUDIT-2 — the output side was unspecified, and it is also mismatched
+
+Traced the residual stream through the donor (64 real tokens):
+
+| point | RMS |
+| --- | --- |
+| embedding | 0.020 |
+| after layer 0 | 0.049 |
+| after layer 11 | 0.075 |
+| after layer 23 | **0.457** |
+| after the donor's final norm | **3.70** (norm weight mean **3.31**) |
+| after `lm_head` | 2.21, max logit 16.7 |
+
+The stream **grows 23× through the layers**, and the donor's final norm applies a further
+**3.3× gain**. The spec's `dechunk → 256-way head` path said nothing about this. Our head
+would receive vectors at whatever scale `proj_out` produces, with no reference point.
+
+**Fix:** keep the donor's **final norm** (do not discard it — its 3.3× gain is part of what
+the layers learned to produce), apply `proj_out` after it, and give our byte head its own
+**learnable-gain norm initialised so the head input matches the donor's native 3.7**. The
+`scale_trace` must print `donor_out` and `head_in` alongside the existing points.
+
+### AUDIT-3 — two API facts the decode path must honour, found by reading the code
+
+1. **The donor uses mrope.** `position_ids` is **`[3, B, T]`**, not `[B, T]`; for pure text
+   all three rows are identical. The layers *additionally* take `position_ids` of shape
+   `[B, T]` for the linear layers' causal convolution. `incremental.py` must produce both.
+2. **`DecoderLayer.forward` returns the hidden states directly**, not a tuple. Indexing
+   `[0]` on its return silently takes a hidden-dimension slice instead of the tensor — it
+   "works" for one layer and produces a 2-D tensor that crashes the next. (This cost an
+   hour of the audit and is exactly the kind of silent error the exactness test exists to
+   catch.)
+
+### Also confirmed
+
+- The donor **accepts `inputs_embeds` directly** (text model line 34) — we do not need to
+  touch the embedding lookup to feed our chunk vectors.
+- The **LM head is tied to the embedding** (`_tied_weights_keys`). Discarding the embedding
+  therefore discards the head; the spec already replaces both, now for the right reason.
+- `Qwen3_5RMSNorm`: eps 1e-6, weight initialised to 1, standard `x·rsqrt(mean x²+eps)·w`.
+- The `GatedDeltaNet` layers L2-normalise q and k internally (`use_qk_l2norm_in_kernel`), so
+  they are insensitive to the *direction* scale of their input but not to the residual
+  magnitude — consistent with AUDIT-1's curve.
+
+### Updated §3 diagram
+
+```
+bytes → stage0 → stage1 → RMSNorm(g≈0.02) → proj_in → d=1024
+      → donor layers [0..a)           (unique entry)
+      → LOOP r=0..3: h_in = RMSNorm(m+inject[r]) → donor period → m += g_r[token]·(out−h_in)
+      → donor layers [b..L)           (unique exit)
+      → donor.final_norm  (KEEP — 3.3× gain)  → proj_out → d=384
+      → RMSNorm(g≈3.7) → dechunk ×2 → byte head
+```
+
+Every boundary now has a norm with an **initialised, not unit, gain**, and every one of
+those gains appears in `scale_trace`.
