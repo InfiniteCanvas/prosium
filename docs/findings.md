@@ -1098,3 +1098,33 @@ does **not** fix the boundaries around it. The collapse in §9 happens in `proj_
 stay ours, stay unnormalized, and will silence a Qwen block expecting unit input just as
 effectively as they silenced ours. **The stage-boundary norm stays on the list for every
 version; the donor only removes the inner blocks from that list.**
+
+### The stand-in exists: `Qwen3.5-0.8B` is the 27B's architecture at 1/34 the size
+
+Verified across the family — **every** Qwen3.5/3.6/3.8 text model shares the same hybrid
+pattern and vocab:
+
+| model | d | layers | full-attention | pattern | vocab |
+| --- | --- | --- | --- | --- | --- |
+| **Qwen3.5-0.8B** | **1024** | **24** | **6** | 3 linear : 1 full | 248,320 |
+| Qwen3.5-2B | 2048 | 24 | 6 | same | 248,320 |
+| Qwen3.5-4B | 2560 | 32 | 8 | same | 248,320 |
+| Qwen3.8-27B | 5120 | 64 | 16 | same | 248,320 |
+
+So `Qwen3.5-0.8B` is a **faithful** small-scale stand-in for the 27B in a way the dense
+`Qwen3-0.6B-Base` is not. It is also multimodal (`vision_config` present), so the vision
+plan (§6) and the donor plan converge on one model family. d=1024 at 0.8B → d=5120 at 27B
+is a clean 5× in width; 24 → 64 layers means the 4-layer looped unit (3 linear + 1 full)
+goes from 6 periods to 16.
+
+And a note for the "Qwen4 might exist by then" remark: `Qwen/Qwen3.8-Flash-Next` is already
+`qwen4_exp_text` (d=2560, 48 layers, hybrid). The family is moving; the architecture is
+stable enough across it that a recipe proven on 0.8B should carry.
+
+### It runs here
+
+`Qwen3.5-0.8B` loaded in bf16 (**0.75B params**, 152 s) and ran a forward pass on the GB10
+(44 ms for 17 tokens). So the `qwen3_5` hybrid — gated DeltaNet linear attention + full
+attention — **executes on aarch64 + sm_121a**. This is the capability the project lacked
+when `mamba-ssm` / `causal-conv1d` would not build; a pretrained implementation of the
+same family now works out of the box.
