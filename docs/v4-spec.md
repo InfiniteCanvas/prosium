@@ -415,3 +415,64 @@ not cheap, and at 83 GiB host it cannot run in parallel with anything. So:
 
 This does not weaken the control. The pre-committed rule compares the arms **at matched
 steps on recall**, and 500 matched steps is enough to see a chunker that is broken.
+
+---
+
+## 14. FINDING — at init, R=4 is exactly R=1: the loop has an unbroken symmetry
+
+Observed in `runs/v4-byte`: the four per-loop gate means are **identical to 6 decimal
+places for the first ~300 steps**, then diverge by 2% by step 525 — driven by fp noise.
+
+| step | gate means (loops 0–3) | spread |
+| --- | --- | --- |
+| 25 | 0.000112 ×4 | 0.00% |
+| 225 | 0.000662 ×4 | 0.00% |
+| 325 | 0.000779, 0.000778, 0.000778, 0.000777 | 0.26% |
+| 525 | 0.001428, 0.001420, 0.001418, 0.001398 | 2.10% |
+
+### Why — it is structural, not a bug
+
+With `inject[r] = 0` and `gate[r] = 0` at init, every pass computes the **same** `h_in =
+loop_norm(m)` and the **same** `out = period(h_in)` (the period weights are shared). So
+`(out − h_in)` is identical on every pass, and so is the gradient into `gate[r]`:
+
+```
+d L / d gate[r]  =  d L / d m  ·  (out − h_in)      — the same for every r
+d L / d inject[r] = (d L / d h_in) · …             — the same for every r
+```
+
+Measured directly: at step 1 the gate gradients are `[0.00046926] ×4` exactly. The gates
+therefore move in lockstep, `inject` stays zero, and the symmetry is self-perpetuating. It
+only breaks through accumulated floating-point non-associativity, which is why the spread
+grows from 0% to 2% over 500 steps rather than immediately.
+
+**Consequence: for the first several hundred steps the model pays 4× the looped compute to
+run four identical passes.** The "division of labour" GLM-5.4 describes (pass 1 writes
+conservatively, pass 2 opens up) cannot emerge from this init, because nothing
+distinguishes pass 1 from pass 3.
+
+### The fix — break the symmetry at init, deliberately
+
+`inject[r]` must be **non-zero and distinct per pass** at init, so each pass sees a
+different input and receives a different gradient. Options, cheapest first:
+
+1. **Small random `inject[r]`, scaled to the donor's input RMS** (e.g.
+   `inject ~ N(0, 0.02²/d)`): each pass gets its own perturbation; gates remain zero-init
+   so the stack is still identity-at-init *per pass* in the gate sense, but the passes are
+   no longer clones.
+2. **A learned per-pass scalar bias on `gate[r]`**, init `r/(R−1) · ε`: pass order is
+   encoded from step 0.
+3. **Loop-position embedding** added to `h_in`, as in Universal Transformer.
+
+**Chosen for the next run: option 1**, with `inject` scaled to the donor's native 0.02 so
+it does not disturb the input-scale contract (AUDIT-1). It is one line, keeps the
+identity-at-init property the exactness test relies on for `gate`, and makes the four
+passes distinguishable from the first step.
+
+### What this does to the R=4 question
+
+The spec's R=4 instrument was "do gates 3–4 open?". This run cannot answer it: gates 3–4
+are **clones** of gate 1 for the first several hundred steps, so "they open" only means
+"gate 1 opened, four times". The R=4 question needs the symmetry broken first. **The
+current run is still informative** — it tests the chunker, the boundary norms, and recall
+at R≈1-effective — but it is not a test of R=4, and must not be reported as one.
