@@ -86,12 +86,24 @@ class GainNorm(nn.Module):
 
 
 class LoopGates(nn.Module):
-    """Per-token, zero-init loop gates and input injections (one per pass)."""
+    """Per-token loop gates and per-pass input injections.
 
-    def __init__(self, n_loops: int, d: int):
+    Gates are zero-init so the stack is an exact identity at init (the exactness test
+    relies on this). Injections are NON-zero and DISTINCT per pass, scaled to the donor's
+    native input RMS.
+
+    Why inject must not be zero (v4-spec.md §14): with inject=0 and shared period weights,
+    every pass computes the same h_in and the same out, hence the same (out - h_in) and the
+    same gradient into gate[r]. The R gates then move in lockstep and R=4 is literally
+    R=1 run four times, for several hundred steps, until fp noise breaks the tie. A small
+    per-pass inject gives each pass its own input and its own gradient from step 0.
+    """
+
+    def __init__(self, n_loops: int, d: int, inject_scale: float = 0.02):
         super().__init__()
         self.gate = nn.Parameter(torch.zeros(n_loops, d))
-        self.inject = nn.Parameter(torch.zeros(n_loops, d))
+        # std chosen so that inject[r] has RMS ~ inject_scale: N(0, scale^2 / d) per dim
+        self.inject = nn.Parameter(torch.randn(n_loops, d) * (inject_scale / math.sqrt(d)))
 
     def gate_means(self):
         return self.gate.detach().float().abs().mean(-1)
@@ -116,7 +128,7 @@ class RetroStack(nn.Module):
         self.entry = nn.ModuleList(list(tm.layers[:a]))
         self.period = nn.ModuleList(list(tm.layers[a:b]))
         self.exit = nn.ModuleList(list(tm.layers[b:]))
-        self.loops = LoopGates(cfg.n_loops, self.d)
+        self.loops = LoopGates(cfg.n_loops, self.d, inject_scale=cfg.in_gain)
         # the donor's pre-norm expects its input at native scale; the loop's h_in is a
         # fresh residual each pass, so norm it to the SAME native scale
         self.loop_norm = GainNorm(self.d, cfg.in_gain)
@@ -318,7 +330,7 @@ class _Stage(nn.Module):
 
 # ---- step 1: the exactness test -------------------------------------------------------
 
-def exactness_test(donor="Qwen/Qwen3.5-0.8B", n_tokens=64, seed=0, device="cpu"):
+def exactness_test(donor="Qwen/Qwen3.5-0.8B", n_tokens=64, seed=0, device="cuda"):
     """R=1, loop bypassed, token mode: the stack must reproduce the stock model.
 
     With n_loops=1 and zero gates, _loop computes m + 0*(out - h_in) = m, i.e. the looped
@@ -335,15 +347,16 @@ def exactness_test(donor="Qwen/Qwen3.5-0.8B", n_tokens=64, seed=0, device="cpu")
     cfg = RetroConfig(donor=donor, mode="token", n_loops=1, loop_periods=0)
     # loop_periods=0 is not a valid RetroStack; build with 1 and test layer-by-layer instead
     cfg.loop_periods = 1
-    stack = RetroStack(cfg).eval()
+    stack = RetroStack(cfg).to(device).eval()
     d = stack.d
-    ids = torch.randint(0, 200_000, (1, n_tokens))
+    ids = torch.randint(0, 200_000, (1, n_tokens), device=device)
+    stock = stock.to(device)
     T = n_tokens
-    pos3 = torch.arange(T)[None, None].expand(3, 1, T)
-    pos_t = torch.arange(T)[None]
+    pos3 = torch.arange(T, device=device)[None, None].expand(3, 1, T)
+    pos_t = torch.arange(T, device=device)[None]
     with torch.no_grad():
         pe, pt = stack._positions(1, T, ids.device)
-        pe_stock = tm.rotary_emb(torch.zeros(1, T, d), pos3)
+        pe_stock = tm.rotary_emb(torch.zeros(1, T, d, device=device), pos3)
         # 1. rotary matches
         dr = max((pe[0] - pe_stock[0]).abs().max().item(),
                  (pe[1] - pe_stock[1]).abs().max().item())
@@ -367,7 +380,7 @@ def exactness_test(donor="Qwen/Qwen3.5-0.8B", n_tokens=64, seed=0, device="cpu")
         dl = (lo_s - lo_o).abs().max().item()
         # 4. the full stack forward (loop with R=1, gate zero -> skips the period)
         cfg1 = RetroConfig(donor=donor, mode="token", n_loops=1, loop_periods=1)
-        full = RetroStack(cfg1).eval()
+        full = RetroStack(cfg1).to(device).eval()
         lo_full, _, _ = full(idx=ids)
         # the stock model WITHOUT its looped period, for reference
         h_ref = tm.embed_tokens(ids)
