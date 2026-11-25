@@ -202,3 +202,121 @@ class WindowedAttention(nn.Module):
             self._capture["pos"] = new_pos
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         return self.proj(y)
+
+class WindowedAttention2D(nn.Module):
+    """Windowed attention over a 2D grid of patches, with factorised (row, col) RoPE.
+
+    Why this exists rather than reusing WindowedAttention: the text model's outer stages
+    are 1D windowed attention over a sequence. A 32x32 patch grid flattened row-major
+    breaks that receptive field - a 256-window spans 8 rows and sees nothing above or
+    below. Image compressibility is spatial-local (measured, docs/vision-plan.md §3), so
+    the vision outer stages need a window that is a square in the grid.
+
+    RoPE is factorised: half the head dimensions rotate by ROW offset, half by COLUMN
+    offset. Applying it to the flattened index would make relative position wrong across
+    row boundaries (patch 31 and 32 are adjacent in the index, opposite ends of a row).
+
+    window:
+        -1   every patch attends to the whole grid (causal-free: an image is not a sequence)
+        W>0  attends to the (2W+1) x (2W+1) neighbourhood
+
+    No causal mask: there is no "next patch" to predict at this stage.
+    """
+
+    def __init__(self, d_model: int, n_heads: int, grid: int, window: int = -1,
+                 dropout: float = 0.0):
+        super().__init__()
+        if d_model % n_heads:
+            raise ValueError("d_model must be divisible by n_heads")
+        if (d_model // n_heads) % 4:
+            # need an even number of (row, col) pairs
+            raise ValueError("head_dim must be divisible by 4 for factorised 2D RoPE")
+        self.n_heads = n_heads
+        self.head_dim = d_model // n_heads
+        self.grid = grid
+        self.window = window
+        self.dropout = dropout
+        self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
+        self.proj = nn.Linear(d_model, d_model, bias=False)
+
+        # half the rotation frequencies for rows, half for columns
+        half = self.head_dim // 2
+        inv = 1.0 / (10000 ** (torch.arange(0, half, 2, dtype=torch.float32) / half))
+        self.register_buffer("inv_freq", inv, persistent=False)   # [half/2]
+        self._build(grid)
+
+    def _build(self, grid: int):
+        """Precompute per-grid-position (cos, sin) tables of shape [grid, head_dim].
+
+        Factorised RoPE: the head dimension has `half` ROW dims and `half` COLUMN dims.
+        Within each half, consecutive pairs (2i, 2i+1) share one frequency inv_freq[i].
+        """
+        half = self.head_dim // 2
+        pos = torch.arange(grid, dtype=torch.float32, device=self.inv_freq.device)
+        f = torch.outer(pos, self.inv_freq)                  # [grid, half/2]
+        emb = torch.cat((f, f), dim=-1)                      # [grid, half] -> pairs share a freq
+        # [grid, head_dim]: row angles on the first half, column angles on the second
+        ang = torch.cat((emb, emb), dim=-1)
+        self._cos = ang.cos()
+        self._sin = ang.sin()
+        self._cache_grid = grid
+
+    def _rope2d(self, x, device, dtype):
+        """x: [B, H, G*G, hd] -> rotated by (row, col) of each grid position.
+
+        Standard rotation, per consecutive pair (2i, 2i+1):
+            out[2i]   = x[2i] cos - x[2i+1] sin
+            out[2i+1] = x[2i+1] cos + x[2i] sin
+        With rows driving the first half's angles and columns the second half's, this makes
+        q_m . k_n depend only on (row_m - row_n, col_m - col_n). The property is tested.
+
+        (Two earlier versions broke it: one used a rotate-half that was not the inverse
+        pairing between q and k, the other split even/odd dims after building the angles
+        the other way round. Both gave attention scores that depended on ABSOLUTE position -
+        spread 0.33 and 5.02 across positions with the same relative offset.)
+        """
+        g = int(x.shape[2] ** 0.5)
+        if g != getattr(self, "_cache_grid", None):
+            self._build(g)
+        hd = self.head_dim
+        half = hd // 2
+        idx = torch.arange(g * g, device=device)
+        r, c = idx // g, idx % g
+        cos, sin = self._cos.to(device=device, dtype=dtype), self._sin.to(device=device, dtype=dtype)
+        # row angles for the first half of dims, column angles for the second
+        cos_p = torch.cat((cos[r][:, :half], cos[c][:, half:]), dim=-1).view(1, 1, g * g, hd)
+        sin_p = torch.cat((sin[r][:, :half], sin[c][:, half:]), dim=-1).view(1, 1, g * g, hd)
+
+        x1, x2 = x[..., 0::2], x[..., 1::2]          # even / odd dims
+        c1, s1 = cos_p[..., 0::2], sin_p[..., 0::2]
+        o1 = x1 * c1 - x2 * s1
+        o2 = x2 * c1 + x1 * s1
+        out = torch.stack((o1, o2), dim=-1).flatten(-2)
+        return out
+
+    def forward(self, x):
+        """x: [B, G*G, C]"""
+        B, N, C = x.shape
+        g = int(N ** 0.5)
+        q, k, v = self.qkv(x).split(C, dim=2)
+        q = q.view(B, N, self.n_heads, self.head_dim).transpose(1, 2)
+        k = k.view(B, N, self.n_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, N, self.n_heads, self.head_dim).transpose(1, 2)
+        q = self._rope2d(q, x.device, q.dtype)
+        k = self._rope2d(k, x.device, k.dtype)
+
+        if self.window is not None and self.window > 0:
+            idx = torch.arange(N, device=x.device)
+            r, c = idx // g, idx % g
+            allowed = ((r[:, None] - r[None, :]).abs() <= self.window) & \
+                      ((c[:, None] - c[None, :]).abs() <= self.window)
+            mask = torch.zeros(N, N, device=x.device, dtype=q.dtype)
+            mask.masked_fill_(~allowed, float("-inf"))
+            y = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=mask,
+                dropout_p=self.dropout if self.training else 0.0)
+        else:
+            y = F.scaled_dot_product_attention(
+                q, k, v, dropout_p=self.dropout if self.training else 0.0)
+        y = y.transpose(1, 2).contiguous().view(B, N, C)
+        return self.proj(y)

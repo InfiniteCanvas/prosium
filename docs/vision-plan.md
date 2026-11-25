@@ -254,3 +254,76 @@ stands: report whichever wins, and if B's learned token count is far from pixel-
 4. Build the `<image>` injection; train arm A first as the control and confirm text bpb
    does not regress.
 5. Train arm B. Run the decision rule.
+
+---
+
+## 11. `WindowedAttention2D`: built, and the test that almost misjudged it
+
+`experiments/train/attention.py::WindowedAttention2D` — a (2W+1)² window over the patch
+grid with factorised (row, col) RoPE. Two checks:
+
+| check | result |
+| --- | --- |
+| window covering the whole grid ≡ global attention | max diff **0.00e+00** |
+| same (dr, dc) at 100 absolute positions, content fixed | spread **8.3e-07** |
+| (2,3) vs (3,2) vs (5,6) | −1.510 / −1.792 / −3.674 — distinct, as required |
+| within-row neighbour (0,1) at col 5→6 vs col 0→1 | identical to 0.00e+00 |
+
+### A test that was wrong twice before it was right
+
+The first two "verifications" reported the rotation **broken** (spread 0.33, then 5.02).
+The rotation was fine; the test was not. It compared `q_m · k_n` at two positions with the
+same *offset*, using **random q and k at every position** — so the dot product also varied
+with the *content*, which differs per position. Relative position only constrains the
+rotation, not the content.
+
+The correct test holds the content fixed (the same vector at every position) and varies
+only position. Done that way the property holds to 8e-07. Analytically the identity is
+`R(m)q · R(n)k = q · R(n−m)k`, which is what the per-pair rotation implements.
+
+Recorded because "the test says broken" is only evidence once the test is known to be
+right — the same lesson as the dechunk and consolidation-metric bugs, in the other direction.
+
+## 12. Two variations, one experiment
+
+Yes — but they are **one experiment with a control**, not two products:
+
+| arm | vision outer stages | role |
+| --- | --- | --- |
+| **A** | fixed pixel-shuffle connector → the *text* stages | the standard design; the control |
+| **B** | separate 2D stages, 2D routers, shared inner net | modality-specific chunking |
+
+**Train A first.** It is the cheap arm (a pixel-shuffle + MLP, ~a day) *and* the integration
+test: if A regresses text bpb, B would too, and that is better learned on the cheap arm. If
+B then cannot beat A, the finding is "fixed pooling is good enough at this scale", which is
+a real answer and must be reported as such.
+
+## 13. YaRN: not now, and the reason is specific
+
+YaRN is a **post-hoc** context extension: it rescales RoPE frequencies and adds a
+temperature so a model trained at length L keeps working at 10L. That is the right tool
+when a trained model must be stretched. We are not in that situation, and the two halves
+of our model have different context problems.
+
+**The windowed byte-level stages do not need it.** Their RoPE depends only on relative
+distance, so extending the cache is *exact* — verified bit-identical for the first 900
+bytes past the old 1024 cap (`training-harness.md`, "Context extension"). YaRN would add an
+approximation where none is needed.
+
+**The inner net is where context binds** — the looped global-attention stage, capped at
+1024 chunk positions. Options, honestly:
+
+| approach | when it is right | cost |
+| --- | --- | --- |
+| train at longer blocks | the target length is known | ~4× attention at 4× block |
+| YaRN | v3 is already the model of record | free, approximate, **untested on a looped net** |
+| nothing | ~48 chunks per 1024 bytes already summarises a lot | 0 |
+
+The open question worth testing: **YaRN has never been validated on a looped inner
+network**, where the same weights see the sequence on two passes. Whether per-loop position
+scaling stays coherent across passes is unknown, and this project should measure it rather
+than assume it.
+
+For the vision plan: no YaRN. The patch grid is 1024 positions, inside the cache. For the
+text model: extend the *training* block first; keep YaRN as the cheap fallback if v3 turns
+out to be the model of record.
