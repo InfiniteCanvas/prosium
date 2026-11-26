@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prosium v5 — 2-stage H-Net with looped donor inner net</title>
+<style>
+  :root{
+    --bg:#0e1117; --panel:#161b22; --edge:#2b3442; --ink:#e6edf3; --mut:#8b98a9;
+    --byte:#79c0ff; --chunk0:#a5d6ff; --chunk1:#d2a8ff; --donor:#ffa657; --donor2:#ff9b72;
+    --gate:#f85149; --skip:#7ee787; --acc:#f2cc60;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  header{padding:18px 24px 6px}
+  h1{font-size:18px;margin:0 0 2px}
+  .sub{color:var(--mut);font-size:12.5px}
+  main{padding:8px 24px 24px}
+  svg{display:block;background:var(--panel);border:1px solid var(--edge);border-radius:10px}
+  .legend{display:flex;flex-wrap:wrap;gap:14px;margin:10px 2px 0;color:var(--mut);font-size:12px}
+  .legend b{color:var(--ink);font-weight:600}
+  .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+  .controls{margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+  button{background:#21262d;border:1px solid var(--edge);color:var(--ink);border-radius:8px;padding:6px 12px;font-size:12.5px;cursor:pointer}
+  button:hover{background:#2b3138}
+  button.on{border-color:var(--acc);color:var(--acc)}
+  .note{margin-top:10px;color:var(--mut);font-size:12px;max-width:900px}
+  .note code{color:var(--byte)}
+  text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+</style>
+</head>
+<body>
+<header>
+  <h1>prosium v5 — byte-level 2-stage H-Net · looped pretrained inner net</h1>
+  <div class="sub">donor: Qwen3.5-0.8B text layers (LLLF ×6) · byte-first · dechunk weight detached from the task gradient · trained from scratch on FineWeb-Edu</div>
+</header>
+<main>
+  <svg id="d" viewBox="0 0 1200 760" width="100%"></svg>
+  <div class="legend">
+    <span><span class="dot" style="background:var(--byte)"></span><b>bytes</b> 256-way, no tokenizer</span>
+    <span><span class="dot" style="background:var(--chunk0)"></span><b>stage 0 chunks</b> ~6.6 B/chunk</span>
+    <span><span class="dot" style="background:var(--chunk1)"></span><b>stage 1 chunks</b> ~23 B/chunk</span>
+    <span><span class="dot" style="background:var(--donor)"></span><b>donor layers</b> 3 linear + 1 full per period</span>
+    <span><span class="dot" style="background:var(--gate)"></span><b>g_r gates</b> per-token, zero-init</span>
+    <span><span class="dot" style="background:var(--skip)"></span><b>residual skips</b></span>
+  </div>
+  <div class="controls">
+    <button id="bPlay" class="on">▶ animate data flow</button>
+    <button id="bStep">step: one byte → prediction</button>
+    <button id="bTrain">mode: inference</button>
+    <span style="color:var(--mut);font-size:12px">speed</span>
+    <input id="spd" type="range" min="0.3" max="2.5" step="0.1" value="1">
+    <span id="phase" style="color:var(--mut);font-size:12.5px;min-width:340px"></span>
+  </div>
+  <div class="note">
+    The animation shows <b>one byte’s journey</b>. Byte → stage-0 encoder → router decides
+    <i>is this byte the start of a chunk?</i> → chunk stream (compressed ~6.6:1) → stage-1 →
+    router again (~3.5:1 further) → <code>GainNorm</code> (0.02, the donor’s native input
+    scale) → entry layers → <b>loop: 3 periods × R passes</b>, each pass gated by
+    <code>m += g_r[token]·(out − h_in)</code> → exit layers → donor <code>final_norm</code>
+    (3.3× gain, kept) → <code>proj_out</code> → dechunk ×2 (confidence-weighted,
+    <code>w = p.detach()</code> — the task gradient does not reach the router through w) →
+    byte head. Two residual skips (green) carry the byte-level and chunk-level streams around
+    the donor; without them the signal would have nowhere to go when the inner net writes
+    little. Loss: byte-level cross-entropy only — the routers get load-balancing + rate loss
+    + the task gradient through <i>selection</i>, never through <i>w</i>.
+  </div>
+</main>
+<script>
+const NS="http://www.w3.org/2000/svg";
+const svg=document.getElementById("d");
+const S=(t,a)=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);svg.appendChild(e);return e};
+const C={byte:"#79c0ff",c0:"#a5d6ff",c1:"#d2a8ff",donor:"#ffa657",donorD:"#7d5530",gate:"#f85149",skip:"#7ee787",edge:"#2b3442",mut:"#8b98a9",ink:"#e6edf3",norm:"#d29922",loss:"#f85149"};
+
+// ---------- static structure ----------
+function box(x,y,w,h,fill,label,sub,labelSize){
+  S("rect",{x,y,width:w,height:h,rx:10,fill,stroke:"none",opacity:.16});
+  if(sub!==undefined){
+    S("text",{x:x+14,y:y+22,fill:C.ink,"font-size":labelSize||13,"font-weight":600}).textContent=label;
+    S("text",{x:x+14,y:y+40,fill:C.mut,"font-size":11}).textContent=sub;
+  }
+}
+function txt(x,y,t,fill,size,anchor,weight,mono){
+  const e=S("text",{x,y,fill:fill||C.ink,"font-size":size||12});
+  if(anchor)e.setAttribute("text-anchor",anchor);
+  if(weight)e.setAttribute("font-weight",weight);
+  if(mono)e.setAttribute("font-family","ui-monospace,monospace");
+  e.textContent=t;return e;
+}
+function arrow(x1,y1,x2,y2,color,id,wd){
+  const mid=((x1+x2)/2),midy=((y1+y2)/2);
+  const d=`M ${x1} ${y1} L ${mid-6} ${y1} L ${mid-6} ${midy} L ${x2-6>=x2?x2:mid} ${midy} L ${x2-6} ${y2} L ${x2} ${y2}`;
+  const p=S("path",{d,fill:"none",stroke:color||C.mut,"stroke-width":wd||1.6,opacity:.75});
+  if(id)p.setAttribute("id",id);
+  return p;
+}
+
+// layout: vertical pipeline on the left, donor stack on the right, linked at the chunk level
+const LX=40, LW=300;             // left column
+const DX=500, DW=620;            // donor panel
+const CX=LX+LW/2;
+
+// byte input
+box(LX,30,LW,54,"#1c2c40","raw bytes — vocab 256","no tokenizer, no <unk> possible");
+txt(LX+LW-8,50,"T bytes",C.mut,11,"end");
+
+// stage 0
+box(LX,104,LW,74,"#16283c","stage 0 — outer (byte level)","encoder: 8 × windowed attn (w=256), d=256");
+txt(LX+14,166,"router A → chunk · keep ≈ 0.21 · ~6.6 B/chunk",C.c0,10.5);
+  txt(LX+14,176,"byte-level skip → (green)",C.skip,9.5);
+
+// stage 1
+box(LX,198,LW,74,"#231c3c","stage 1 — middle (chunk level)","encoder: 12 × windowed attn, d=768");
+txt(LX+14,260,"router B → chunk · keep ≈ 0.19 · ~23 B/chunk",C.c1,10.5);
+  txt(LX+14,270,"chunk-level skip → (green, dashed)",C.skip,9.5);
+
+// norm + proj
+box(LX,292,LW,60,"#3a2d12","GainNorm(0.02) → proj_in → d=1024","the donor’s native input scale (audit §10)");
+
+// arrows down the left
+arrow(CX,84,CX,104,C.byte);
+arrow(CX,178,CX,198,C.c0);
+arrow(CX,272,CX,292,C.c1);
+
+// donor panel
+box(DX,30,DW,640,"#22160a","");
+txt(DX+16,52,"donor inner net — Qwen3.5-0.8B text layers","C.ink"===C.ink?C.donor:C.donor,15,"start",600);
+txt(DX+16,70,"24 layers, pattern LLLF × 6 · d=1024 · 3 linear (gated DeltaNet) + 1 full per period",C.mut,10.5);
+txt(DX+16,84,"all layers trainable · final_norm KEPT (3.3× gain) · embedding and LM head discarded",C.mut,10.5);
+
+// entry
+box(DX+20,100,DW-40,56,"#402a12","entry layers","layers 0–7 · 2 periods · unique");
+  txt(DX+DW-24,97,"stage-1 chunks → GainNorm(0.02) → proj_in → d=1024",C.mut,9.5,"end");
+// loop region
+box(DX+20,168,DW-40,330,"#2a1c0a","");
+txt(DX+34,190,"LOOP × R passes (R=2 in v5, tested R=4)",C.donor,13,"start",600);
+// three periods inside the loop
+const py0=204, ph=68;
+for(let i=0;i<3;i++){
+  const y=py0+i*86;
+  S("rect",{x:DX+40,y,width:DW-80,height:ph,rx:8,fill:"#3d2a12",opacity:.9});
+  txt(DX+54,y+22,`period ${i+1} — 4 layers: L L L F`,C.donor,12,"start",600);
+  txt(DX+54,y+40,"gated DeltaNet ×3 · full attention ×1 · SwiGLU MLP",C.mut,10);
+  txt(DX+DW-56,y+22,"shared weights",C.mut,9.5,"end");
+  if(i<2)arrow(DX+DW/2,y+ph,DX+DW/2,y+ph+18,C.donorD);
+}
+// gates on the loop
+for(let i=0;i<3;i++){
+  const y=py0+i*86;
+  const gc=S("circle",{cx:DX+38,cy:y+ph/2,r:10,fill:C.gate,opacity:.85});
+  txt(DX+26,y+ph/2+4,"g",C.ink,10,"middle",700);
+}
+txt(DX+34,py0+3*86+16,"h_in = GainNorm(0.02)(m + loop_pos[r])   out = period(h_in)   m += g_r[token]·(out − h_in)",C.gate,10.5);
+txt(DX+34,py0+3*86+32,"g_r zero-init → identity at start · per-token · detached from the task gradient in v5",C.mut,10);
+
+// exit
+box(DX+20,508,DW-40,56,"#402a12","exit layers","layers 20–23 · 1 period · unique");
+  txt(DX+DW-24,572,"→ dechunk ×2 → byte resolution →",C.mut,10.5,"end");
+// final norm
+box(DX+20,574,DW-40,56,"#3a2d12","donor final_norm — KEPT (3.3× gain)","then proj_out → d=768 → GainNorm(3.7)");
+
+// link chunk level -> donor entry
+arrow(LX+LW,322,DX+20,128,C.c1,"lk1",2);
+
+// donor exit -> dechunk path (right-to-left arrow back into left column)
+box(LX,372,LW,60,"#2a1c0a","donor out → proj_out → GainNorm(3.7) → dechunk ×2","w = p.detach() · confidence-weighted · no task grad through w");
+arrow(DX+20,602,LX+LW,402,C.donor,"lk2",2);
+
+// stage0 decode + skip
+box(LX,452,LW,60,"#16283c","stage 0 decoder","8 × windowed attn, d=256 · reconstructs byte stream");
+arrow(CX,432,CX,452,C.c0);
+
+// head + loss
+box(LX,532,LW,60,"#301b1b","byte head → 256 logits","cross-entropy only · routers: load-balance + rate + selection");
+arrow(CX,512,CX,532,C.byte);
+txt(LX+14,580,"loss = byte CE   (never through w)",C.loss,10.5);
+
+// residual skips (green, right side of left column)
+const sk1=S("path",{d:`M ${LX+LW} 141 C ${LX+LW+34} 141 ${LX+LW+34} 482 ${LX+LW} 482`,fill:"none",stroke:C.skip,"stroke-width":1.6,opacity:.6});
+const sk2=S("path",{d:`M ${LX+LW} 235 C ${LX+LW+22} 235 ${LX+LW+22} 400 ${LX+LW} 400`,fill:"none",stroke:C.skip,"stroke-width":1.6,opacity:.6,strokeDasharray:"4 3"});
+
+// footer note inside svg
+txt(30,742,"measured on this stack (v4): donor_out RMS flat 4.4 · stage-1 keep 0.19–0.22 · recall: byte-first 0.001 vs token twin 2.13 nats/B at d=500",C.mut,10.5);
+
+// ---------- animation ----------
+const packets=[];
+function spawn(y,color,label,fromX,toX,dur,delay){
+  const c=S("circle",{cx:fromX,cy:y,r:6,fill:color,opacity:0});
+  packets.push({el:c,y,color,label,fromX,toX,dur,delay});
+}
+let anim=null, stepMode=false, speed=1, phaseEl=document.getElementById("phase");
+function frame(t){
+  let active=0;
+  for(const p of packets){
+    if(t<p.delay){p.el.setAttribute("opacity",0);continue}
+    const u=Math.min(1,(t-p.delay)/p.dur);
+    const x=p.fromX+(p.toX-p.fromX)*u;
+    p.el.setAttribute("cx",x);
+    p.el.setAttribute("opacity",Math.sin(Math.PI*Math.min(1,u*1.15))*0.95);
+    if(u<1)active++;
+    if(u>=1&&!p.done){p.done=true;if(p.label)phaseEl.textContent=p.label}
+  }
+  if(active||!stepMode)requestAnimationFrame(frame);
+}
+function play(){
+  packets.forEach(p=>p.el.remove());packets.length=0;
+  phaseEl.textContent="byte enters the pipeline…";
+  const now=performance.now(), sp=speed;
+  const seq=[
+    {y:57,c:C.byte,l:"byte → stage-0 encoder",f:LX+8,t:LX+LW-8,dur:1.2*sp,del:0},
+    {y:141,c:C.byte,l:"stage 0: 8 windowed layers over the byte stream",f:LX+8,t:LX+LW-8,dur:1.2*sp,del:1.2*sp},
+    {y:141,c:C.c0,l:"router A: is this byte a chunk start? (keep ≈ 0.21)",f:LX+8,t:LX+LW-8,dur:1.2*sp,del:2.4*sp},
+    {y:235,c:C.c0,l:"→ chunk stream: 1024 B → ~155 chunks (6.6:1)",f:LX+8,t:LX+LW-8,dur:1.2*sp,del:3.6*sp},
+    {y:235,c:C.c1,l:"stage 1: 12 layers over the chunk stream",f:LX+8,t:LX+LW-8,dur:1.2*sp,del:4.8*sp},
+    {y:235,c:C.c1,l:"router B: chunk into groups (keep ≈ 0.19, ~23 B/chunk)",f:LX+8,t:LX+LW-8,dur:1.2*sp,del:6.0*sp},
+    {y:322,c:C.c1,l:"GainNorm(0.02): rescale to the donor’s native input",f:LX+8,t:LX+LW-8,dur:1.0*sp,del:7.2*sp},
+    {y:322,c:C.c1,l:"proj_in → d=1024, into the donor entry layers",f:LX+8,t:LX+LW-8,dur:1.0*sp,del:8.2*sp},
+  ];
+  seq.forEach(s=>spawn(s.y,s.c,s.l,s.f,s.t,s.dur,s.del));
+  // donor journey: entry → 3 periods ×R → exit → final norm
+  const base=9.2*sp;
+  spawn(128,C.donor,"donor entry layers (0–7)",DX+20,DX+DW-20,1.0*sp,base);
+  spawn(128,C.donor,"loop pass 1 — periods 1–3, gated",DX+20,DX+DW-20,1.4*sp,base+1.0*sp);
+  spawn(128,C.donor,"loop pass 2 — same weights, new gate g_2",DX+20,DX+DW-20,1.4*sp,base+2.4*sp);
+  spawn(128,C.donor,"donor exit layers (20–23)",DX+20,DX+DW-20,1.0*sp,base+3.8*sp);
+  spawn(128,C.donor,"final_norm (3.3×) → proj_out → d=768",DX+20,DX+DW-20,1.0*sp,base+4.8*sp);
+  // back down the left
+  spawn(402,C.donor,"dechunk ×2: w = p.detach()",LX+8,LX+LW-8,1.1*sp,base+5.8*sp);
+  spawn(482,C.c0,"stage-0 decoder reconstructs the byte stream",LX+8,LX+LW-8,1.1*sp,base+6.9*sp);
+  spawn(562,C.byte,"byte head → next-byte distribution",LX+8,LX+LW-8,1.1*sp,base+8.0*sp);
+  // skips pulse
+  [sk1,sk2].forEach((p,i)=>{p.animate([{opacity:.2},{opacity:.75},{opacity:.2}],{duration:2500,iterations:2})});
+  phaseEl.textContent="…";
+  requestAnimationFrame(frame);
+}
+const bPlay=document.getElementById("bPlay"), bStep=document.getElementById("bStep"), bTrain=document.getElementById("bTrain");
+bPlay.onclick=()=>{stepMode=false;bPlay.classList.add("on");bStep.classList.remove("on");play()};
+bStep.onclick=()=>{stepMode=true;bPlay.classList.remove("on");bStep.classList.add("on");play();phaseEl.textContent="single byte, stepping — watch each stage light up"};
+let train=false;
+bTrain.onclick=()=>{train=!train;bTrain.classList.toggle("on",train);
+  bTrain.textContent=train?"mode: training (loss = byte CE; routers: LB + rate + selection)":"mode: inference"};
+document.getElementById("spd").oninput=e=>{speed=parseFloat(e.target.value)};
+// autoplay once
+play();
+</script>
+</body>
+</html>
