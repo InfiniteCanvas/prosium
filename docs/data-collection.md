@@ -69,6 +69,12 @@ in 726 row groups of ~5 MB (1000 docs each).
 So: **8B tokens ≈ 3.3 GB on disk, 20B ≈ 8.2 GB.** The full 1.3T corpus is the only
 TB-scale thing here, and we never need it.
 
+**In BYTES — the unit our model trains on — these figures are 4.64× larger.** The table is
+in GPT-2 tokens (0.2153 tok/byte). `sample/10BT` is 10B GPT-2 tokens = **46 GB of bytes**,
+not 28.5 GB. Storage planning must use the byte figure; the token figure is what the
+`token_count` column reports. (Drive: 94 GB free as of 2026-11-26, so 10BT fits with ~48 GB
+headroom.)
+
 The cheap way to take it — no need to ever hold a shard whole:
 
     # stream row groups straight from the CDN, keep only what you want
