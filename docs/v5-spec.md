@@ -75,24 +75,56 @@ Control: **the v4 token twin** (once it finishes). Same donor, same steps budget
 matched (500 vs 10,000) — the comparison is **at matched steps** on the twin's 500, per
 v4-spec §13, and the twin's gates-vs-step curve is the R=2 reference.
 
-## 5. What gets measured — with the targets committed in advance
+## 5. What gets measured — revised after the v4 control comparison (§18 of v4-spec)
 
-| metric | v4 | **v5 target** |
+The first draft of this table was written before the token twin had run. The twin set the
+bar: **recall margin +2.13 nats/byte at d=500 in 500 steps**, flat to d=2000. Three targets
+change as a result, and the decision rule becomes chunker-only.
+
+| metric | v4 byte | **twin (control)** | **v5 target** |
+| --- | --- | --- | --- |
+| recall margin @ d=500, nats/byte | +0.001 | **+2.13** | **within 0.3 of the twin** — not an absolute number |
+| recall margin @ d=2000 | −0.001 | +2.08 | within 0.3 of the twin |
+| names split (paired) | 100% (1.42× words) | n/a | **< words split** |
+| stage-1 keep | 0.19–0.22 | n/a | hold 0.15–0.25 |
+| `inner_in` RMS | 0.011 by end | n/a | > 0.015 — no late drift |
+| gate corr (loop 0 vs 1) | 0.974 | **0.994** | **observed, not a success criterion** (see below) |
+| loop contribution to loss | 0.000 nats | not measured | observed |
+| heldout bpb | 1.789 | 5.34 (token units) | regression check only |
+
+### Why the loop targets are demoted
+
+The twin's gates opened **10× wider** than the byte arm's (0.024 vs 0.002) and its passes
+stayed **99.4% correlated**. The loop's cloning is therefore not caused by the byte arm's
+chunker and will not be fixed by changing the chunker. "Gate corr < 0.8" is not a v5
+success criterion; if R=2's gates still correlate, that is a finding about looping at 0.8B,
+to be recorded, not a reason to re-tune the chunker.
+
+### The decision rule — chunker-only
+
+**v5 succeeds if: names split < words split AND recall margin is within 0.3 of the twin at
+both distances.**
+
+Each miss has a named next lever, and the recall fallback has changed:
+
+| miss | next lever | **not** |
 | --- | --- | --- |
-| names split (paired) | 100% (1.42× words) | **< words split** |
-| recall margin @ d=500 | −0.00 | **> 0.5 nats** |
-| recall margin @ d=2000 | −0.00 | **> 0.3 nats** |
-| gate correlation (loop 0 vs 1) | 0.974 (R=4) | **< 0.8** — two passes doing different things |
-| loop contribution to loss | 0.000 nats | **> 0.01 nats** — the loop is doing work |
-| stage-1 keep | 0.19–0.22 | hold 0.15–0.25 |
-| `inner_in` RMS | 0.011 by end | **> 0.015** — no late drift |
-| heldout bpb | 1.789 | regression check only |
+| names ≥ words | rate-loss weight; then a reconstruction loss on the chunk stream | more steps |
+| recall > 0.3 below the twin | **the chunker's design** — try a single-stage chunker into the donor; then the reconstruction loss | ~~go to 46k steps~~ |
+| names fixed, recall still zero | the detach fixed the symptom, not the cause: the chunk is losing the information, not misplacing the boundary | — |
 
-**Decision rule for v5:** success = names < words AND recall margin > 0.5 at d=500 AND
-gate corr < 0.8. A miss on names alone means the detached gradient wasn't enough — next
-lever is the rate loss weight, not more steps. A miss on recall alone at 10k steps means the
-model is still under-trained — go to 46k, matching v3. A miss on gate corr means R=2 clones
-too — hold §6's freeze-first-pass idea.
+**Why "46k steps" was removed as the recall fallback:** the twin cleared recall in 500
+steps. A 10,000-step byte arm that still fails recall is not under-trained relative to its
+control; it is losing information the control preserves. More steps would not address that.
+
+### New risk the detach introduces, and its check
+
+Detaching `w` from the task gradient removes the router's shortcut — and with it the task's
+only feedback about whether a chunk *preserved* what the donor needs. The router is then
+shaped by selection pressure and the rate loss alone, with nothing telling it "this chunk
+lost the name." So the **recall probe runs inside the eval loop every 500 steps**, alongside
+the name-split probe. If names stop splitting while recall stays at zero, the detach has
+fixed the symptom and not the cause, and the named fallback is the reconstruction loss.
 
 ## 6. Held in reserve (not v5)
 
