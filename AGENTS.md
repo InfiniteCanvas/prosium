@@ -142,8 +142,13 @@ See `findings.md` §7 and §12 before proposing a run, and measure before quotin
 extrapolation as a number.
 
 **On the GB10, GPU memory is host memory.** A larger batch OOM-killed the kernel, not CUDA
-(findings.md §12). Budget against ~113 GiB total system, and run nothing else alongside a
-4B training step.
+(findings.md §12). Budget against ~113 GiB total system.
+
+**One job on the GPU at a time. No exceptions — not even a "quick" eval.** A three-model
+evaluation run *alongside* a 53 GiB training job was driver-OOM-killed and took the training
+run with it, at step 250 with no checkpoint yet written (2026-11-26). Both jobs were lost.
+Before launching anything that loads a model: `ps -eo cmd | grep "[p]ython3 experiments"` —
+if it prints a line, wait. Sequence: finish, then start.
 
 (Correction: this file earlier said the corpus carried "80–150M". That was BPE-token
 arithmetic applied to a byte-level model — the bytes-per-parameter figure is 4.5× larger.)

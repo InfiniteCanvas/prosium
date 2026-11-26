@@ -629,3 +629,53 @@ An earlier "shared cache" demo over 160 bytes at init showed no error because th
 ran **once** — only one stage-1 chunk was produced. A collision needs ≥2 invocations. The
 demonstration has to be long enough to exercise the loop repeatedly, which is why the
 512-byte run (22 invocations) is the one that counts.
+
+---
+
+## 17. Name splitting across v2 / v3 / v4 — paired design, 15 docs, 8 KB each
+
+| model | words split | **names split** | names ÷ words | steps |
+| --- | --- | --- | --- | --- |
+| **v2** (`w=1`) | 22.0% | **1.1%** | 0.05× | 46,000 |
+| **v3** (`w=p`) | 81.3% | **49.5%** | 0.61× | 46,000 |
+| **v4** (`w=p` + boundary norms) | 70.3% | **100.0%** | **1.42×** | 2,000 |
+
+The user's recollection was right: v2 left invented names as one token. What changed is one
+line — the dechunk weight `w = p + (1−p).detach()` (≡ 1.0) became `w = p` (§"What we do to
+the chunker", training-harness). The forward/backward inconsistency was a real bug and the
+fix was correct, but it gave the router a **second lever**: with `w = p`, lowering `p` mutes
+a chunk, so the router can influence the loss *without* changing which positions it selects.
+That is the pressure that had been making it find name boundaries.
+
+**v4 is the worst of the three for names, and the preference has inverted.** In v3 names
+were still split less than words (0.61×); in v4 they are split **more** (1.42×). The
+boundary norms fixed the *rate* drift (keep 0.19–0.22 all run) but did not restore the
+selection pressure. Fixing the rate and fixing the entity behaviour are different problems.
+
+### Caveats, stated
+
+- v4 has trained **4%** of v2/v3's steps. Some of the 100% is under-training.
+- v4's chunker feeds a different inner net (the Qwen donor), so this is not a clean
+  isolation of the chunker alone.
+- 15 documents, 8 KB each (the windowed attention mask is T×T, so full 316 KB documents
+  OOM — the first version of this test crashed three times on exactly that before the
+  cause was found).
+
+### What this suggests — and a retraction of my own retraction
+
+The v2 behaviour was produced by the router being forced to act **only through selection**.
+The principled version: keep `w = p` in the forward pass but **detach it from the task
+gradient**, so forward and backward agree (the bug stays fixed) *and* the router is shaped
+only by selection pressure plus the rate loss.
+
+I proposed exactly this once, then **retracted it** on the grounds that it "assumed v2's
+rate was the target". That retraction was itself wrong: the target was never v2's *rate*,
+it was v2's *entity behaviour*, and this measurement is the evidence for pursuing it. The
+proposal stands restored, with a measurable target: **names split < words split**.
+
+### A process note
+
+This test ran three times before it produced a number, and two of those failures were mine:
+I ran it concurrently with a 53 GiB training job on a box where GPU memory is host memory
+(AGENTS.md now forbids this), and I fed it untruncated 316 KB documents. "One thing at a
+time" was the correct instruction.
