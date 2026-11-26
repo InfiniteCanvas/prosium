@@ -546,3 +546,40 @@ comparable to the v2/v3 1.37 — different tokenizer, different eval unit, 2,000
 1. **Token twin, 500 steps** (§13) — the control the spec requires before any claim.
 2. **Long-range recall on both** (`recall_eval.py`, adapted to the new head).
 3. **R=2 run** with the pre-committed rule's verdict already in hand.
+
+### Recall on the byte arm: the instrument works, the model is under-trained
+
+`recall_retro.py` (full-forward; the incremental decoder is not built yet):
+
+| distance | seen | control | margin |
+| --- | --- | --- | --- |
+| 50 B | 2.400 | 2.443 | **+0.043** |
+| 200 B | 2.427 | 2.443 | +0.015 |
+| 500 B | 2.375 | 2.374 | −0.000 |
+| 2000 B | 2.459 | 2.458 | −0.001 |
+
+For reference, the v3 75M model gave **+2.3 at d=50** on the same instrument. This model
+gives +0.04. **Isolating why:**
+
+| probe | result |
+| --- | --- |
+| bare repetition `Vaelthorn ×4`, 1st → 4th occurrence | 3.99 → **2.90** nats — in-context learning is present but weak |
+| explicit "Remember this name" cue | helps by **0.08** nats |
+| **loop active vs loop forced to identity** | **1.553 vs 1.553 nats/byte — contributes exactly 0.000** |
+
+Two conclusions:
+
+1. **Recall is near zero because the model is under-trained, not because the instrument is
+   broken.** The v2/v3 models needed 46,000 steps to show entity behaviour; this one has had
+   2,000 — 4%. The weak context effect (1.1 nats on repetition) is what 2,000 steps buys.
+2. **The loop contributes nothing to the loss — confirmed from a second angle.** §15 found
+   the four gates 97% correlated; here, zeroing them changes bpb by 0.000. R=4 is not merely
+   redundant across passes; at this training budget the looped block as a whole is not yet
+   doing measurable work. **Either the loop needs far more steps to matter, or it is the
+   wrong instrument at this scale** — and 2,000 steps cannot distinguish those.
+
+**Honest status:** the byte arm has demonstrated the *plumbing* (routers hold, scales in
+contract, donor stable, loss falls) and has demonstrated that **R=4 is not earning its
+compute at this budget**. It has not demonstrated recall, and at 2,000 steps it could not
+have. The next byte run should be **R=2 and ≥10,000 steps**, which is ~13 h at the measured
+4.7 s/step.
