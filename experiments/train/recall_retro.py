@@ -80,22 +80,28 @@ def margin(model, mode, fact, filler, dist, device, tok=None):
             pos = text.rfind(fact)
             s = [-lp[pos + j - 1, text[pos + j]].item() for j in range(1, len(fact))]
             return float(np.mean(s))
-        # token mode: tokenise, locate the fact's last occurrence by its token ids
-        t = tok(text, return_tensors=None, add_special_tokens=False)["input_ids"]
-        f_ids = tok(fact.decode(), return_tensors=None, add_special_tokens=False)["input_ids"]
+        # token mode. An invented name tokenises DIFFERENTLY in context than alone (the
+        # preceding space merges into the first token), so matching standalone ids fails.
+        # Locate the fact in BYTES, then use the tokenizer's offset mapping to find which
+        # tokens cover it, and score the tokens whose span lies inside the fact.
+        text_s = text.decode("utf-8", errors="ignore")
+        enc = tok(text_s, return_offsets_mapping=True, add_special_tokens=False)
+        t, offs = enc["input_ids"], enc["offset_mapping"]
+        fact_s = fact.decode()
+        # byte position of the fact's last occurrence -> char position (text is ASCII here)
+        pos_b = text.rfind(fact)
+        if pos_b < 0:
+            return float("nan")
+        pos_c = len(text[:pos_b].decode("utf-8", errors="ignore"))
+        end_c = pos_c + len(fact_s)
+        # tokens fully inside the fact, excluding the first (it is predicted from before)
+        inside = [i for i, (a, b) in enumerate(offs) if a >= pos_c + 1 and b <= end_c]
+        if not inside:
+            return float("nan")
         ids = torch.tensor([t], device=device)
         logits, _, _ = model(ids)
         lp = F.log_softmax(logits[0].float(), -1)
-        # find the last occurrence of f_ids in t
-        n, m = len(t), len(f_ids)
-        pos = -1
-        for i in range(n - m, -1, -1):
-            if t[i : i + m] == f_ids:
-                pos = i
-                break
-        if pos <= 0:
-            return float("nan")
-        s = [-lp[pos + j - 1, t[pos + j]].item() for j in range(1, m)]
+        s = [-lp[i - 1, t[i]].item() for i in inside]
         return float(np.mean(s))
     seen = score(build(fact, filler, dist, True))
     ctrl = score(build(fact, filler, dist, False))

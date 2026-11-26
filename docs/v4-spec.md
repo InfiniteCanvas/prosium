@@ -679,3 +679,68 @@ This test ran three times before it produced a number, and two of those failures
 I ran it concurrently with a 53 GiB training job on a box where GPU memory is host memory
 (AGENTS.md now forbids this), and I fed it untruncated 316 KB documents. "One thing at a
 time" was the correct instruction.
+
+---
+
+## 18. Step 3–4 — the control comparison, and the v4 VERDICT
+
+The token twin completed 500 steps (4 checkpoints, heldout bpb 5.34). Both arms measured on
+`recall_retro.py`, converted to a like-for-like unit (4.01 bytes/token measured on this
+corpus for the donor's tokenizer).
+
+### Recall margin, nats per byte — control minus seen
+
+| distance | byte arm (2,000 steps) | **token twin (500 steps)** |
+| --- | --- | --- |
+| 500 | **+0.001** | **+2.13** |
+| 1000 | −0.001 | +2.27 |
+| 2000 | −0.001 | +2.08 |
+
+**The twin remembers at every distance with no decay. The byte-first model does not
+remember at all.** The twin achieved this in a *quarter* of the byte arm's steps.
+
+### Gate structure — R=4 is the same job in both arms
+
+| | byte arm | token twin |
+| --- | --- | --- |
+| gate \|mean\| | 0.002 | **0.024 — 10× larger** |
+| corr(loop 0, loop 1) | 0.974 | **0.994** |
+| corr(loop 0, loop 3) | 0.974 | 0.956 |
+
+The twin's gates opened 10× wider than the byte arm's — and stayed just as correlated. So the
+loop cloning is **not** a byte-arm artefact and **not** under-training: even with the gates
+fully open, R=4 passes do the same job. R=4 is settled for both arms.
+
+### VERDICT, by the pre-committed rule (§6)
+
+The rule: byte-first succeeds only if it (a) matches the twin on recall, (b) does not regress
+bpb by > 0.02, and (c) shows no scale collapse.
+
+- **(a) FAILS decisively.** Margin +0.001 vs +2.13 at d=500. This is not a near miss.
+- (b) holds (the twin's bpb is far higher at 5.34, but the units differ — token bpb vs byte
+  bpb — so this clause is not meaningfully evaluable; recorded, not claimed).
+- **(c) holds** — `inner_in` drifted 0.019 → 0.011, a 2× late drift, no collapse.
+
+**v4 byte-first is a negative result.** The chunker destroys the information the donor needs
+to recall a name even 500 bytes later, while the same donor with its own tokenizer recalls it
+effortlessly. The failure is in the chunker, not the loop and not the donor — the twin
+isolates that cleanly, which is exactly what it was for.
+
+### What this does and does not mean
+
+**Does mean:** at 2,000 steps, a byte-first chunker feeding a 0.8B donor does not produce a
+model that can use context at distance. The fixed tokenizer does. The chunker is the problem.
+
+**Does not mean:** that byte-first cannot work. The byte arm is at 2,000 steps vs the twin's
+500 — but the twin's result at 500 is already complete, so "more steps" is not an automatic
+answer; the byte arm would need to *catch up* to a bar the twin cleared early. v5's
+detached-gradient change and 10,000 steps are the right next test, and they are now motivated
+by a control, not a hunch.
+
+### A measurement note
+
+The token scorer needed two fixes: the tokenizer takes `str` not `bytes`, and an invented
+name tokenises differently in context than alone (the preceding space merges into the first
+token), so standalone-id matching never found it. Locating the fact in bytes and mapping
+through the tokenizer's offset mapping is the correct method. The first two attempts reported
+"fact not found" — which would have read as "the twin also fails" and been exactly wrong.
