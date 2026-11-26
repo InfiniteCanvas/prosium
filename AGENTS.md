@@ -144,11 +144,21 @@ extrapolation as a number.
 **On the GB10, GPU memory is host memory.** A larger batch OOM-killed the kernel, not CUDA
 (findings.md §12). Budget against ~113 GiB total system.
 
-**One job on the GPU at a time. No exceptions — not even a "quick" eval.** A three-model
-evaluation run *alongside* a 53 GiB training job was driver-OOM-killed and took the training
-run with it, at step 250 with no checkpoint yet written (2026-11-26). Both jobs were lost.
-Before launching anything that loads a model: `ps -eo cmd | grep "[p]ython3 experiments"` —
-if it prints a line, wait. Sequence: finish, then start.
+**Memory-resident jobs run one at a time; everything else can overlap.** The rule is about
+*memory contention*, not concurrency. On unified memory, a resident model + optimizer +
+activations all count against the same 113 GiB, so:
+
+- **One memory-resident job at a time** — training, or anything loading a model. Before
+  launching: `ps -eo cmd | grep "[p]ython3 experiments"` — if it prints a line, wait.
+  A 3-model evaluation run *alongside* a 53 GiB training job was driver-OOM-killed and took
+  the training run with it, at step 250 with no checkpoint (2026-11-26). Both lost.
+- **E2B (4B) is the hard ceiling case:** 67.6 GiB torch-reported with effectively no
+  headroom — nothing else resident, not even a small eval.
+- **0.8B-class jobs (25–50 GiB) have room** for pure-CPU work in parallel: data pulls,
+  log analysis, editing code. These do not contend for memory.
+- **Verify a guard actually gates its launch.** A `cmd && echo BUSY || echo clear; nohup …`
+  chain ran the `nohup` unconditionally and left two writers on one output file. If a guard
+  matters, put the launch inside the success branch.
 
 (Correction: this file earlier said the corpus carried "80–150M". That was BPE-token
 arithmetic applied to a byte-level model — the bytes-per-parameter figure is 4.5× larger.)
