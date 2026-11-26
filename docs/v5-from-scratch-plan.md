@@ -99,3 +99,23 @@ at 2k / 5k / 10k steps — if it is clearing the bar early, the run can stop ear
 3. A 300-step plumbing run. One job.
 4. The 10 B/param run with recall + name-split probes in the eval loop every 500 steps.
 5. Run the decision rule. Report whichever way it goes.
+
+## Config selection — measured by instantiation, not a formula
+
+A param formula calibrated on v2 kept miscounting (my first attempt gave 3M for a scaled
+config), so the candidates were counted by direct instantiation:
+
+| d_outer | d_middle | d_inner | enc0 | enc1 | inner | dec | **params** |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 512 | 768 | 1536 | 8 | 12 | 12 | 8 | **504M** ✓ |
+| 512 | 768 | 1536 | 8 | 12 | 16 | 8 | 610M |
+| 512 | 768 | 1408 | 8 | 12 | 14 | 8 | 497M |
+| 640 | 960 | 1920 | 10 | 14 | 18 | 10 | 1,092M |
+
+**Chosen: 512 / 768 / 1536, 8+12 / 12 blocks, 504M** — within 4% of v4's byte arm (521M),
+keeping v2's width ratios (2×, 3×, 6×) and depth proportions. Same `GainNorm` boundaries,
+same 2-stage chunker, same R=2, same per-stage LR multipliers.
+
+Training budget at the measured v2/v3 rate scaled by 1/params (80 KB/s × 75/504 ≈ 12 KB/s,
+flagged as likely 2–3× pessimistic given the fast kernels): 10 B/param = 5.0 GB → **4.8–11.6
+days**. First recall measurement at 2k steps; early stopping if it clears the bar.

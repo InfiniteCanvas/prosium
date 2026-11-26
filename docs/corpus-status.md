@@ -19,7 +19,7 @@ Run `tools/collect/check_mount.sh` before any job that writes there — see
 | Dialogue — NPC-Dialogue_v2 | `processed/sft/npc_dialogue_sft.jsonl` | 1,689 convs | 9.3 MB | SFT only |
 | Dialogue — multi-character | `processed/sft/multi_character_dialogue_sft.jsonl` | 13,874 convs | 28.7 MB | SFT only |
 | Novels | `private/novels/in/` | 0 | — | **waiting on you** |
-| FineWeb-Edu | not downloaded | — | — | sized, see below |
+| **FineWeb-Edu 10BT** | `data/processed/fineweb_edu.jsonl` | **downloaded 2026-11-26** — 9.67M docs, 45.97 GB of text bytes (43.7 GiB jsonl), 0.05% exact dups, 0 bad lines. For the v5 from-scratch scale-up; Gutenberg stays as eval. |
 
 Gutenberg characters: 14,870,785,340 raw → 14,860,438,953 after cleaning (0.07% removed),
 → 14,860,483,965 after normalisation.

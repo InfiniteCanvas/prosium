@@ -195,8 +195,10 @@ Do not "helpfully" add these:
   depends on decisions not yet made.
 - **A base-model training run at 250–400M.** The spec in `docs/base-model.md` is
   provisional and the first model is 80–150M.
-- **FineWeb-Edu download.** Sized and streamable, not needed yet — the local corpus
-  covers this model size. Do not start a multi-GB pull without asking.
+- ~~**FineWeb-Edu download.**~~ **Downloaded 2026-11-26** (43.7 GiB, 9.67M docs, for the
+  v5 from-scratch scale-up — see `v5-from-scratch-plan.md`). The "not needed below 750M"
+  note above still holds for *token-budget* purposes; this pull was for the
+  architecture-vs-adoption experiment at matched 500M.
 - **Novel texts.** No synthetic stand-ins, no downloading copyrighted works. The pipeline
   exists; the user supplies the files.
 
