@@ -476,3 +476,73 @@ are **clones** of gate 1 for the first several hundred steps, so "they open" onl
 "gate 1 opened, four times". The R=4 question needs the symmetry broken first. **The
 current run is still informative** — it tests the chunker, the boundary norms, and recall
 at R≈1-effective — but it is not a test of R=4, and must not be reported as one.
+
+---
+
+## 15. Step 4, byte arm — RESULTS (2,000 steps, R=4 over 3 periods, `runs/v4-byte`)
+
+| | |
+| --- | --- |
+| heldout bpb | **1.789** (2.77 @250 → 2.28 @500 → 2.09 @750 → 2.00 @1000 → 1.94 @1250 → 1.89 @1500 → 1.79 @2000) |
+| stage-1 keep, per 400-step window | 0.217, 0.210, 0.193, 0.204, **0.193** — on target throughout |
+| stage-0 keep | 0.188–0.205 |
+| `donor_out` RMS | **4.41 → 4.44** — flat |
+| `inner_in` RMS | 0.019 → 0.022 (steps 250–1250) → **0.011** at 2000 |
+
+### The level-1 router held — the boundary norms did their job
+
+v3's level-1 router drifted to **5%** keep. Here it held **19–22%** across every window,
+with no trend. The `GainNorm` at every boundary is the only structural difference, and the
+`donor_out` trace is flat. **This is the first run in the project where the second chunking
+stage kept its rate under training.**
+
+### The R=4 question, answered: the four loops are one job done four times
+
+Gates after 2,000 steps:
+
+| loop | \|mean\| | dim-correlation with loop 0 |
+| --- | --- | --- |
+| 0 | 0.002126 | — |
+| 1 | 0.002130 | 0.97+ |
+| 2 | 0.002130 | 0.97+ |
+| 3 | 0.002164 | **0.9741** |
+
+The gates opened — 58% of dimensions above 1e-3, max 0.023 — but **they opened together**.
+Across 1,024 dimensions the four gate vectors are 97.4% correlated. The symmetry-breaking
+`inject` made the passes *numerically* distinct (§14); it did not make them *functionally*
+distinct. And the model then **shrank `inject` from RMS 0.02 to 0.0017** — it actively
+suppressed the only thing that told the passes apart.
+
+**So at this scale, R=4 is not earning its compute.** It is paying 4× the looped layer cost
+to apply one gate four times. GLM-5.4's "first pass writes conservatively, second opens up"
+did not emerge, and the measurement says why: nothing in the architecture *forces* the
+passes to differ, and the optimizer's easiest direction is to make them the same.
+
+**Per the pre-committed rule (§6): the next run drops to R=2.** That is not a tuning
+preference; it is the rule firing on the instrument.
+
+### A mild version of the old collapse, and a difference that matters
+
+`inner_in` was stable at 0.019–0.022 for 1,250 steps, then the model pulled `in_norm.gain`
+from 0.02 to 0.011 over the last 750 — **halving the signal into the donor**. This is the
+same *direction* as the v2/v3 collapse (findings.md §9) but **2× instead of 40×**, and it
+happened late and slowly rather than from step 0. The norm did not prevent it — a learnable
+gain can be learned down — but it bounded it, and `scale_trace` made it visible while it
+happened.
+
+### What the run did and did not establish
+
+**Established:** the byte-first retrofit trains; both routers hold their rate; the donor
+stack is not destabilised (`donor_out` flat); heldout bpb falls smoothly to 1.79; the
+boundary norms keep the hierarchy's scales in contract for 1,250 of 2,000 steps.
+
+**Not established:** anything about R=4 (answered negatively above); anything vs the token
+twin (not yet run — §13); anything on long-range recall (next). bpb of 1.79 is *not*
+comparable to the v2/v3 1.37 — different tokenizer, different eval unit, 2,000 steps not
+46,000.
+
+### Order from here
+
+1. **Token twin, 500 steps** (§13) — the control the spec requires before any claim.
+2. **Long-range recall on both** (`recall_eval.py`, adapted to the new head).
+3. **R=2 run** with the pre-committed rule's verdict already in hand.
