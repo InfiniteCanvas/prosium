@@ -583,3 +583,49 @@ contract, donor stable, loss falls) and has demonstrated that **R=4 is not earni
 compute at this budget**. It has not demonstrated recall, and at 2,000 steps it could not
 have. The next byte run should be **R=2 and ≥10,000 steps**, which is ~13 h at the measured
 4.7 s/step.
+
+---
+
+## 16. Incremental decoding with per-pass state — built, exact, and a correction
+
+`experiments/train/retro_incremental.py`. The fix is structural: the donor's `DynamicCache`
+is created per forward and passed in, never stored on a layer, so the decoder keeps **R
+separate caches** and hands each pass its own. Donor weights untouched.
+
+| check | result |
+| --- | --- |
+| random init, R=2, 120 bytes | **0.000e+00**, 100% argmax |
+| trained R=4 checkpoint, 200 bytes | **6.2e-06**, 100% argmax |
+| trained R=4, 512 bytes, loop invoked **22×** | **7.6e-06**, 100% argmax |
+
+### The trained model's compression, measured on real text (512 bytes)
+
+| | |
+| --- | --- |
+| stage-0 chunks | 78 → **6.6 bytes per stage-0 chunk** |
+| stage-1 chunks | 22 → **23.3 bytes per stage-1 chunk** |
+| stage-1 keep | **0.282** |
+| loop invocations | 22 (once per stage-1 chunk) |
+
+The donor stack runs over a stream ~22× shorter than the byte stream. That is the H-Net
+compute property, measured on the v4 model.
+
+### CORRECTION: the state collision is latent, not live
+
+I predicted (§8) that a shared cache would produce "wrong tokens after the first byte".
+Tested it: **one cache shared across all 22 loop invocations gives 3.4e-05, 100% argmax** —
+indistinguishable from per-pass caches. The prediction was wrong, and the reason is the §15
+finding: gates are **0.002**, so each pass contributes ~0.2% of the residual, and state
+bleeding between passes moves the output by less than fp32 epsilon.
+
+So per-pass state is a **correctness requirement that is currently latent**. It would become
+a live bug the moment the gates opened — which is exactly what a successful R>1 run would
+do. Keep it; do not "simplify" it away because the test passes without it. (The test
+passing without it is itself evidence that the loop is not yet doing work.)
+
+### Why the first demonstration showed nothing
+
+An earlier "shared cache" demo over 160 bytes at init showed no error because the loop
+ran **once** — only one stage-1 chunk was produced. A collision needs ≥2 invocations. The
+demonstration has to be long enough to exercise the loop repeatedly, which is why the
+512-byte run (22 invocations) is the one that counts.
