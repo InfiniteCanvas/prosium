@@ -153,6 +153,13 @@ def main():
                 print(f"shard {path}: not readable as parquet ({e})", file=sys.stderr)
                 continue
             cols = [args.text_col, args.id_col, "token_count"] + keep_cols
+            # a score filter needs the score column in the row group read, or keep()
+            # sees None for every row and silently drops the entire shard
+            # (measured 2026-11-26: 726,000 rows read, 0 kept, empty output, exit 0).
+            if args.min_int_score is not None and "int_score" in pf.schema_arrow.names:
+                cols.append("int_score")
+            if args.min_language_score is not None and "language_score" in pf.schema_arrow.names:
+                cols.append("language_score")
             cols = [c for c in dict.fromkeys(cols) if c in pf.schema_arrow.names]
             stop = False
             for rg in range(pf.metadata.num_row_groups):
