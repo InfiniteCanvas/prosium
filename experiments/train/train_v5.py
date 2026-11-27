@@ -55,7 +55,8 @@ def build_config(args) -> HNetV5Config:
         cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
                            outer_layers=2, middle_layers=2,
                            decoder_layers=2, inner_loops=args.inner_loops,
-                           window=32, window_stage1=16, block_size=128, ffn_mult=2.0,
+                           window=32, window_stage1=16, block_size=args.block_size,
+                           ffn_mult=2.0,
                            layer_scale_init=args.layer_scale_init,
                            flex_attention=args.flex_attention,
                            stage0_downsample_factor=args.stage0_downsample,
@@ -68,6 +69,7 @@ def build_config(args) -> HNetV5Config:
     else:
         cfg = HNetV5Config.small()
         cfg = replace(cfg, inner_loops=args.inner_loops,
+                      block_size=args.block_size,
                       window_stage1=args.window_stage1,
                       layer_scale_init=args.layer_scale_init,
                       flex_attention=args.flex_attention,
