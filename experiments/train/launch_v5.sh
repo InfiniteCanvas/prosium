@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Launch (or resume) the confirmed v5-small run under a systemd --user unit.
+#
+#   experiments/train/launch_v5.sh <target-bytes> [out-dir]
+#
+# Why systemd-run: this shell inherits an OOM score of 200 (the value the 2026-11-25
+# kernel OOM kill found), and a DSH child can die with the session. The unit sets
+# OOMScoreAdjust=0, survives the agent session, and stops with SIGINT so the trainer's
+# handler writes a checkpoint (SIGTERM would not).
+set -euo pipefail
+
+TARGET_BYTES="${1:?usage: launch_v5.sh <target-bytes> [out-dir]}"
+OUT="${2:-runs/v5-small}"
+REPO="/home/chaana/repos/prosium"
+cd "$REPO"
+mkdir -p "$OUT"
+
+RESUME_ARGS=()
+if [[ -n "${RESUME:-}" ]]; then
+  RESUME_ARGS=(--resume "$RESUME")
+fi
+
+systemd-run --user --unit=prosium-v5-small --collect \
+  -p WorkingDirectory="$REPO" \
+  -p OOMScoreAdjust=0 \
+  -p KillSignal=SIGINT \
+  -p TimeoutStopSec=900 \
+  -p StandardOutput=append:"$REPO/$OUT/train.log" \
+  -p StandardError=append:"$REPO/$OUT/train.log" \
+  -- "$REPO/.venv/bin/python" experiments/train/train_v5.py \
+    --out "$OUT" \
+    --target-bytes "$TARGET_BYTES" \
+    --batch-size 32 --grad-accum 1 --block-size 1024 \
+    --fineweb-bytes 13750000000 --gutenberg-bytes 13750000000 \
+    --lr 2e-4 --warmup-frac 0.01 --decay-frac 0.20 \
+    --eval-every 2000 --entity-every 20000 --samples-every 50000 \
+    --ckpt-every 10000 --ckpt-keep 2 --milestone-every 50000 \
+    --log-every 100 --seed 1337 \
+    "${RESUME_ARGS[@]}"
+
+echo "started prosium-v5-small; log: $REPO/$OUT/train.log"

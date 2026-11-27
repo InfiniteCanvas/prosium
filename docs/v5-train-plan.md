@@ -173,6 +173,23 @@ Everything below was run, not asserted:
 | router init problem found and fixed | identity-router cosines give keep ≈0.004 at init (50× below target); `calibrate_routers` sets each `boundary_offset` to the data quantile yielding the target rate, before the optimizer is created. Resumes keep the checkpointed offsets |
 | still to do before launch | the 300-step **plumbing run on the real corpus** (measures true bytes/s incl. loader, keep-rate trajectory, eval/probe cost) — it sets `--target-bytes`; then launch |
 
+### 1f. Launch recipe (after the plumbing run sets `--target-bytes`)
+
+    experiments/train/launch_v5.sh <target-bytes> [out-dir]
+
+The script starts a `systemd-run --user` unit named `prosium-v5-small` with
+`OOMScoreAdjust=0` (this shell inherits 200, the value the 2026-11-25 OOM kill found),
+`KillSignal=SIGINT` (the trainer's handler saves a checkpoint on SIGINT, not SIGTERM),
+`TimeoutStopSec=900`, and the run log appended to `runs/v5-small/train.log`. Run config:
+F preset, bs 32 × ga 1 × 1024 = 32,768 B/step, base LR 2e-4, warmup 1 %, WSD decay 20 %,
+eval every 2,000 steps, entity probe every 20,000, samples every 50,000, checkpoint every
+10,000 (rotate last 2 + milestones every 50,000). Resume:
+
+    RESUME=runs/v5-small/ckpt_XXXXXXX.pt experiments/train/launch_v5.sh <target-bytes>
+
+Monitor: `systemctl --user status prosium-v5-small`, `tail -f runs/v5-small/train.log`,
+`free -g`, `df -h /`. Stop with `systemctl --user stop prosium-v5-small` (SIGINT save).
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

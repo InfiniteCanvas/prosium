@@ -311,6 +311,7 @@ def main():
                                                 args.block_size)
             rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
             rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
+            model.eval()   # eval_bpb toggles train() at its end; keep the probes in eval
             rec["loop"] = model.loop_instrument()
             xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
             rec["scale"] = model.scale_trace(xb)
