@@ -38,11 +38,18 @@ class DecodeState:
         self.h1_chunks: list[torch.Tensor] = []    # stage-1 encoder output per stage-0 chunk
         self.inner_out: list[torch.Tensor] = []    # inner output per stage-1 chunk
         self.out1_chunks: list[torch.Tensor] = []  # stage-1 decoder output per stage-0 chunk
-        self.p0: list[torch.Tensor] = []           # router-0 confidence per stage-0 chunk
-        self.p1: list[torch.Tensor] = []           # router-1 confidence per stage-1 chunk
+        self.p0: list[torch.Tensor] = []           # router-0 p at each stage-0 chunk start
+        self.p1: list[torch.Tensor] = []           # router-1 p at each stage-1 chunk start
+        self.p0_bytes: list[torch.Tensor] = []     # router-0 p at every byte (confidence)
+        self.p1_decisions: list[torch.Tensor] = [] # router-1 p at every stage-0 chunk
         self.b0: list[int] = []                    # boundary decision per byte
         self.b1: list[int] = []                    # boundary decision per stage-0 chunk
         self.inner_shared: list | None = None      # pass-0 K/V reused by later loop passes
+        # reference dechunk: smoothing EMA over chunk vectors + confidence-weighted STE
+        self.smooth0 = None                        # EMA state for stage-0 dechunk
+        self.smooth1 = None                        # EMA state for stage-1 dechunk
+        self.smooth0_chunks: list = []
+        self.smooth1_chunks: list = []
         self.n_bytes_seen = 0
 
     def attn(self, name: str) -> dict:
@@ -93,6 +100,7 @@ def decode_step(model, byte_id: int, state: DecodeState):
     else:
         prev = state.h_bytes[-2].to(dev)
         p0v, b0v, p0t = _router_two_position(s0.router, prev, h)
+    state.p0_bytes.append(torch.tensor(p0v, dtype=h.dtype, device=dev))
     state.b0.append(b0v)
 
     if b0v == 1:
@@ -111,6 +119,7 @@ def decode_step(model, byte_id: int, state: DecodeState):
         else:
             prev1 = state.h1_chunks[-2].to(dev)
             p1v, b1v, p1t = _router_two_position(s1.router, prev1, h1)
+        state.p1_decisions.append(torch.tensor(p1v, dtype=h1.dtype, device=dev))
         state.b1.append(b1v)
 
         if b1v == 1:
@@ -148,21 +157,42 @@ def decode_step(model, byte_id: int, state: DecodeState):
                         state.c[f"in.r{rr}.b{i}"]["max_len"] = local_w + 1
             o = inner.out_norm(m)[..., : inner.d_parent]
             state.inner_out.append(o[0, 0].clone())
+            if state.smooth1 is None:
+                state.smooth1 = torch.zeros_like(o[0, 0])
+            p1t_vec = state.p1[c1].to(o.dtype)
+            state.smooth1 = p1t_vec * o[0, 0] + (1.0 - p1t_vec) * state.smooth1
+            state.smooth1_chunks.append(state.smooth1.clone())
 
         # ---- stage-1 dechunk + decoder for this stage-0 chunk --------------
+        # Reference dechunk: smoothed chunk vector multiplied by STE(c_t), where c_t is the
+        # confidence in this stage-0 chunk's own boundary decision (p at a boundary,
+        # 1 - p otherwise).
         c1 = state.n_chunk1 - 1
-        d1 = state.inner_out[c1] * _ste_weight(state.p1[c1])
-        residual1 = s1.residual_proj(state.h1_chunks[c0])
-        y1 = (d1 + residual1).view(1, 1, -1)
+        p1_conf = state.p1_decisions[c0]
+        c1_confidence = p1_conf if state.b1[c0] == 1 else (1.0 - p1_conf)
+        d1 = _ste_weight(c1_confidence) * state.smooth1_chunks[c1]
+        with torch.autocast("cuda", enabled=False) if torch.cuda.is_available() \
+                else __import__("contextlib").nullcontext():
+            residual1 = s1.residual_proj(state.h1_chunks[c0].float())
+        y1 = (d1.float() + residual1).view(1, 1, -1)
         y1 = _run_blocks(s1.dec, y1, "s1.dec", state)
         y1 = s1.dec_norm(y1)[..., : s1.d_parent]
-        state.out1_chunks.append(y1[0, 0].clone())
+        # stage-0 dechunk smooths this stage-1 decoder output over stage-0 chunks
+        if state.smooth0 is None:
+            state.smooth0 = torch.zeros_like(y1[0, 0])
+        p0t_vec = state.p0[c0].to(y1.dtype)
+        state.smooth0 = p0t_vec * y1[0, 0] + (1.0 - p0t_vec) * state.smooth0
+        state.smooth0_chunks.append(state.smooth0.clone())
 
     # ---- stage-0 dechunk + decoder for this byte --------------------------
     c0 = state.n_chunk0 - 1
-    d = state.out1_chunks[c0] * _ste_weight(state.p0[c0])
-    residual0 = s0.residual_proj(state.h_bytes[-1])
-    y = (d + residual0).view(1, 1, -1)
+    p0_conf = state.p0_bytes[-1]
+    c0_confidence = p0_conf if b0v == 1 else (1.0 - p0_conf)
+    d = _ste_weight(c0_confidence) * state.smooth0_chunks[c0]
+    with torch.autocast("cuda", enabled=False) if torch.cuda.is_available() \
+            else __import__("contextlib").nullcontext():
+        residual0 = s0.residual_proj(state.h_bytes[-1].float())
+    y = (d.float() + residual0).view(1, 1, -1)
     y = _run_blocks(s0.dec, y, "s0.dec", state)
     y = s0.dec_norm(y)
     logits = model.head(y)[0, 0]

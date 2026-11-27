@@ -325,6 +325,91 @@ keys so shared keys are never duplicated into the cache.
 **Kernel-level work is deliberately deferred** until the architecture (mixer kind/ratio,
 centering, router control) is settled.
 
+### 1j. Cartesia stabilizers implemented, 300-step GDN check, and launch (2026-11-27)
+
+After reading the H-Net paper (§2.2.2-2.2.3, §2.3) and the public reference code, four
+training-time stabilizers were ported and the old rate controller was removed:
+
+1. **Fixed routing threshold, no offset controller.** `p = (1 - cos)/2`, `b = 1[p > 0.5]`
+   (boundary iff `cos < 0`), identity q/k projections. The learnable `boundary_offset`,
+   its periodic re-quantilation, and the per-step integral controller are deleted. The
+   reference has none of them; the paper's ablation says confidence and smoothing, not a
+   moving threshold, are what hold the rate.
+2. **Smoothing module + confidence-weighted upsampler** (`hnet_v5.dechunk`): chunk vectors
+   are EMA-smoothed over the chunk sequence with their start probabilities
+   (`zbar_m = P_m z_m + (1-P_m) zbar_{m-1}`), expanded to positions, then multiplied by
+   `STE(c_t)` with `c_t = p_t` at a boundary and `1-p_t` otherwise (forward 1, backward
+   `dc`). This is the reference dechunk; the previous direct gather was their
+   "w/o smoothing" ablation, which the paper shows makes the compression ratio fluctuate.
+3. **Ratio loss, weight 0.03** (paper Eq. 10), the sole chunk-rate objective. The separate
+   rate MSE, per-stage rate weights, and offset controller are gone.
+4. **fp32 residual stream** (`residual_fp32`): block residuals and `residual_proj` run in
+   fp32 while the mixers run under bf16 autocast; the router cosine is computed with
+   autocast disabled. This is the reference `residual_in_fp32` numerical headroom.
+
+Self-tests cover the fixed router, the smoothing EMA, and the ratio-loss minimum; incremental
+decode is exact to 4.5e-07 with GLM sharing both on and off.
+
+**Diagnostic that mattered:** a 30-step attention-only run still collapsed with ratio loss
+removed *and* with the router frozen — the encoder representations become mean-dominated
+(adjacent cos positive), so a fixed `cos < 0` threshold stops producing boundaries. The
+ratio loss was never the cause. GDN is the architectural anti-collapse ingredient: linear
+mixers do not average all tokens into a shared mean direction the way softmax attention does.
+
+**300-step check on the approved GDN GGGA stack** (`runs/v5-stab-gdn`, 104.2M params,
+B=32x1,024, 10% warmup; new recipe):
+
+| step | keep0 / keep1 | heldout bpb FineWeb / Gutenberg |
+| --- | --- | --- |
+| 99 | 0.09 / 0.98 (transient) | 4.542 / 4.704 |
+| 199 | 0.21 / 0.10 | 3.175 / 3.199 |
+| 299 | 0.22 / 0.11 | **2.406 / 2.485** |
+
+* Routing collapsed during ~steps 10-90 and recovered by ~110; from step 140 onward keep0
+  stays 0.19-0.32 around its 0.219 target and keep1 0.10-0.24 around 0.125. Accepted: the
+  transient is ~0.03% of the 372k-step run.
+* The same GDN stack without the stabilizers reached 2.704 / 2.739 at 300 steps; the new
+  recipe matches the 800-step attention-only run (2.403 / 2.438) at 300 steps.
+* Representations at step 299: stage-0 cos 0.08, stage-1 cos 0.253 +/- 0.410, sv ratio 1.8
+  (the old failure was cos 0.99999 / sv 344).
+* Throughput 45-50 KB/s, 1.7 GB allocated, grad norm ~0.1.
+
+**Launched 2026-11-27 07:04 CET**: `prosium-v5-gdn` (systemd --user), output
+`runs/v5-gdn-ggga`, target 12.2 GB = 372,314 steps at 32,768 B/step, lr 2e-4, 10% warmup,
+20% decay, GDN GGGA, stage-1 window 4, LayerScale 0.1, ratio loss 0.03. ETA ~3.0 days at
+~47 KB/s. Sampling is off because the GDN decoder cache does not exist yet (next phase).
+Watch with `tail -f runs/v5-gdn-ggga/train.log`; the unit stops with SIGINT and writes a
+checkpoint.
+
+### 1k. Next phase: inner 7:1 hybrid, decoder cache, and context scaling (agreed 2026-11-27)
+
+Order of work after the 1 KB run starts (one change per gate, so failures stay attributable):
+
+1. **Inner loop 7 linear : 1 full attention.** Replace the all-attention inner mixer with a
+   `GGGGGGGA` cycle (7 GDN/GLA layers + 1 global full-attention layer per 8 blocks). The
+   single attention layer preserves an exact long-range path; the 7 linear layers provide
+   global mixing at linear cost. Inner depth: 8 blocks gives exactly 7:1 (~91M params);
+   16 blocks gives exactly 14:2 (~144M). Decide after a 1 KB quality comparison against
+   the running run. The loop stays at the **entity level (~37 B/token)**; no third stage in
+   this phase.
+2. **Decoder cache for hybrid mixers** (required before any long-context decode/sampling):
+   per-layer conv state + recurrent state for GDN/GLA, per-pass caches inside the loop,
+   existing attention KV for the one full-attention layer, and window-only KV storage for
+   local attention layers at long context. Gate: incremental vs full-forward max abs diff
+   <= 1e-5, then re-enable samples and benchmark decode at 1 KB / 4 KB.
+3. **Native context scaling to 4 KB / 8 KB**: length-curriculum training (mostly 1-2 KB,
+   final 10-20% at target length) with the inner 7:1 hybrid; measure heldout bpb and
+   throughput at each length and recall probes at 1K/4K/8K. RoPE base/YaRN only if heldout
+   bpb degrades beyond the trained length.
+4. **If 16-32 KB is still wanted**: add a coarse **memory** stage above the entity-level
+   inner net (summary tokens + cross-attention), rather than moving the loop to ~292 B
+   tokens and losing entity resolution. At a fixed bytes/step budget the stage-0/1 compute
+   is roughly length-independent, so the remaining costs are inner mixing, activation
+   memory, and decode cache.
+5. **Parameter budget** stays 80-150M; the 7:1 inner + 8 blocks is the smallest exact-7:1
+   option, 16 blocks the larger one.
+
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

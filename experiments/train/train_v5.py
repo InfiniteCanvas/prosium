@@ -33,7 +33,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 from data_v5 import MixedCorpus                     # noqa: E402
-from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
+from hnet import load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
 from probes_v5 import name_split, recall_probe       # noqa: E402
 from incremental_v5 import generate_bytes, exactness_test  # noqa: E402
@@ -60,6 +60,8 @@ def build_config(args) -> HNetV5Config:
                            flex_attention=args.flex_attention,
                            stage0_downsample_factor=args.stage0_downsample,
                            stage1_downsample_factor=args.stage1_downsample,
+                           ratio_loss_weight=args.ratio_loss_weight,
+                           residual_fp32=args.residual_fp32,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
@@ -72,21 +74,23 @@ def build_config(args) -> HNetV5Config:
                       loop_local_window=args.loop_local_window,
                       stage0_downsample_factor=args.stage0_downsample,
                       stage1_downsample_factor=args.stage1_downsample,
+                      ratio_loss_weight=args.ratio_loss_weight,
+                      residual_fp32=args.residual_fp32,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     return cfg
 
 
-def aux_loss(model, cfg: HNetV5Config, weights):
-    """Load-balancing + rate loss at each router, with that level's own rate target."""
-    aux_w0, aux_w1, rate_w0, rate_w1 = weights
+def ratio_loss(model, cfg: HNetV5Config, weight: float):
+    """Reference H-Net ratio loss (paper Eq. 10): the only chunk-rate objective.
+
+    L = N/(N-1) * ((N-1)FG + (1-F)(1-G)), F = mean hard boundary, G = mean soft prob.
+    Minimum at F = G = 1/N. Cartesia fixes its weight at 0.03 in all experiments.
+    """
     total = 0.0
     keeps = []
     targets = (cfg.stage0_downsample_factor, cfg.stage1_downsample_factor)
-    aux_ws = (aux_w0, aux_w1)
-    rate_ws = (rate_w0, rate_w1)
-    for i, ((p, b), n) in enumerate(zip(model.router_ios, targets)):
-        total = total + aux_ws[i] * load_balancing_loss(p, b, n)
-        total = total + rate_ws[i] * chunk_rate_loss(b.float().mean(), 1.0 / n)
+    for (p, b), n in zip(model.router_ios, targets):
+        total = total + weight * load_balancing_loss(p, b, n)
         keeps.append(float(b.float().mean().detach()))
     return total, keeps
 
@@ -165,14 +169,11 @@ def main():
     ap.add_argument("--flex-attention", action="store_true",
                     help="use flex_attention block masks for windowed attention (must be "
                          "enabled from initialisation: it changes kernel numerics)")
-    ap.add_argument("--rate-stage0", type=float, default=1.0)
-    ap.add_argument("--rate-stage1", type=float, default=1.0)
-    ap.add_argument("--rate-control-gain", type=float, default=0.2,
-                    help="per-step integral controller gain for each router's keep rate")
-    ap.add_argument("--rate-control-max-step", type=float, default=0.02)
-    ap.add_argument("--rate-deadband", type=float, default=0.03)
-    ap.add_argument("--aux-stage1", type=float, default=None,
-                    help="load-balancing weight at stage 1 (default: config value)")
+    ap.add_argument("--ratio-loss-weight", type=float, default=0.03,
+                    help="Cartesia H-Net ratio-loss weight (paper uses 0.03)")
+    ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
+                    help="run the residual stream in bf16 instead of the reference fp32")
+
     ap.add_argument("--stage0-downsample", type=float, default=4.57)
     ap.add_argument("--stage1-downsample", type=float, default=8.0)
     ap.add_argument("--weight-decay", type=float, default=0.1)
@@ -183,8 +184,7 @@ def main():
     ap.add_argument("--sample-prompts", default="The |She said, \"|Vaelthorn the ")
     ap.add_argument("--recall-distances", default="200,500,1000")
     ap.add_argument("--log-every", type=int, default=25)
-    ap.add_argument("--recal-every", type=int, default=100,
-                    help="re-quantile the router thresholds every N steps (rate controller)")
+
     ap.add_argument("--ckpt-every", type=int, default=5000)
     ap.add_argument("--ckpt-keep", type=int, default=2)
     ap.add_argument("--milestone-every", type=int, default=50000)
@@ -248,17 +248,9 @@ def main():
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
     rng = random.Random(args.seed)
-    targets = (1.0 / cfg.stage0_downsample_factor, 1.0 / cfg.stage1_downsample_factor)
-
-    def _router_batch():
-        return corpus.get_batch(args.batch_size, args.block_size, rng, device)[0]
-
-    if not args.resume:
-        off0, off1 = model.calibrate_routers(_router_batch, *targets, n_batches=16)
-        print(f"router calibration: offsets={off0:.3f}/{off1:.3f}", flush=True)
-    else:
-        off0, off1 = model.recalibrate_routers(_router_batch, *targets, n_batches=8)
-        print(f"router recalibration (resume): offsets={off0:.3f}/{off1:.3f}", flush=True)
+    print(f"stability recipe: fixed cos<0 routing, smoothing dechunk, "
+          f"ratio loss {cfg.ratio_loss_weight}, residual_fp32={cfg.residual_fp32}",
+          flush=True)
     n_params = model.n_params()
     print(f"params={n_params/1e6:.1f}M | stage0 keep 1/{cfg.stage0_downsample_factor} "
           f"stage1 keep 1/{cfg.stage1_downsample_factor} | R={cfg.inner_loops}", flush=True)
@@ -290,10 +282,7 @@ def main():
     signal.signal(signal.SIGTERM, _sig)
 
     warmup = max(10, int(steps * args.warmup_frac))
-    weights = (cfg.aux_loss_weight,
-               cfg.aux_loss_weight if args.aux_stage1 is None else args.aux_stage1,
-               cfg.rate_loss_weight * args.rate_stage0,
-               cfg.rate_loss_weight * args.rate_stage1)
+    ratio_w = cfg.ratio_loss_weight
     use_amp = device == "cuda"
     if not getattr(model, "supports_incremental", True) and args.samples_every:
         print("samples disabled: hybrid linear mixers have no cached decoder yet",
@@ -319,7 +308,7 @@ def main():
                                 dtype=torch.bfloat16 if use_amp else torch.float32,
                                 enabled=use_amp):
                 logits, loss = model(x, y)
-            al, keepl = aux_loss(model, cfg, weights)
+            al, keepl = ratio_loss(model, cfg, ratio_w)
             total = loss + al
             (total / args.grad_accum).backward()
             acc += loss.item() / args.grad_accum
@@ -329,33 +318,14 @@ def main():
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         acc_gnorm += float(gn)
         opt.step()
-        # rate controller: the offset is excluded from the optimizer; move it each step by
-        # a bounded integral step toward the level's target keep. Representations drift fast
-        # early in training, and a periodically-refreshed absolute threshold went stale
-        # (measured keep 0.125 -> 0.00 in 25 steps). This tracks the drift continuously.
-        if args.rate_control_gain > 0:
-            with torch.no_grad():
-                for i, (target, router) in enumerate(zip(targets, (
-                        model.stage0.router, model.stage0.child.router))):
-                    keep = float(model.router_ios[i][1].float().mean())
-                    err = target - keep
-                    if abs(err) > args.rate_deadband:
-                        d = max(-args.rate_control_max_step,
-                                min(args.rate_control_max_step,
-                                    args.rate_control_gain * err))
-                        router.boundary_offset.add_(d)
-
         if step % args.log_every == 0:
             dt = max(time.time() - last, 1e-9)
             last = time.time()
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
-            off0 = float(model.stage0.router.boundary_offset)
-            off1 = float(model.stage0.child.router.boundary_offset)
             n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
             rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
                    "aux": acc_aux, "grad_norm": acc_gnorm / args.grad_accum,
                    "keep0": round(km[0], 3), "keep1": round(km[1], 3),
-                   "off0": round(off0, 3), "off1": round(off1, 3),
                    "inner_tokens": round(n1, 1),
                    "bytes_per_s": round(bytes_per_step * args.log_every / dt),
                    "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
@@ -363,14 +333,10 @@ def main():
             log_f.write(json.dumps(rec) + "\n")
             log_f.flush()
             print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
-                  f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} "
-                  f"off={off0:.2f}/{off1:.2f} n1={n1:.0f} "
+                  f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} n1={n1:.0f} "
                   f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
                   flush=True)
             pass
-
-        if args.recal_every and (step + 1) % args.recal_every == 0:
-            off0, off1 = model.recalibrate_routers(_router_batch, *targets, n_batches=4)
 
         if (step + 1) % args.eval_every == 0 or stop["flag"]:
             model.eval()

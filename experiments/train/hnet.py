@@ -62,16 +62,15 @@ class Router(nn.Module):
 
     p_t = 1/2 (1 - cos(q_t, k_{t-1})),  p_1 = 1,  b_t = [p_t > 0.5]
 
-    The published implementation:
-      - projects with the IDENTITY matrix, not a small random init;
-      - uses the full d_model width for the router (no separate d_router bottleneck);
-      - does NOT normalise its input, learn a bias, or standardise cos.
-
-    We previously added LayerNorm + running standardisation + a learned bias because our
-    own training was unstable. Those were compensating for three real bugs (detached
-    router, no auxiliary loss strength, wrong LR) and they distorted p away from the
-    definition the load-balancing loss assumes. The reference formulation is used here;
-    stability comes from the loss and the optimiser instead.
+    There is **no learnable threshold / offset**: the decision boundary is fixed at
+    cos = 0 (`p = 0.5`). The reference release never had one, and the paper's ablation
+    makes the design intent explicit: the router must become *confident* (p near 0 or 1)
+    through the training signal, not through a moving threshold. The chunk rate is
+    controlled by the ratio loss and the smoothing module, not by a control loop on an
+    offset. We previously added a learnable `boundary_offset` plus periodic
+    re-quantilation because our attention-only stack drifted; that machinery was a second
+    feedback loop fighting the representation drift, and it produced the
+    0.00 <-> 1.00 keep oscillation we measured. The reference formulation is used here.
 
     Causality: boundary at position i depends only on h_{i-1} and h_i, both available when
     predicting byte i+1. The training-time `cos(q[:, :-1], k[:, 1:])` is an alignment
@@ -82,47 +81,37 @@ class Router(nn.Module):
     def __init__(self, d_model: int):
         super().__init__()
         self.d_model = d_model
-        # Learned decision offset on the COSINE. With identity init, cos(h_{t-1}, h_t) for
-        # random-init representations concentrates near 0 with std 1/sqrt(d) (measured:
-        # d=64 -> 0.128, d=256 -> 0.062), so p = (1-cos)/2 piles up at 0.5 with std
-        # 1/(2 sqrt d) and a fixed 0.5 threshold is deciding noise. The offset lets the
-        # router pick its operating point, and it is the parameter the rate loss actually
-        # controls. It starts at the location of the pileup (cos = 0 at init).
-        self.boundary_offset = nn.Parameter(torch.zeros(()))
         self.q = nn.Linear(d_model, d_model, bias=False)
         self.k = nn.Linear(d_model, d_model, bias=False)
-        # identity init, as in the reference. This makes the boundary signal start as a
-        # plain adjacent cosine difference, so the chunker has a sensible signal on step 0
-        # instead of a random projection of it.
+        # identity init, as in the reference (`_no_reinit` there): the boundary signal
+        # starts as a plain adjacent cosine similarity, not a random projection of it.
         with torch.no_grad():
             self.q.weight.copy_(torch.eye(d_model))
             self.k.weight.copy_(torch.eye(d_model))
 
     def forward(self, x):
-        """x: (B,T,d_model) -> (p: (B,T), b: (B,T)).
+        """x: (B,T,d_model) -> (p: (B,T), b: (B,T) hard 0/1).
 
-        `b` is hard (0/1) in the forward pass but carries the gradient of the continuous
-        probability through a straight-through estimator, so the task loss can reach the
-        router. This is the correction to the earlier `h.detach()`: Cartesia's Table 2
-        measures end-to-end boundaries beating frozen ones at every FLOP budget.
+        `p` is the continuous boundary probability; `b` is the hard decision. The
+        gradient reaches the router through `p` (STE in the dechunk confidence weight),
+        not through a STE on `b`.
         """
         B, T, D = x.shape
         if T < 2:
             p = torch.ones(B, T, device=x.device, dtype=x.dtype)
             return p, p
-        # boundary at position t uses h_{t-1} and h_t (strictly causal in the sense that
-        # byte t+1 is predicted after both are known)
-        cos = F.cosine_similarity(
-            self.q(x[:, :-1]), self.k(x[:, 1:]), dim=-1
-        )                                               # (B, T-1)
-        # shift the cosine, then map to a probability. Not clamped: clamping would zero
-        # the gradient outside [0,1] and the router could never move back.
-        p = ((1 - (cos - self.boundary_offset)) / 2)
-        # pad a boundary probability of 1.0 at the front: the first byte always starts a chunk
-        p = F.pad(p, (1, 0), value=1.0)                 # (B, T)
-        b_hard = (p > 0.5).to(p.dtype)
-        # straight-through: forward value is exactly b_hard, gradient flows as d p
-        b = b_hard + (p - p.detach())
+        from contextlib import nullcontext
+        ctx = torch.autocast("cuda", enabled=False) if torch.cuda.is_available() else nullcontext()
+        with ctx:
+            # Keep the router arithmetic in fp32. Under trainer autocast the projections
+            # would otherwise run in bf16 and round the cosine to ~1e-3, which is the same
+            # order as the initial cos spread; the fixed 0.5 threshold then decides noise.
+            cos = F.cosine_similarity(
+                self.q(x[:, :-1].float()), self.k(x[:, 1:].float()), dim=-1
+            )                                           # (B, T-1), fp32
+        p = ((1 - cos) / 2).clamp(0.0, 1.0)             # fixed threshold at cos = 0
+        p = F.pad(p.to(x.dtype), (1, 0), value=1.0)     # first position always a boundary
+        b = (p > 0.5).to(x.dtype)
         return p, b
 
 

@@ -110,8 +110,12 @@ class HNetV5Config:
     # or a multi-word place can be ONE token at the level the looped net consumes.
     stage0_downsample_factor: float = 4.57
     stage1_downsample_factor: float = 8.0
-    aux_loss_weight: float = 0.02
-    rate_loss_weight: float = 1.0
+    # Cartesia H-Net's ratio loss (their Eq. 10), weight 0.03 in all paper experiments.
+    # It is the *only* chunk-rate objective: no offset controller, no separate rate MSE.
+    ratio_loss_weight: float = 0.03
+    # Reference blocks keep the residual stream in fp32 (residual_in_fp32=True) while the
+    # mixers run in bf16. That numerical headroom is part of their training stability.
+    residual_fp32: bool = True
 
     ffn_mult: float = 3.6
 
@@ -123,11 +127,6 @@ class HNetV5Config:
     # training-speed option: windowed attention via flex_attention block masks (same
     # mask, ~2.7x faster on stage 0). Off by default; validated in attention_flex.py
     flex_attention: bool = False
-    # The router offsets are a controller, not a feature: at stage 1 the hidden states are
-    # so correlated that cos has a tiny spread, and an Adam step at the normal LR moves the
-    # threshold across the whole distribution (measured: keep oscillated 0.00 <-> 1.00).
-    # Give them their own much smaller LR.
-    router_lr_mult: float = 0.02
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -142,7 +141,7 @@ class HNetV5Config:
             inner_loops=4,
             window=256, block_size=1024,
             stage0_downsample_factor=4.57, stage1_downsample_factor=8.0,
-            aux_loss_weight=0.02, rate_loss_weight=1.0,
+            ratio_loss_weight=0.03, residual_fp32=True,
             ffn_mult=3.6, loop_pos_std=0.10,
             lr_multipliers=(3.0, 1.7, 0.9),
         )
@@ -157,6 +156,48 @@ def _amp_ctx():
     return nullcontext()
 
 
+def _no_amp_ctx():
+    """Disable autocast, for the fp32 residual projections (reference keeps them fp32)."""
+    if torch.cuda.is_available():
+        return torch.autocast("cuda", enabled=False)
+    from contextlib import nullcontext
+    return nullcontext()
+
+
+def chunk_start_probs(p, b, n_chunks):
+    """Boundary probability at each chunk's start, one value per chunk, padded to M.
+
+    `chunk_start_positions` is byte-resolution; the smoothing EMA runs over chunk indices,
+    so first select the probabilities at the boundary positions themselves (the reference
+    downsampler compresses P the same way).
+    """
+    out = p.new_ones((p.shape[0], n_chunks))
+    for i in range(p.shape[0]):
+        sel = b[i].bool()
+        mi = int(sel.sum())
+        if mi:
+            out[i, :mi] = p[i][sel]
+    return out
+
+
+def smooth_chunks(x, p_starts):
+    """Reference smoothing module: zbar_m = P_m z_m + (1 - P_m) zbar_{m-1}.
+
+    Runs over the *chunk* sequence with the boundary probability at each chunk's start.
+    Low-confidence chunks are interpolated with the previous chunk; high-confidence chunks
+    stay discrete. The paper's ablation: without this, compression ratios fluctuate
+    severely during training. A short Python loop is fine at M <= ~224.
+    """
+    B, M, D = x.shape
+    prev = x.new_zeros(B, D)
+    outs = []
+    for m in range(M):
+        pm = p_starts[:, m:m + 1].to(x.dtype)
+        prev = pm * x[:, m] + (1.0 - pm) * prev
+        outs.append(prev)
+    return torch.stack(outs, dim=1)
+
+
 def ste_weight(p_sel):
     """Reference `STE` (hnet/models/hnet.py): forward 1.0, backward identity.
 
@@ -169,14 +210,24 @@ def ste_weight(p_sel):
 
 
 def dechunk(x, idx, p, b):
-    """Gather chunk vectors back to bytes, weighted by the reference STE gate.
+    """Reference dechunking: smoothing module + confidence-weighted upsampler.
 
-    `x` is chunk-resolution (B,N,d); `idx` maps every byte to its chunk; the weight for a
-    byte is the router confidence at its chunk's first byte (see hnet2.chunk_start_positions).
+    1. smooth the chunk vectors over the chunk sequence with their start probabilities;
+    2. expand each smoothed chunk vector over the positions it covers;
+    3. multiply by STE(c_t), where c_t = p_t at a boundary and 1 - p_t otherwise
+       (the router's confidence in its own decision; forward value 1).
+
+    Cartesia's ablation is explicit that the smoothing module is what keeps the
+    compression ratio stable; gathering chunk vectors directly (what we did before) is
+    the "w/o smoothing" ablation.
     """
-    gathered = x.gather(1, idx.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
-    p_sel = p.gather(1, chunk_start_positions(b))
-    return ste_weight(p_sel).unsqueeze(-1) * gathered
+    x = x.float()
+    p64 = p.float()
+    p_starts = chunk_start_probs(p64, b, x.shape[1])
+    zbar = smooth_chunks(x, p_starts)
+    gathered = zbar.gather(1, idx.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
+    c = torch.where(b > 0.5, p64, 1.0 - p64)
+    return ste_weight(c).unsqueeze(-1) * gathered
 
 
 class RMSBlock(nn.Module):
@@ -184,8 +235,9 @@ class RMSBlock(nn.Module):
 
     def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
                  flex: bool = False, ls_init: float = 0.0, mixer: str = "attn",
-                 layer_idx: int | None = None):
+                 layer_idx: int | None = None, residual_fp32: bool = False):
         super().__init__()
+        self.residual_fp32 = residual_fp32
         self.norm1 = nn.RMSNorm(d_model)
         self.mixer_kind = mixer
         if mixer != "attn":
@@ -212,6 +264,13 @@ class RMSBlock(nn.Module):
             self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
 
     def forward(self, x, cache=None, shared=None, window_override=None):
+        if self.residual_fp32:
+            residual = x.float()
+            a = self.attn(self.norm1(residual), cache=cache, shared=shared,
+                          window_override=window_override).float()
+            residual = residual + (a * self.ls1 if self.ls1 is not None else a)
+            f = self.ffn(self.norm2(residual)).float()
+            return residual + (f * self.ls2 if self.ls2 is not None else f)
         a = self.attn(self.norm1(x), cache=cache, shared=shared,
                       window_override=window_override)
         x = x + (a * self.ls1 if self.ls1 is not None else a)
@@ -252,7 +311,8 @@ class InnerLoopedNet(nn.Module):
         self.pad = PadTo(d_parent, self.d)
         self.blocks = nn.ModuleList([
             RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
-                     ls_init=cfg.layer_scale_init) for _ in range(cfg.inner_layers)
+                     ls_init=cfg.layer_scale_init, residual_fp32=cfg.residual_fp32)
+            for _ in range(cfg.inner_layers)
         ])
         self.loop_norm = nn.RMSNorm(self.d)
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
@@ -324,7 +384,8 @@ class Stage(nn.Module):
                 blocks.append(RMSBlock(
                     d_stage, cfg.block_size, win, cfg.ffn_mult,
                     flex=cfg.flex_attention, ls_init=cfg.layer_scale_init,
-                    mixer=kind, layer_idx=base + i))
+                    mixer=kind, layer_idx=base + i,
+                    residual_fp32=cfg.residual_fp32))
             return blocks
 
         self.enc = nn.ModuleList(make_blocks(n_enc, 0))
@@ -342,7 +403,7 @@ class Stage(nn.Module):
         self._last_ios = None
 
     def forward(self, x):
-        x = self.pad(x)
+        x = self.pad(x.float())
         h = x
         for blk in self.enc:
             h = blk(h)
@@ -355,12 +416,13 @@ class Stage(nn.Module):
             else:
                 h = h - self.enc_center.to(h.dtype)
         h = self.enc_norm(h)
-        residual = self.residual_proj(h)
         p, b = self.router(h)
         self._last_ios = (p, b)
+        with _no_amp_ctx():
+            residual = self.residual_proj(h.float())   # fp32 residual stream, zero-init
         z, idx, _ = chunk(h, b)
         out = self.child(z)                      # back at d_stage after the child truncates
-        d = dechunk(out, idx, p, b)              # STE weight: forward 1, backward dp
+        d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
         y = d + residual
         for blk in self.dec:
             y = blk(y)
@@ -442,7 +504,6 @@ class HNetV5ByteLM(nn.Module):
             with torch.no_grad():
                 st.router.q.weight.copy_(torch.eye(st.d))
                 st.router.k.weight.copy_(torch.eye(st.d))
-                st.router.boundary_offset.zero_()
 
         # 4. zero-init head: logits exactly 0 at step 0, loss ln(256) = 5.545
         nn.init.zeros_(self.head.weight)
@@ -548,100 +609,6 @@ class HNetV5ByteLM(nn.Module):
             b1_bytes[i, first_bytes] = 1
         return b0, b1_bytes
 
-    # ---- router calibration ---------------------------------------------------
-    @torch.no_grad()
-    def _router_offsets(self, batch_fn, target0: float, target1: float, n_batches: int):
-        """Offsets that put each router's hard keep rate at its target on fresh data."""
-        was_training = self.training
-        self.eval()
-        cos0 = []
-        for _ in range(n_batches):
-            x = batch_fn()
-            with _amp_ctx():
-                h = self.tok_emb(x)
-                h = self.stage0.pad(h)
-                for blk in self.stage0.enc:
-                    h = blk(h)
-                h = self.stage0.enc_norm(h)
-                q = self.stage0.router.q(h)
-                k = self.stage0.router.k(h)
-            cos0.append(torch.nn.functional.cosine_similarity(
-                q[:, :-1], k[:, 1:], dim=-1).reshape(-1))
-        off0 = torch.quantile(torch.cat(cos0).float(), target0)
-        self.stage0.router.boundary_offset.fill_(off0)
-
-        s1 = self.stage0.child
-        cos1 = []
-        for _ in range(n_batches):
-            x = batch_fn()
-            with _amp_ctx():
-                h = self.tok_emb(x)
-                h = self.stage0.pad(h)
-                for blk in self.stage0.enc:
-                    h = blk(h)
-                h = self.stage0.enc_norm(h)
-                p0, b0 = self.stage0.router(h)
-                z, _, _ = chunk(h, b0)
-                h1 = s1.pad(z)
-                for blk in s1.enc:
-                    h1 = blk(h1)
-            if s1.enc_center is not None:
-                mc = h1.detach().float().reshape(-1, h1.shape[-1]).mean(0)
-                s1.enc_center.copy_(mc)
-                h1 = h1 - s1.enc_center.to(h1.dtype)
-            h1 = s1.enc_norm(h1)
-            if h1.shape[1] > 2:
-                q = s1.router.q(h1)
-                k = s1.router.k(h1)
-                cos1.append(torch.nn.functional.cosine_similarity(
-                    q[:, :-1], k[:, 1:], dim=-1).reshape(-1))
-        off1 = torch.quantile(torch.cat(cos1).float(), target1)
-        if was_training:
-            self.train()
-        return float(off0), float(off1)
-
-    @torch.no_grad()
-    def calibrate_routers(self, batch_fn, target0: float, target1: float,
-                          n_batches: int = 16):
-        """One-time data-calibrated operating point for the two routers.
-
-        The reference initialises the routers with the *identity* projection and no offset.
-        At init the encoder's adjacent hidden states are correlated (cos > 0), so
-        p = (1-cos)/2 < 0.5 almost everywhere and the achieved keep rate is ~0.004 —
-        roughly 50x below target. The rate loss does move the offset, but only after the
-        LR warmup, which is thousands of steps. Instead we set each `boundary_offset` to
-        the quantile of the observed cosine that yields the target keep rate:
-        b = 1[cos < offset], so offset = quantile(cos, target_keep).
-
-        This keeps the reference's identity q/k while starting at a sane rate. Called by
-        the trainer once, before the optimizer is created (resumes keep the checkpointed
-        offsets). Returns (offset0, offset1).
-        """
-        self.eval()
-        off0, off1 = self._router_offsets(batch_fn, target0, target1, n_batches)
-        self.stage0.router.boundary_offset.fill_(off0)
-        self.stage0.child.router.boundary_offset.fill_(off1)
-        self.train()
-        return off0, off1
-
-    @torch.no_grad()
-    def recalibrate_routers(self, batch_fn, target0: float, target1: float,
-                            n_batches: int = 4):
-        """Re-quantile the two router thresholds on current representations.
-
-        The offsets are a rate controller, not a learned feature: an Adam update at the
-        normal LR moved the stage-1 threshold across the whole cosine distribution
-        (measured keep oscillating 0.00 <-> 1.00, and 0.00 steadily once the encoder
-        drifted). Re-measuring the quantile keeps each level at its target rate while
-        costing ~0.3 s per 100 steps. `calibrate_routers` is the same measurement with
-        more batches, used once at init."""
-        self.eval()
-        off0, off1 = self._router_offsets(batch_fn, target0, target1, n_batches)
-        self.stage0.router.boundary_offset.fill_(off0)
-        self.stage0.child.router.boundary_offset.fill_(off1)
-        self.train()
-        return off0, off1
-
     # ---- optimisation ---------------------------------------------------------
     def param_stage(self, name: str) -> int:
         """0 = outer stage0, 1 = middle stage1, 2 = inner looped net + head."""
@@ -671,8 +638,6 @@ class HNetV5ByteLM(nn.Module):
                 or "loop_pos" in name
             )
             wd = 0.0 if no_decay else weight_decay
-            if "boundary_offset" in name:
-                continue          # rate controller output, recalibrated by the trainer
             key = (round(base_lr * self.lr_multiplier_for(name), 12), wd)
             groups.setdefault(key, []).append(p)
         return [{"params": ps, "lr": lr, "weight_decay": wd} for (lr, wd), ps in groups.items()]
@@ -788,31 +753,36 @@ def _self_test():
     m2.load_state_dict(sd)
     for k, v in m.state_dict().items():
         assert torch.equal(v, m2.state_dict()[k]), k
-    # router calibration hits the rate targets from step 0
-    m = HNetV5ByteLM(HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
-                                  outer_layers=2, middle_layers=2, inner_layers=2,
-                                  decoder_layers=2, inner_loops=2, window=32, window_stage1=8,
-                                  block_size=128, ffn_mult=2.0))
-    torch.manual_seed(1)
-    def _batch():
-        return torch.randint(0, 256, (4, 128))
-    o0, o1 = m.calibrate_routers(_batch, 1 / 4.57, 1 / 8.0)
-    with torch.no_grad():
-        x = _batch()
-        s0 = m.stage0
-        s1 = s0.child
-        h = s0.enc_norm(s0.enc[-1](s0.enc[-2](s0.pad(m.tok_emb(x)))))
-        for blk in s0.enc:
-            pass
-        _, b0 = s0.router(h)
-        keep0 = b0.float().mean().item()
-        z, _, _ = chunk(h, b0)
-        h1 = s1.enc_norm(s1.pad(z))
-        _, b1 = s1.router(h1)
-        keep1 = b1.float().mean().item()
-    assert 0.10 < keep0 < 0.35, f"calibrated keep0 {keep0}"
-    assert 0.05 < keep1 < 0.25, f"calibrated keep1 {keep1}"
-    print(f"router calibration: offsets {o0:.3f}/{o1:.3f} -> keep {keep0:.3f}/{keep1:.3f}")
+    # reference routing: no learnable threshold, first position always a boundary
+    assert not hasattr(m.stage0.router, "boundary_offset"), "router must not have an offset"
+    pr = torch.randn(2, 7, 64)
+    pp, bb = m.stage0.router(pr)
+    assert pp.shape == (2, 7) and bb.shape == (2, 7)
+    assert float(pp[:, 0].min()) == 1.0, "first position must be a boundary"
+    assert torch.allclose(bb, (pp > 0.5).float()), "hard boundary must be 1[p>0.5]"
+    assert float(pp.min()) >= 0.0 and float(pp.max()) <= 1.0, "p must lie in [0,1]"
+
+    # smoothing module: EMA over chunk positions with the start probabilities
+    xs = torch.tensor([[[1.0, 0.0], [3.0, 0.0], [5.0, 0.0]]])  # B=1, M=3, D=2
+    ps = torch.tensor([[0.5, 0.25, 1.0]])
+    zb = smooth_chunks(xs, ps)
+    manual = torch.zeros_like(xs)
+    prev = torch.zeros(1, 2)
+    for i in range(3):
+        prev = ps[:, i:i + 1] * xs[:, i] + (1 - ps[:, i:i + 1]) * prev
+        manual[:, i] = prev
+    assert torch.allclose(zb, manual), "smoothing module is not the reference EMA"
+
+    # ratio loss is the reference Eq. (10): minimum 1 at F = G = 1/N
+    from hnet import load_balancing_loss
+    N = 4.57
+    p_hit = torch.full((1, 100), 1.0 / N)
+    b_hit = (torch.arange(100)[None, :] % 4 == 0).float()
+    assert abs(float(load_balancing_loss(p_hit, b_hit, N)) - 1.0) < 0.1, "ratio loss value off"
+    p_bad = torch.ones(1, 100)
+    b_bad = torch.ones(1, 100)
+    assert float(load_balancing_loss(p_bad, b_bad, N)) > 2.0, "ratio loss must rise at F=G=1"
+    print("router: fixed cos<0 threshold; smoothing EMA and ratio loss verified")
 
     # the confirmed small config instantiates and keeps the init contract
     m = HNetV5ByteLM(HNetV5Config.small())

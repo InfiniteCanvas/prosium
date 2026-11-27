@@ -10,7 +10,7 @@
 set -euo pipefail
 
 TARGET_BYTES="${1:?usage: launch_v5.sh <target-bytes> [out-dir]}"
-OUT="${2:-runs/v5-small}"
+OUT="${2:-runs/v5-gdn-ggga}"
 REPO="/home/chaana/repos/prosium"
 cd "$REPO"
 mkdir -p "$OUT"
@@ -20,7 +20,7 @@ if [[ -n "${RESUME:-}" ]]; then
   RESUME_ARGS=(--resume "$RESUME")
 fi
 
-systemd-run --user --unit=prosium-v5-small --collect \
+systemd-run --user --unit=prosium-v5-gdn --collect \
   -p WorkingDirectory="$REPO" \
   -p OOMScoreAdjust=0 \
   -p KillSignal=SIGINT \
@@ -32,10 +32,12 @@ systemd-run --user --unit=prosium-v5-small --collect \
     --target-bytes "$TARGET_BYTES" \
     --batch-size 32 --grad-accum 1 --block-size 1024 \
     --fineweb-bytes 13750000000 --gutenberg-bytes 13750000000 \
-    --lr 2e-4 --warmup-frac 0.01 --decay-frac 0.20 \
-    --eval-every 2000 --entity-every 20000 --samples-every 50000 \
+    --mixer-kind gdn --mixer-pattern GGGA \
+    --window-stage1 4 --layer-scale-init 0.1 --ratio-loss-weight 0.03 \
+    --lr 2e-4 --warmup-frac 0.10 --decay-frac 0.20 \
+    --eval-every 2000 --entity-every 20000 --samples-every 0 \
     --ckpt-every 10000 --ckpt-keep 2 --milestone-every 50000 \
     --log-every 100 --seed 1337 \
     "${RESUME_ARGS[@]}"
 
-echo "started prosium-v5-small; log: $REPO/$OUT/train.log"
+echo "started prosium-v5-gdn; log: $REPO/$OUT/train.log"
