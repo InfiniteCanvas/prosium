@@ -1,0 +1,252 @@
+"""Mixed FineWeb-Edu + Gutenberg corpus for v5 from scratch.
+
+Why a new loader: `data.ByteCorpus` is built around one JSONL with Gutenberg work-id
+holdout. v5 trains on **two** corpora (user decision 2026-11-27), in a 50/50 byte mix, and
+FineWeb needs two things the old loader does not do:
+
+  * typography normalisation at load time. The FineWeb pull is not normalised (AGENTS.md
+    requires `tools/collect/normalise.py` for a new corpus, and the Gutenberg eval is
+    normalised); applying the shared table here means the byte distribution matches;
+  * a deterministic hash split. FineWeb ids are uuids, so the Gutenberg `work_id` holdout
+    is meaningless for them. 0.2% of documents (by blake2b of the id) form the in-domain
+    heldout buffer.
+
+The Gutenberg side keeps the committed split: heldout *works* are excluded from training
+and form the cross-domain eval buffer plus the prose used by the recall/entity probes.
+
+Buffers are materialised as uint8 numpy arrays (1 byte per training position) because the
+model is byte-level; 11.5 GB per corpus is the default quota (enough for ~4 days at the
+measured small-model rate). They can be cached under `--cache-dir` so a restart does not
+re-parse 61 GB of JSONL.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import sys
+from pathlib import Path
+
+import numpy as np
+
+DOC_SEP = b" "
+
+# the shared typography table lives with the collectors
+_TOOLS = Path(__file__).resolve().parents[2] / "tools" / "collect"
+sys.path.insert(0, str(_TOOLS))
+from normalise import normalise  # noqa: E402
+
+
+def _hash_id(doc_id: str) -> int:
+    return int.from_bytes(hashlib.blake2b(doc_id.encode(), digest_size=8).digest(), "little")
+
+
+def work_id(doc_id: str) -> str:
+    """Gutenberg ids are `<text_number>-<part>`; the work is the text number."""
+    return str(doc_id).split("-")[0]
+
+
+def load_heldout_works(split_path: str | Path | None) -> set[str]:
+    if split_path is None:
+        return set()
+    p = Path(split_path)
+    if not p.exists():
+        raise FileNotFoundError(f"heldout split manifest not found: {p}")
+    return set(json.loads(p.read_text()).get("heldout_works", []))
+
+
+def _read_jsonl(path: str | Path):
+    with open(path, encoding="utf-8") as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except Exception:
+                continue
+
+
+class MixedCorpus:
+    """FineWeb-Edu + Gutenberg, 50/50 by sampled batches.
+
+    Attributes:
+        bufs:      {"fineweb": uint8 array, "gutenberg": uint8 array} training buffers
+        weights:   sampling probability per source (0.5/0.5)
+        eval_bufs: {"fineweb": heldout uint8, "gutenberg": heldout uint8}
+        probe_docs: list[bytes] of heldout Gutenberg excerpts (>=4 KB) for the probes
+    """
+
+    def __init__(
+        self,
+        fineweb_path: str | Path,
+        gutenberg_path: str | Path,
+        split_path: str | Path | None,
+        fineweb_bytes: int = 11_500_000_000,
+        gutenberg_bytes: int = 11_500_000_000,
+        eval_bytes: int = 64_000_000,
+        min_doc_bytes: int = 2048,
+        seed: int = 0,
+        cache_dir: str | Path | None = None,
+        verbose: bool = True,
+    ):
+        self.weights = {"fineweb": 0.5, "gutenberg": 0.5}
+        self.bufs: dict[str, np.ndarray] = {}
+        self.eval_bufs: dict[str, np.ndarray] = {}
+        self.probe_docs: list[bytes] = []
+        self.seed = seed
+
+        self.bufs["fineweb"], self.eval_bufs["fineweb"] = self._fineweb(
+            fineweb_path, fineweb_bytes, eval_bytes, min_doc_bytes, cache_dir, verbose)
+        (self.bufs["gutenberg"], self.eval_bufs["gutenberg"],
+         self.probe_docs) = self._gutenberg(
+            gutenberg_path, split_path, gutenberg_bytes, eval_bytes, min_doc_bytes,
+            cache_dir, verbose)
+
+    # ------------------------------------------------------------------ sources
+    def _fineweb(self, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose):
+        cache = self._cache(cache_dir, f"fineweb_{quota // 1_000_000}mb")
+        if cache is not None:
+            train, ev = cache
+            if verbose:
+                print(f"MixedCorpus fineweb: cache {train.nbytes/1e9:.2f} GB, "
+                      f"eval {ev.nbytes/1e6:.0f} MB", flush=True)
+            return train, ev
+        docs: list[bytes] = []
+        evdocs: list[bytes] = []
+        total = ev_total = 0
+        n_docs = n_eval = 0
+        # 25% of docs -> ~11.5 GB of the 45.97 GB text at the default quota
+        keep_mod = 4
+        # Hash first, normalise only the kept documents: normalise() is ~20 MB/s (it
+        # regex-scans every doc for mojibake), JSON parsing is ~1 GB/s. Doing it on all
+        # 46 GB took ~40 min; on the 25% kept sample it is ~10 min.
+        for r in _read_jsonl(path):
+            h = _hash_id(r["id"])
+            is_eval = h % 1000 < 2                  # 0.2% heldout
+            if not is_eval and h % keep_mod != 0:   # 25% training sample
+                continue
+            b = normalise(r.get("text") or "").encode("utf-8")
+            if len(b) < min_doc_bytes:
+                continue
+            if is_eval:
+                if ev_total < eval_bytes:
+                    evdocs.append(b)
+                    ev_total += len(b) + len(DOC_SEP)
+                    n_eval += 1
+                continue
+            docs.append(b)
+            total += len(b) + len(DOC_SEP)
+            n_docs += 1
+            if total >= quota:
+                break
+        train = np.frombuffer(DOC_SEP.join(docs), dtype=np.uint8)
+        ev = np.frombuffer(DOC_SEP.join(evdocs), dtype=np.uint8)
+        if verbose:
+            print(f"MixedCorpus fineweb: {n_docs} docs, {train.nbytes/1e9:.2f} GB | "
+                  f"heldout {n_eval} docs, {ev.nbytes/1e6:.0f} MB", flush=True)
+        self._cache_write(cache_dir, f"fineweb_{quota // 1_000_000}mb", train, ev)
+        return train, ev
+
+    def _gutenberg(self, path, split_path, quota, eval_bytes, min_doc_bytes,
+                   cache_dir, verbose):
+        cache = self._cache(cache_dir, f"gutenberg_{quota // 1_000_000}mb")
+        if cache is not None:
+            train, ev = cache
+            probe = [d for d in self._split_docs(ev) if len(d) >= 4096][:48]
+            if verbose:
+                print(f"MixedCorpus gutenberg: cache {train.nbytes/1e9:.2f} GB, "
+                      f"eval {ev.nbytes/1e6:.0f} MB, probe docs {len(probe)}", flush=True)
+            return train, ev, probe
+        heldout = load_heldout_works(split_path)
+        docs: list[bytes] = []
+        evdocs: list[bytes] = []
+        total = ev_total = 0
+        n_docs = n_eval = 0
+        for r in _read_jsonl(path):
+            b = (r.get("text") or "").encode("utf-8")
+            if len(b) < min_doc_bytes:
+                continue
+            if work_id(r["id"]) in heldout:
+                if ev_total < eval_bytes:
+                    evdocs.append(b)
+                    ev_total += len(b) + len(DOC_SEP)
+                    n_eval += 1
+                continue
+            docs.append(b)
+            total += len(b) + len(DOC_SEP)
+            n_docs += 1
+            if total >= quota:
+                break
+        train = np.frombuffer(DOC_SEP.join(docs), dtype=np.uint8)
+        ev = np.frombuffer(DOC_SEP.join(evdocs), dtype=np.uint8)
+        probe = [d for d in evdocs if len(d) >= 4096][:48]
+        if verbose:
+            print(f"MixedCorpus gutenberg: {n_docs} docs, {train.nbytes/1e9:.2f} GB | "
+                  f"heldout {n_eval} docs, {ev.nbytes/1e6:.0f} MB | probe {len(probe)}",
+                  flush=True)
+        self._cache_write(cache_dir, f"gutenberg_{quota // 1_000_000}mb", train, ev)
+        return train, ev, probe
+
+    @staticmethod
+    def _split_docs(buf: np.ndarray):
+        return [b for b in bytes(buf).split(DOC_SEP) if b]
+
+    # ------------------------------------------------------------------ cache
+    @staticmethod
+    def _cache(cache_dir, name):
+        if not cache_dir:
+            return None
+        d = Path(cache_dir)
+        f, e = d / f"{name}.train.npy", d / f"{name}.eval.npy"
+        if not (f.exists() and e.exists()):
+            return None
+        try:
+            return np.load(f), np.load(e)
+        except Exception:
+            return None
+
+    @staticmethod
+    def _cache_write(cache_dir, name, train, ev):
+        if not cache_dir:
+            return
+        d = Path(cache_dir)
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            np.save(d / f"{name}.train.npy", train)
+            np.save(d / f"{name}.eval.npy", ev)
+        except Exception as e:                       # cache is optional, never fatal
+            print(f"warn: buffer cache not written: {e}", file=sys.stderr)
+
+    # ------------------------------------------------------------------ batches
+    def get_batch(self, batch_size, block_size, rng: random.Random, device="cuda"):
+        """One batch, drawn from one source (50/50) — the mixture is by batch."""
+        import torch
+        src = "fineweb" if rng.random() < self.weights["fineweb"] else "gutenberg"
+        buf = self.bufs[src]
+        n = len(buf) - block_size - 1
+        if n <= 0:
+            raise ValueError(f"{src} buffer smaller than block_size")
+        starts = [rng.randrange(n) for _ in range(batch_size)]
+        x = np.stack([buf[s:s + block_size] for s in starts])
+        y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
+        return (torch.from_numpy(x.astype(np.int64)).to(device),
+                torch.from_numpy(y.astype(np.int64)).to(device))
+
+    def iter_sequential(self, source: str, batch_size, block_size, device="cuda"):
+        import torch
+        buf = self.eval_bufs[source]
+        step = batch_size * block_size
+        for start in range(0, len(buf) - block_size - 1, step):
+            xs, ys = [], []
+            for b in range(batch_size):
+                s = start + b * block_size
+                if s + block_size + 1 >= len(buf):
+                    break
+                xs.append(buf[s:s + block_size])
+                ys.append(buf[s + 1:s + 1 + block_size])
+            if not xs:
+                break
+            yield (torch.from_numpy(np.stack(xs).astype(np.int64)).to(device),
+                   torch.from_numpy(np.stack(ys).astype(np.int64)).to(device))
+
+    def stats(self):
+        return {k: {"bytes": int(len(v))} for k, v in self.bufs.items()}

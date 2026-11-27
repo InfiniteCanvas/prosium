@@ -1,0 +1,362 @@
+"""Train v5 from scratch: 2-stage dynamic chunking + looped inner net, entity-aware.
+
+Confirmed run (user decisions 2026-11-27):
+  * config F = HNetV5Config.small(): 96.0M params (256/448/768, 4/6/10/4, R=4);
+  * stage-0 keep 0.219 (4.57 B/chunk), stage-1 keep 0.125 (~37 B/token, coarse);
+  * reference STE dechunk weight (forward 1, backward dp) — v2's regime, not w=p;
+  * FineWeb-Edu + Gutenberg, 50/50 by batch, both normalised;
+  * budget: `--target-bytes` (default 16.3 GB ≈ 3 days at the estimated 63 KB/s). Steps are
+    computed from bytes/step so the WSD schedule always anneals over the whole budget.
+
+    python experiments/train/train_v5.py --out runs/v5-small
+
+One memory-resident job on the GPU. Checkpoints: every N steps, tmp+rename (atomic), and
+the newest is verified before older ones are pruned (last `--ckpt-keep` + milestones).
+SIGINT and SIGTERM checkpoint and exit.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import os
+import random
+import signal
+import sys
+import time
+from dataclasses import asdict, replace
+from pathlib import Path
+
+import numpy as np
+import torch
+
+sys.path.insert(0, str(Path(__file__).parent))
+from data_v5 import MixedCorpus                     # noqa: E402
+from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
+from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
+from probes_v5 import name_split, recall_probe       # noqa: E402
+from incremental_v5 import generate_bytes, exactness_test  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def lr_at(step: int, total: int, warmup: int, decay_frac: float) -> float:
+    if step < warmup:
+        return (step + 1) / max(warmup, 1)
+    decay_start = int(total * (1 - decay_frac))
+    if step < decay_start:
+        return 1.0
+    return max(0.0, (total - step) / max(total - decay_start, 1))
+
+
+def build_config(args) -> HNetV5Config:
+    if args.arch == "tiny":
+        cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
+                           outer_layers=2, middle_layers=2, inner_layers=2,
+                           decoder_layers=2, inner_loops=args.inner_loops,
+                           window=32, block_size=128, ffn_mult=2.0,
+                           stage0_downsample_factor=args.stage0_downsample,
+                           stage1_downsample_factor=args.stage1_downsample,
+                           lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
+    else:
+        cfg = HNetV5Config.small()
+        cfg = replace(cfg, inner_loops=args.inner_loops,
+                      stage0_downsample_factor=args.stage0_downsample,
+                      stage1_downsample_factor=args.stage1_downsample,
+                      lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
+    return cfg
+
+
+def aux_loss(model, cfg: HNetV5Config, weights):
+    """Load-balancing + rate loss at each router, with that level's own rate target."""
+    aux_w, rate_w = weights
+    total = 0.0
+    keeps = []
+    targets = (cfg.stage0_downsample_factor, cfg.stage1_downsample_factor)
+    for (p, b), n in zip(model.router_ios, targets):
+        total = total + aux_w * load_balancing_loss(p, b, n)
+        total = total + rate_w * chunk_rate_loss(b.float().mean(), 1.0 / n)
+        keeps.append(float(b.float().mean()))
+    return total, keeps
+
+
+@torch.no_grad()
+def eval_bpb(model, corpus: MixedCorpus, source: str, device, batches=20, bs=8,
+             block=1024):
+    model.eval()
+    tot = n = 0
+    for i, (x, y) in enumerate(corpus.iter_sequential(source, bs, block, device)):
+        _, loss = model(x, y)
+        tot += loss.item() * y.numel()
+        n += y.numel()
+        if i + 1 >= batches:
+            break
+    model.train()
+    return tot / max(n, 1)
+
+
+def save_ckpt(model, opt, out: Path, step: int, cfg: HNetV5Config, args):
+    cu = out / f"ckpt_{step:07d}.pt"
+    tmp = out / f".ckpt_{step:07d}.pt.tmp"
+    torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step,
+                "hcfg": asdict(cfg), "arch": "hnet_v8", "args": vars(args)}, tmp)
+    os.replace(tmp, cu)                      # atomic on POSIX: never a half-written ckpt
+    return cu
+
+
+def rotate_ckpts(out: Path, keep_last: int, milestone_every: int):
+    ckpts = sorted(out.glob("ckpt_*.pt"))
+    if len(ckpts) <= keep_last:
+        return
+    newest = ckpts[-1]
+    ck = torch.load(newest, map_location="cpu", mmap=True, weights_only=False)  # verify
+    _ = ck["step"]
+    del ck
+    protected = set(ckpts[-keep_last:])
+    if milestone_every:
+        for c in ckpts:
+            try:
+                s = int(c.stem.split("_")[1])
+            except Exception:
+                continue
+            if s % milestone_every == 0:
+                protected.add(c)
+    for c in ckpts:
+        if c not in protected:
+            c.unlink()
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="runs/v5-small")
+    ap.add_argument("--target-bytes", type=float, default=16.3e9,
+                    help="data budget; steps = target-bytes / bytes-per-step")
+    ap.add_argument("--steps", type=int, default=0, help="override the computed step count")
+    ap.add_argument("--batch-size", type=int, default=8)
+    ap.add_argument("--grad-accum", type=int, default=4)
+    ap.add_argument("--block-size", type=int, default=1024)
+    ap.add_argument("--lr", type=float, default=2e-4)
+    ap.add_argument("--lr-mults", default="3.0,1.7,0.9")
+    ap.add_argument("--warmup-frac", type=float, default=0.05)
+    ap.add_argument("--decay-frac", type=float, default=0.20)
+    ap.add_argument("--inner-loops", type=int, default=4)
+    ap.add_argument("--stage0-downsample", type=float, default=4.57)
+    ap.add_argument("--stage1-downsample", type=float, default=8.0)
+    ap.add_argument("--weight-decay", type=float, default=0.1)
+    ap.add_argument("--eval-every", type=int, default=1000)
+    ap.add_argument("--eval-batches", type=int, default=20)
+    ap.add_argument("--entity-every", type=int, default=20000)
+    ap.add_argument("--samples-every", type=int, default=50000)
+    ap.add_argument("--sample-prompts", default="The |She said, \"|Vaelthorn the ")
+    ap.add_argument("--recall-distances", default="200,500,1000")
+    ap.add_argument("--log-every", type=int, default=25)
+    ap.add_argument("--ckpt-every", type=int, default=5000)
+    ap.add_argument("--ckpt-keep", type=int, default=2)
+    ap.add_argument("--milestone-every", type=int, default=50000)
+    ap.add_argument("--seed", type=int, default=1337)
+    ap.add_argument("--resume", default=None)
+    ap.add_argument("--fineweb-bytes", type=int, default=11_500_000_000)
+    ap.add_argument("--gutenberg-bytes", type=int, default=11_500_000_000)
+    ap.add_argument("--cache-dir", default=str(ROOT / "data/processed/v5cache"))
+    ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--arch", choices=["small", "tiny"], default="small")
+    ap.add_argument("--smoke", action="store_true",
+                    help="tiny model + 20 MB corpora + probes every few steps (CPU check only)")
+    ap.add_argument("--allow-small-corpus", action="store_true")
+    args = ap.parse_args()
+    if args.smoke:
+        args.arch = "tiny"
+        args.steps = args.steps or 20
+        args.batch_size = 2
+        args.grad_accum = 1
+        args.block_size = 128
+        args.eval_every = 10
+        args.entity_every = 10
+        args.ckpt_every = 10
+        args.log_every = 2
+        args.fineweb_bytes = 20_000_000
+        args.gutenberg_bytes = 20_000_000
+        args.cache_dir = None
+        args.device = "cpu"
+        args.target_bytes = 0
+        args.lr = 2e-5                 # the smoke test checks code paths, not convergence
+        args.recall_distances = "20,40"  # tiny model's global attention is capped at 128
+        args.samples_every = 10
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    torch.manual_seed(args.seed)
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    device = args.device
+
+    bytes_per_step = args.batch_size * args.grad_accum * args.block_size
+    steps = args.steps or int(args.target_bytes // bytes_per_step)
+    total_bytes = steps * bytes_per_step
+
+    print(f"v5-small | device={device} | bytes/step={bytes_per_step} | steps={steps:,} "
+          f"| data={total_bytes/1e9:.2f} GB | target {args.target_bytes/1e9:.2f} GB",
+          flush=True)
+
+    total_corpus_bytes = args.fineweb_bytes + args.gutenberg_bytes
+    if total_corpus_bytes < 300_000_000 and not (args.allow_small_corpus or args.smoke):
+        sys.exit("refusing <300 MB of corpus (AGENTS.md 'Smoke tests'); pass "
+                 "--allow-small-corpus or --smoke and do not use the result as evidence")
+    corpus = MixedCorpus(
+        str(ROOT / "data/processed/fineweb_edu.jsonl"),
+        str(ROOT / "data/processed/gutenberg_norm.jsonl"),
+        str(ROOT / "data/processed/splits/gutenberg_split.json"),
+        fineweb_bytes=args.fineweb_bytes, gutenberg_bytes=args.gutenberg_bytes,
+        cache_dir=args.cache_dir)
+    cfg = build_config(args)
+    model = HNetV5ByteLM(cfg).to(device)
+    rng = random.Random(args.seed)
+    if not args.resume:
+        off0, off1 = model.calibrate_routers(
+            lambda: corpus.get_batch(args.batch_size, args.block_size, rng, device)[0],
+            1.0 / cfg.stage0_downsample_factor, 1.0 / cfg.stage1_downsample_factor)
+        print(f"router calibration: offsets={off0:.3f}/{off1:.3f}",
+              flush=True)
+    n_params = model.n_params()
+    print(f"params={n_params/1e6:.1f}M | stage0 keep 1/{cfg.stage0_downsample_factor} "
+          f"stage1 keep 1/{cfg.stage1_downsample_factor} | R={cfg.inner_loops}", flush=True)
+
+    groups = model.param_groups(args.lr, args.weight_decay)
+    for g in groups:
+        g["_mult"] = g["lr"] / args.lr
+    opt = torch.optim.AdamW(groups, betas=(0.9, 0.95))
+
+    start = 0
+    if args.resume:
+        ck = torch.load(args.resume, map_location=device, weights_only=False)
+        model.load_state_dict(ck["model"])
+        opt.load_state_dict(ck["opt"])
+        start = ck["step"] + 1
+        print(f"resumed {args.resume} at step {start}", flush=True)
+
+    (out / "config.json").write_text(json.dumps({"args": vars(args), "model": asdict(cfg)},
+                                                indent=1))
+    log_f = open(out / "log.jsonl", "a", encoding="utf-8")
+
+    stop = {"flag": False}
+
+    def _sig(*_):
+        stop["flag"] = True
+        print("\nSIGNAL: checkpoint at the end of this step", flush=True)
+
+    signal.signal(signal.SIGINT, _sig)
+    signal.signal(signal.SIGTERM, _sig)
+
+    warmup = max(10, int(steps * args.warmup_frac))
+    weights = (cfg.aux_loss_weight, cfg.rate_loss_weight)
+    use_amp = device == "cuda"
+    model.train()
+    t0 = last = time.time()
+    acc = acc_aux = acc_gnorm = 0.0
+    keeps: list[list[float]] = [[], []]
+    probe_prose = b" ".join(corpus.probe_docs)[:200_000]
+
+    for step in range(start, steps):
+        lr = args.lr * lr_at(step, steps, warmup, args.decay_frac)
+        for g in opt.param_groups:
+            g["lr"] = lr * g.get("_mult", 1.0)
+
+        opt.zero_grad(set_to_none=True)
+        acc = acc_aux = acc_gnorm = 0.0
+        keeps = [[], []]
+        for _ in range(args.grad_accum):
+            x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
+            with torch.autocast("cuda" if use_amp else "cpu",
+                                dtype=torch.bfloat16 if use_amp else torch.float32,
+                                enabled=use_amp):
+                logits, loss = model(x, y)
+            al, keepl = aux_loss(model, cfg, weights)
+            total = loss + al
+            (total / args.grad_accum).backward()
+            acc += loss.item() / args.grad_accum
+            acc_aux += float(al) / args.grad_accum
+            for i, v in enumerate(keepl):
+                keeps[i].append(v)
+        gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        acc_gnorm += float(gn)
+        opt.step()
+
+        if step % args.log_every == 0:
+            dt = max(time.time() - last, 1e-9)
+            last = time.time()
+            km = [float(np.mean(k)) if k else float("nan") for k in keeps]
+            rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
+                   "aux": acc_aux, "grad_norm": acc_gnorm / args.grad_accum,
+                   "keep0": round(km[0], 3), "keep1": round(km[1], 3),
+                   "bytes_per_s": round(bytes_per_step * args.log_every / dt),
+                   "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
+                   if use_amp else 0.0}
+            log_f.write(json.dumps(rec) + "\n")
+            log_f.flush()
+            print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
+                  f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} "
+                  f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
+                  flush=True)
+            pass
+
+        if (step + 1) % args.eval_every == 0 or stop["flag"]:
+            model.eval()
+            rec = {"step": step}
+            rec["heldout_fineweb"] = eval_bpb(model, corpus, "fineweb", device,
+                                              args.eval_batches, args.batch_size,
+                                              args.block_size)
+            rec["heldout_gutenberg"] = eval_bpb(model, corpus, "gutenberg", device,
+                                                args.eval_batches, args.batch_size,
+                                                args.block_size)
+            rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
+            rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
+            rec["loop"] = model.loop_instrument()
+            xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
+            rec["scale"] = model.scale_trace(xb)
+            rec["recall"] = recall_probe(
+                model, probe_prose, device,
+                distances=tuple(int(d) for d in args.recall_distances.split(",")))
+            if (step + 1) % args.entity_every == 0:
+                rec["entity"] = name_split(model, corpus.probe_docs, device)
+            samples = None
+            if args.samples_every and (step + 1) % args.samples_every == 0:
+                model.eval()
+                samples = []
+                for i, pr in enumerate([p.encode() for p in args.sample_prompts.split("|")]):
+                    g = generate_bytes(model, pr, 120, temperature=0.8, top_k=0, seed=i)
+                    samples.append({"prompt": pr.decode("utf-8", "replace"),
+                                    "text": g.decode("utf-8", "replace")})
+                rec["samples"] = samples
+                model.train()
+            gate = rec["loop"]["gate_means"]
+            rc = rec["recall"].get("500", {})
+            print(f"  EVAL step {step} bpb fw={rec['heldout_fineweb_bpb']:.4f} "
+                  f"gu={rec['heldout_gutenberg_bpb']:.4f} "
+                  f"gates={gate} corr={rec['loop']['gate_corr_vs_0']} "
+                  f"recall500={rc.get('margin', float('nan')):.3f}", flush=True)
+            if "entity" in rec:
+                e = rec["entity"]
+                print(f"  ENTITY n={e['n']} split s0 word={e['word_stage0']:.2f} "
+                      f"name={e['name_stage0']:.2f} | s1 word={e['word_stage1']:.2f} "
+                      f"name={e['name_stage1']:.2f}", flush=True)
+            log_f.write(json.dumps(rec) + "\n")
+            log_f.flush()
+            if samples:
+                for sm in samples:
+                    print(f"  SAMPLE {sm['prompt']!r} -> {sm['text']!r}", flush=True)
+            model.train()
+
+        if (step + 1) % args.ckpt_every == 0 or stop["flag"] or step == steps - 1:
+            cu = save_ckpt(model, opt, out, step + 1, cfg, args)
+            rotate_ckpts(out, args.ckpt_keep, args.milestone_every)
+            print(f"  saved {cu}", flush=True)
+            if stop["flag"]:
+                break
+
+    log_f.close()
+    print(f"done in {(time.time()-t0)/60:.1f} min", flush=True)
+
+
+if __name__ == "__main__":
+    main()

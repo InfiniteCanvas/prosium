@@ -67,8 +67,11 @@ class HNetV5Config:
     window: int = 256
     block_size: int = 1024
 
-    # chunking: same rate target as v2/v3 (BPE-matched prose is ~4.57 bytes/token)
-    downsample_factor: float = 4.57
+    # chunking rates. Stage 0 is BPE-matched (4.57 bytes/chunk). Stage 1 is deliberately
+    # coarser (user decision 2026-11-27): keep 1/8 -> ~37 bytes per inner token, so a name
+    # or a multi-word place can be ONE token at the level the looped net consumes.
+    stage0_downsample_factor: float = 4.57
+    stage1_downsample_factor: float = 8.0
     aux_loss_weight: float = 0.02
     rate_loss_weight: float = 1.0
 
@@ -79,6 +82,24 @@ class HNetV5Config:
 
     # compounded per-stage LR multipliers (reference example 3.0 / 1.7 / 0.9)
     lr_multipliers: tuple = (3.0, 1.7, 0.9)
+
+    @classmethod
+    def small(cls) -> "HNetV5Config":
+        """The confirmed v5-small run (user decision 2026-11-27): 96.0M params, R=4.
+
+        256/448/768, 4 enc0 / 6 enc1 / 10 inner / 4 dec, looped 4x, stage-1 keep 0.125.
+        Instantiated at 96.0M; positions per 1024 bytes: 1024 -> ~224 -> ~28.
+        """
+        return cls(
+            d_outer=256, d_middle=448, d_inner=768,
+            outer_layers=4, middle_layers=6, inner_layers=10, decoder_layers=4,
+            inner_loops=4,
+            window=256, block_size=1024,
+            stage0_downsample_factor=4.57, stage1_downsample_factor=8.0,
+            aux_loss_weight=0.02, rate_loss_weight=1.0,
+            ffn_mult=3.6, loop_pos_std=0.10,
+            lr_multipliers=(3.0, 1.7, 0.9),
+        )
 
 
 def ste_weight(p_sel):
@@ -384,6 +405,65 @@ class HNetV5ByteLM(nn.Module):
             b1_bytes[i, first_bytes] = 1
         return b0, b1_bytes
 
+    # ---- router calibration ---------------------------------------------------
+    @torch.no_grad()
+    def calibrate_routers(self, batch_fn, target0: float, target1: float,
+                          n_batches: int = 8):
+        """One-time data-calibrated operating point for the two routers.
+
+        The reference initialises the routers with the *identity* projection and no offset.
+        At init the encoder's adjacent hidden states are correlated (cos > 0), so
+        p = (1-cos)/2 < 0.5 almost everywhere and the achieved keep rate is ~0.004 —
+        roughly 50x below target. The rate loss does move the offset, but only after the
+        LR warmup, which is thousands of steps. Instead we set each `boundary_offset` to
+        the quantile of the observed cosine that yields the target keep rate:
+        b = 1[cos < offset], so offset = quantile(cos, target_keep).
+
+        This keeps the reference's identity q/k while starting at a sane rate. Called by
+        the trainer once, before the optimizer is created (resumes keep the checkpointed
+        offsets). Returns (offset0, offset1).
+        """
+        self.eval()
+        cos0 = []
+        for _ in range(n_batches):
+            x = batch_fn()
+            h = self.tok_emb(x)
+            h = self.stage0.pad(h)
+            for blk in self.stage0.enc:
+                h = blk(h)
+            h = self.stage0.enc_norm(h)
+            q = self.stage0.router.q(h)
+            k = self.stage0.router.k(h)
+            cos0.append(torch.nn.functional.cosine_similarity(
+                q[:, :-1], k[:, 1:], dim=-1).reshape(-1))
+        off0 = torch.quantile(torch.cat(cos0).float(), target0)
+        self.stage0.router.boundary_offset.fill_(off0)
+
+        s1 = self.stage0.child
+        cos1 = []
+        for _ in range(n_batches):
+            x = batch_fn()
+            h = self.tok_emb(x)
+            h = self.stage0.pad(h)
+            for blk in self.stage0.enc:
+                h = blk(h)
+            h = self.stage0.enc_norm(h)
+            p0, b0 = self.stage0.router(h)
+            z, _, _ = chunk(h, b0)
+            h1 = s1.pad(z)
+            for blk in s1.enc:
+                h1 = blk(h1)
+            h1 = s1.enc_norm(h1)
+            if h1.shape[1] > 2:
+                q = s1.router.q(h1)
+                k = s1.router.k(h1)
+                cos1.append(torch.nn.functional.cosine_similarity(
+                    q[:, :-1], k[:, 1:], dim=-1).reshape(-1))
+        off1 = torch.quantile(torch.cat(cos1).float(), target1)
+        s1.router.boundary_offset.fill_(off1)
+        self.train()
+        return float(off0), float(off1)
+
     # ---- optimisation ---------------------------------------------------------
     def param_stage(self, name: str) -> int:
         """0 = outer stage0, 1 = middle stage1, 2 = inner looped net + head."""
@@ -443,7 +523,8 @@ def _self_test():
     torch.manual_seed(0)
     cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128, outer_layers=2,
                        middle_layers=2, inner_layers=2, decoder_layers=2,
-                       inner_loops=2, window=32, block_size=64, ffn_mult=2.0)
+                       inner_loops=2, window=32, block_size=64, ffn_mult=2.0,
+                       stage0_downsample_factor=4.57, stage1_downsample_factor=8.0)
     m = HNetV5ByteLM(cfg).eval()
     idx = torch.randint(0, 256, (2, 64))
     logits, loss = m(idx, idx)
@@ -479,6 +560,36 @@ def _self_test():
     m2.load_state_dict(sd)
     for k, v in m.state_dict().items():
         assert torch.equal(v, m2.state_dict()[k]), k
+    # router calibration hits the rate targets from step 0
+    m = HNetV5ByteLM(HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
+                                  outer_layers=2, middle_layers=2, inner_layers=2,
+                                  decoder_layers=2, inner_loops=2, window=32,
+                                  block_size=128, ffn_mult=2.0))
+    torch.manual_seed(1)
+    def _batch():
+        return torch.randint(0, 256, (4, 128))
+    o0, o1 = m.calibrate_routers(_batch, 1 / 4.57, 1 / 8.0)
+    with torch.no_grad():
+        x = _batch()
+        s0 = m.stage0
+        s1 = s0.child
+        h = s0.enc_norm(s0.enc[-1](s0.enc[-2](s0.pad(m.tok_emb(x)))))
+        for blk in s0.enc:
+            pass
+        _, b0 = s0.router(h)
+        keep0 = b0.float().mean().item()
+        z, _, _ = chunk(h, b0)
+        h1 = s1.enc_norm(s1.pad(z))
+        _, b1 = s1.router(h1)
+        keep1 = b1.float().mean().item()
+    assert 0.10 < keep0 < 0.35, f"calibrated keep0 {keep0}"
+    assert 0.05 < keep1 < 0.25, f"calibrated keep1 {keep1}"
+    print(f"router calibration: offsets {o0:.3f}/{o1:.3f} -> keep {keep0:.3f}/{keep1:.3f}")
+
+    # the confirmed small config instantiates and keeps the init contract
+    m = HNetV5ByteLM(HNetV5Config.small())
+    assert 90e6 < m.n_params() < 100e6, f"small preset {m.n_params()/1e6:.1f}M not <100M"
+    print(f"HNetV5 small preset: {m.n_params()/1e6:.1f}M params")
     print("HNetV5 self-test PASS")
 
 

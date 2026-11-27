@@ -116,27 +116,29 @@ Initialisation measured on the real model (not asserted):
 
 After the first architecture review the user changed the scale and two design knobs:
 
-- **Smaller model, <100M, like v2/v3, with R=4.** Question: can a model in this size class
-  be smart enough when trained on both corpora? The ~500M v5 above stays as the scaled
-  reference; the run below is the one to execute first.
-- **Stage-1 much coarser** ("let's try coarser"): stage-0 keep stays 0.219 (~4.6 B), stage-1
-  keep goes to **0.125** (N=8), i.e. ~37 bytes per inner token and ~28 inner tokens per
-  1,024 bytes (was ~21 B / 49 tokens). Alternative N=10 (~46 B).
-- **Both corpora:** train on FineWeb-Edu and Gutenberg together (50/50 by bytes to start).
-- **R=4** (was R=2): 8 inner blocks × 4 passes = 32 effective inner layers at the v2/v3-like
-  size. Coarser stage-1 offsets most of the R=4 compute, so total compute stays near v2/v3's
-  measured R=2 run.
+**Confirmed 2026-11-27:** config **F**, stage-1 keep **0.125**, **STE** dechunk.
 
-Candidate configs, instantiated (same HNetV5 code; positions: 1024 → 224 → 28):
+- **Config F (the run):** 256/448/768, 4 enc0 / 6 enc1 / 10 inner / 4 dec, **R=4** =
+  **96.0M params**. Question: can a <100M model be smart enough with R=4 and enough data?
+- **Stage-1 coarser:** stage-0 keep 0.219 (~4.6 B/chunk), stage-1 keep **0.125** (N=8):
+  ~37 bytes per inner token, ~28 inner tokens per 1,024 bytes.
+- **Both corpora:** FineWeb-Edu + Gutenberg, 50/50 by batch.
+- **Dechunk: reference/v2 STE** (forward 1, backward dp). Confirmed by the user after the
+  audit explained that `w=p` detached is not v2's regime and removes all router task gradient.
 
-| config | dims (outer/middle/inner) | enc0/enc1/inner/dec | params | est. speed | 3 days of data |
-| --- | --- | --- | --- | --- | --- |
-| **A (v2/v3-like, recommended)** | 256/384/768 | 4/5/8/4 | **74.5M** | ~76 KB/s | ~19.7 GB = ~59 tok/param |
-| F (max under 100M) | 256/448/768 | 4/6/10/4 | 96.0M | ~63 KB/s | ~16.3 GB = ~38 tok/param |
+Measured on the real F model on this box (bs × 1024 bytes, bf16, AdamW step):
 
-3 days at A is ~260 bytes/param = ~59 tokens/param — 13× v2/v3's 4.4 tok/param, which is
-the "enough data" half of the user's hypothesis. One pass of the 61 GB mixed corpus is
-~820 B/param, so there is room to extend.
+| micro-batch | ms/step | throughput | peak torch mem |
+| --- | --- | --- | --- |
+| 8 | 130 | 63 KB/s | 2.4 GB |
+| 16 | 187 | 88 KB/s | 3.6 GB |
+| **32 (chosen)** | **310** | **106 KB/s** | **5.8 GB** |
+| 64 | 580 | 113 KB/s | 10.3 GB |
+
+Chosen: bs 32 × grad-accum 1 × 1024 = **32,768 B/step** — the same effective batch as the
+v2/v3 recipe — at ~106 KB/s. A 3-day budget is therefore ~**27.5 GB** ≈ 358 bytes/param ≈
+80 GPT-token/param at 96M. Corpus buffers: 13.75 GB per corpus (27.5 GB, fits in RAM with
+the model's ~6 GB peak).
 
 **KV cache (answer to the user's question).** v4's approach worked and is the plan: caches
 are created per forward, never stored on a layer, and each loop pass gets its **own** state
@@ -156,6 +158,20 @@ names (1.1% split) where `w=p` split them (v3 49.5%, v4 100%). Detaching `w=p` r
 task gradient from the router (there is no differentiable path through `b`), leaving only
 rate/load-balance. The entity-preserving choice, and what `hnet_v5` implements, is the
 reference/v2 STE: forward 1, backward dp.
+
+### 1e. Verification status (2026-11-27, before launch)
+
+Everything below was run, not asserted:
+
+| check | result |
+| --- | --- |
+| `hnet_v5.py` self-test | PASS: shapes; head zero-init ⇒ loss **5.5452 = ln256**; STE forward=1/backward=dp; router identity survives model init; stage-0 boundary causality (prefix == full); pad/truncate widths; scale trace unit at every boundary; checkpoint round-trip incl. the fixed `loop_pos` buffer; router calibration keep **0.197/0.114** on random data (targets 0.219/0.125) |
+| incremental vs full forward (`incremental_v5.py`) | **max_abs_diff 7.15e-07**, argmax agreement **1.0** over 128 bytes on CUDA at the 96M preset. v4's donor decoder achieved 6.2e-06. R=4 per-pass cache sets are separate (`in.r{r}.b{i}`) |
+| trainer smoke (`train_v5.py --smoke`: tiny model, 20 steps, CPU) | loss decreases 5.5452→5.524; heldout FineWeb/Gutenberg bpb; recall probe; name-split probe; incremental sample generation; checkpoint save; **resume from checkpoint works**; checkpoint rotation path exercised |
+| data loader | FineWeb hash split, FineWeb typography normalised at load, Gutenberg heldout works excluded; probe docs from heldout; mixed 50/50 by batch; buffers cached to `data/processed/v5cache` |
+| throughput, real F model | **310 ms/step at bs32×1024** (32,768 B/step) = **106 KB/s**, 5.8 GB torch peak. bs8/16/32/64 sweep: 63/88/106/113 KB/s |
+| router init problem found and fixed | identity-router cosines give keep ≈0.004 at init (50× below target); `calibrate_routers` sets each `boundary_offset` to the data quantile yielding the target rate, before the optimizer is created. Resumes keep the checkpointed offsets |
+| still to do before launch | the 300-step **plumbing run on the real corpus** (measures true bytes/s incl. loader, keep-rate trajectory, eval/probe cost) — it sets `--target-bytes`; then launch |
 
 ## 2. Data
 
