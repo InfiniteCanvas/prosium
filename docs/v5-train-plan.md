@@ -1,4 +1,8 @@
-# v5 — from scratch: dynamic encoding + looped layers, entity-aware
+# v5 — H-NeNeNet: dynamic encoding + looped layers, entity-aware
+
+The model is called **H-NeNeNet** (user, 2026-11-27) — the H-Net hierarchy with the inner
+layers **loop**ed. The name is used for the model in docs; the code keeps the descriptive
+class name `HNetV5ByteLM` (alias `HNeNeNet`).
 
 Status: **execution plan, 2026-11-27.** Supersedes the *run* in
 [v5-from-scratch-plan.md](v5-from-scratch-plan.md) (which stays as the analysis of the
@@ -189,6 +193,23 @@ eval every 2,000 steps, entity probe every 20,000, samples every 50,000, checkpo
 
 Monitor: `systemctl --user status prosium-v5-small`, `tail -f runs/v5-small/train.log`,
 `free -g`, `df -h /`. Stop with `systemctl --user stop prosium-v5-small` (SIGINT save).
+
+### 1g. Measured acceleration options (2026-11-27)
+
+Step profiler at bs32 (3 steps, CUDA self time): matmul 15%, **dense-mask attention ~23%**
+(forward cutlass FMHA 11% + backward 11%), AdamW 13%, elementwise/copies/casts ~35%,
+RMSNorm backward 8%. Two concrete wins measured on the real model:
+
+| option | result | note |
+| --- | --- | --- |
+| **flex windowed attention** (`HNetV5Config.flex_attention=True`, `attention_flex.py`) | isolated T=1024/w=256 block **13.7 → 5.0 ms** (2.7×); end-to-end **310 → 288 ms/step = 114 KB/s (+7.6 %)**; max logit diff vs base **1.8e-07** | same mask re-expressed: T≤W uses causal SDPA, T>W uses `flex_attention` block mask. Opt-in, off by default until the go/no-go decision. Decode still uses the base cache path |
+| bs64 + flex | **126.7 KB/s (+20 % vs 106)**, 8.7 GB peak | effective batch becomes 65,536 B/step (2× v2/v3); would need LR re-validation |
+| `torch.compile(WindowedAttention)` | 11.0 vs 13.7 ms on the module (1.25×) | whole-model compile is blocked by Python chunk/gather control flow |
+| fused AdamW | **slower** (330 vs 308 ms/step) | do not use |
+
+Not attempted: linear-attention (fla) mixers replacing windowed attention; bf16 master
+weights; compiling the whole model. Recommendation: take flex (exact, +7.6 %); consider
+bs64 only with a short LR check because it doubles the effective batch.
 
 ## 2. Data
 

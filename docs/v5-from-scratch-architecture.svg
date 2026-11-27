@@ -8,7 +8,7 @@
     </marker>
   </defs>
   <rect x="0" y="0" width="1560" height="980" fill="#0e1117"/>
-  <text x="30" y="40" fill="#e6edf3" font-size="20" font-weight="700">prosium v5 — from scratch: dynamic 2-stage chunking + looped inner net</text>
+  <text x="30" y="40" fill="#e6edf3" font-size="20" font-weight="700">H-NeNeNet — prosium v5 from scratch: dynamic 2-stage chunking + looped inner net</text>
   <text x="30" y="64" fill="#8b98a9" font-size="13">500.8M params by instantiation · no donor, no tokenizer, no frozen weights · windowed attention replaces Mamba-2 (as v2/v3)</text>
 
   <!-- row 1 -->

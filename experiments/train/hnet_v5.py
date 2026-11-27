@@ -1,4 +1,4 @@
-"""v5 from-scratch model: 2-stage dynamic chunking + a looped inner network.
+"""H-NeNeNet — v5 from-scratch model: 2-stage dynamic chunking + a looped inner network.
 
 Reference-faithful translation of goombalab/hnet (`hnet/models/hnet.py`,
 `hnet/modules/isotropic.py`, `hnet/modules/dc.py`) with the Mamba-2 mixers replaced by
@@ -44,6 +44,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from attention import WindowedAttention
+try:
+    from attention_flex import FlexWindowedAttention
+except Exception:                      # pragma: no cover
+    FlexWindowedAttention = None
 from hnet import Router
 from hnet2 import FFN, _heads, chunk, chunk_start_positions
 
@@ -82,6 +86,9 @@ class HNetV5Config:
 
     # compounded per-stage LR multipliers (reference example 3.0 / 1.7 / 0.9)
     lr_multipliers: tuple = (3.0, 1.7, 0.9)
+    # training-speed option: windowed attention via flex_attention block masks (same
+    # mask, ~2.7x faster on stage 0). Off by default; validated in attention_flex.py
+    flex_attention: bool = False
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -127,10 +134,12 @@ def dechunk(x, idx, p, b):
 class RMSBlock(nn.Module):
     """Reference `Block`: RMSNorm pre-norm, mixer, RMSNorm pre-norm, SwiGLU MLP, residual."""
 
-    def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6):
+    def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
+                 flex: bool = False):
         super().__init__()
         self.norm1 = nn.RMSNorm(d_model)
-        self.attn = WindowedAttention(d_model, _heads(d_model), block_size, window=window)
+        cls = FlexWindowedAttention if (flex and FlexWindowedAttention is not None) else WindowedAttention
+        self.attn = cls(d_model, _heads(d_model), block_size, window=window)
         self.norm2 = nn.RMSNorm(d_model)
         self.ffn = FFN(d_model, mult)
 
@@ -169,7 +178,8 @@ class InnerLoopedNet(nn.Module):
         self.d = cfg.d_inner
         self.pad = PadTo(d_parent, self.d)
         self.blocks = nn.ModuleList([
-            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult) for _ in range(cfg.inner_layers)
+            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention)
+            for _ in range(cfg.inner_layers)
         ])
         self.loop_norm = nn.RMSNorm(self.d)
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
@@ -203,7 +213,8 @@ class Stage(nn.Module):
         self.d = d_stage
         self.pad = PadTo(d_parent, d_stage)
         self.enc = nn.ModuleList([
-            RMSBlock(d_stage, cfg.block_size, cfg.window, cfg.ffn_mult) for _ in range(n_enc)
+            RMSBlock(d_stage, cfg.block_size, cfg.window, cfg.ffn_mult,
+                   flex=cfg.flex_attention) for _ in range(n_enc)
         ])
         self.enc_norm = nn.RMSNorm(d_stage)
         self.router = Router(d_stage)
@@ -211,7 +222,8 @@ class Stage(nn.Module):
         self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
         nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList([
-            RMSBlock(d_stage, cfg.block_size, cfg.window, cfg.ffn_mult) for _ in range(n_dec)
+            RMSBlock(d_stage, cfg.block_size, cfg.window, cfg.ffn_mult,
+                   flex=cfg.flex_attention) for _ in range(n_dec)
         ])
         self.dec_norm = nn.RMSNorm(d_stage)
         self._last_ios = None
@@ -515,6 +527,10 @@ class HNetV5ByteLM(nn.Module):
         return {"gate_means": [round(v, 6) for v in means],
                 "gate_corr_vs_0": corrs,
                 "loop_pos_rms": round(float(inner.loop_pos.float().pow(2).mean().sqrt()), 5)}
+
+
+# The model's name (user, 2026-11-27): H-Net with looped inner layers.
+HNeNeNet = HNetV5ByteLM
 
 
 # ---- tests a caller can run without pytest ------------------------------------

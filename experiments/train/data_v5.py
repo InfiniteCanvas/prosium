@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pickle
 import random
 import sys
 from pathlib import Path
@@ -148,10 +149,14 @@ class MixedCorpus:
 
     def _gutenberg(self, path, split_path, quota, eval_bytes, min_doc_bytes,
                    cache_dir, verbose):
-        cache = self._cache(cache_dir, f"gutenberg_{quota // 1_000_000}mb")
+        name = f"gutenberg_{quota // 1_000_000}mb"
+        cache = self._cache(cache_dir, name)
         if cache is not None:
             train, ev = cache
-            probe = [d for d in self._split_docs(ev) if len(d) >= 4096][:48]
+            probe = self._probe_from_cache(cache_dir, name)
+            if probe is None:
+                probe = self._probe_from_source(path, split_path)
+                self._probe_to_cache(cache_dir, name, probe)
             if verbose:
                 print(f"MixedCorpus gutenberg: cache {train.nbytes/1e9:.2f} GB, "
                       f"eval {ev.nbytes/1e6:.0f} MB, probe docs {len(probe)}", flush=True)
@@ -178,17 +183,61 @@ class MixedCorpus:
                 break
         train = np.frombuffer(DOC_SEP.join(docs), dtype=np.uint8)
         ev = np.frombuffer(DOC_SEP.join(evdocs), dtype=np.uint8)
-        probe = [d for d in evdocs if len(d) >= 4096][:48]
+        probe = [d[:16384] for d in evdocs if len(d) >= 4096][:48]
         if verbose:
             print(f"MixedCorpus gutenberg: {n_docs} docs, {train.nbytes/1e9:.2f} GB | "
                   f"heldout {n_eval} docs, {ev.nbytes/1e6:.0f} MB | probe {len(probe)}",
                   flush=True)
-        self._cache_write(cache_dir, f"gutenberg_{quota // 1_000_000}mb", train, ev)
+        name = f"gutenberg_{quota // 1_000_000}mb"
+        self._cache_write(cache_dir, name, train, ev)
+        self._probe_to_cache(cache_dir, name, probe)
         return train, ev, probe
 
     @staticmethod
-    def _split_docs(buf: np.ndarray):
-        return [b for b in bytes(buf).split(DOC_SEP) if b]
+    def _probe_from_source(path, split_path, n=48, cap=16384):
+        """Heldout Gutenberg excerpts for the probes, read directly from the corpus.
+
+        The eval buffer cannot be split back into documents when it was loaded from the
+        cache (DOC_SEP is a single space), so the probe excerpts are cached separately;
+        this is the fallback that rebuilds them if the cache predates that file.
+        """
+        heldout = load_heldout_works(split_path)
+        out = []
+        if not heldout:
+            return out
+        for r in _read_jsonl(path):
+            if work_id(r["id"]) in heldout:
+                b = (r.get("text") or "").encode("utf-8")
+                if len(b) >= 4096:
+                    out.append(b[:cap])
+                    if len(out) >= n:
+                        break
+        return out
+
+    @staticmethod
+    def _probe_cache_path(cache_dir, name):
+        return Path(cache_dir) / f"{name}.probe.pkl" if cache_dir else None
+
+    @classmethod
+    def _probe_from_cache(cls, cache_dir, name):
+        p = cls._probe_cache_path(cache_dir, name)
+        if p is not None and p.exists():
+            try:
+                with open(p, "rb") as f:
+                    return pickle.load(f)
+            except Exception:
+                return None
+        return None
+
+    @classmethod
+    def _probe_to_cache(cls, cache_dir, name, probe):
+        p = cls._probe_cache_path(cache_dir, name)
+        if p is not None and probe:
+            try:
+                with open(p, "wb") as f:
+                    pickle.dump(probe, f)
+            except Exception:
+                pass
 
     # ------------------------------------------------------------------ cache
     @staticmethod

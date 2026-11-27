@@ -10,6 +10,6 @@
 - `v5-audit.md` — audit of the v5 specs and from-scratch plan (2026-11-27). **Neither
   checks out as written; read this before launching anything v5.** Raw sub-audit reports
   are in `runs/audit/` (gitignored).
-- `v5-train-plan.md` — the current run: from-scratch H-Net, dynamic 2-stage chunking +
-  looped inner net, entity-aware. Read this before changing the v5 model.
+- `v5-train-plan.md` — the current model **H-NeNeNet** (from-scratch H-Net, dynamic
+  2-stage chunking + looped inner layers), entity-aware. Read this before changing the v5 model.
 - `v5-from-scratch-architecture.svg` — diagram of the implemented 500.8M architecture.
