@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>H-NeNeNet — 7:1 GDN architecture &amp; data flow</title>
+<style>
+  :root {
+    --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-display: var(--font-sans);
+    --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+    --font-size-base: 14px;
+    --font-size-small: 11px;
+    --radius: 8px;
+    --background: #fbfbfa;
+    --foreground: #181a1f;
+    --card: #ffffff;
+    --card-foreground: #181a1f;
+    --muted-foreground: #6b7280;
+    --border: #e2e5e9;
+    --primary: #2563eb;
+    --primary-foreground: #ffffff;
+    --viz-series-1: #3b82f6;
+    --viz-series-2: #0f9d8a;
+    --viz-series-3: #a855f7;
+    --viz-series-4: #f59e0b;
+    --viz-series-5: #ef4444;
+    --viz-series-6: #14b8a6;
+    --viz-grid: #e7eaee;
+    --viz-context: #9aa3af;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #0f1115;
+      --foreground: #e7eaee;
+      --card: #151a22;
+      --card-foreground: #e7eaee;
+      --muted-foreground: #9aa4b2;
+      --border: #262d38;
+      --primary: #6ea8ff;
+      --primary-foreground: #0a1220;
+      --viz-series-1: #6ea8ff;
+      --viz-series-2: #4fd1c5;
+      --viz-series-3: #c084fc;
+      --viz-series-4: #fbbf24;
+      --viz-series-5: #f87171;
+      --viz-series-6: #2dd4bf;
+      --viz-grid: #242b35;
+      --viz-context: #64748b;
+      color-scheme: dark;
+    }
+  }
+  html, body { margin: 0; padding: 0; }
+  body { min-height: 100vh; background: var(--background); color: var(--foreground); }
+  .btn {
+    font-family: var(--font-sans); font-size: 12px; line-height: 1.2;
+    color: var(--foreground); background: var(--card);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 9px; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--primary); }
+  .btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+  input[type="range"] { accent-color: var(--primary); }
+  select:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<script>
+/* Minimal standalone implementation of the host's dshViz helper. */
+window.dshViz = (function () {
+  function read(el) {
+    if (el.type === "range" || el.type === "number") return Number(el.value);
+    if (el.type === "checkbox") return el.checked;
+    return el.value;
+  }
+  function bind(rootSel, render) {
+    var root = document.querySelector(rootSel);
+    function collect() {
+      var p = {};
+      root.querySelectorAll("[name]").forEach(function (el) {
+        if (el.type === "radio") { if (el.checked) p[el.name] = el.value; }
+        else p[el.name] = read(el);
+      });
+      return p;
+    }
+    function redraw() {
+      var p = collect();
+      var out = render(p) || {};
+      root.querySelectorAll("[data-viz-out]").forEach(function (el) {
+        var key = el.getAttribute("data-viz-out");
+        var v = (key in out) ? out[key] : p[key];
+        if (v === undefined || v === null) return;
+        if (typeof v === "number") {
+          v = Number.isInteger(v) ? v.toLocaleString("en-US") : v.toFixed(2);
+        }
+        el.textContent = String(v);
+      });
+      return out;
+    }
+    root.addEventListener("input", redraw);
+    root.addEventListener("change", redraw);
+    redraw();
+    return redraw;
+  }
+  function fmt(n, digits) {
+    if (typeof digits === "object" && digits !== null) digits = digits.digits;
+    var d = (digits === undefined) ? (Number.isInteger(n) ? 0 : 2) : digits;
+    return Number(n).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+  }
+  return {
+    bind: bind,
+    fmt: fmt,
+    state: { set: function () {}, get: function (k, fallback) { return fallback; }, clear: function () {} },
+    canPrompt: false,
+    prompt: function () {}
+  };
+})();
+</script>
+<div id="hnene-viz" data-viz-keep>
+  <header class="viz-page-header">
+    <div class="hdr-id">
+      <h1>H-NeNeNet — 7:1 GDN architecture &amp; data flow</h1>
+      <p class="hdr-sub">Byte-level, two dynamic chunking stages, a looped inner net with 7 linear mixers per full-attention layer. Switch context length to see the token counts and budget.</p>
+    </div>
+    <div class="viz-controls hdr-ctl">
+      <label class="ctl-lab" for="ctx">Native context</label>
+      <select id="ctx" name="ctx">
+        <option value="1k" selected>1 KB (validated)</option>
+        <option value="4k">4 KB (gate)</option>
+      </select>
+    </div>
+  </header>
+
+  <main class="viz-page">
+    <section class="viz-section">
+      <div class="statrow">
+        <div class="stat"><span class="stat-label">parameters</span><span class="stat-value">107.6 M</span><span class="stat-sub">8 inner blocks · 7 GDN + 1 attention</span></div>
+        <div class="stat"><span class="stat-label">inner tokens</span><span class="stat-value" data-viz-out="innerTokens">28</span><span class="stat-sub">per <span data-viz-out="ctxLabel">1 KB</span> sequence</span></div>
+        <div class="stat"><span class="stat-label">inner loop</span><span class="stat-value">R = 4</span><span class="stat-sub">same 8 blocks, four passes</span></div>
+        <div class="stat"><span class="stat-label">measured throughput</span><span class="stat-value" data-viz-out="throughput">~50 KB/s</span><span class="stat-sub">train step, 1 KB</span></div>
+      </div>
+      <p class="lede" id="ctxNote"></p>
+    </section>
+
+    <section class="viz-section">
+      <div class="sec-head"><div class="kicker">Forward path</div><h2>Architecture</h2>
+        <p class="lede">The outer stacks are 3 GDN + 1 local full attention (GGGA). The inner loop is the 7:1 change: seven GDN layers provide global linear mixing, one global attention layer keeps an exact long-range path. Click a block for details.</p>
+      </div>
+      <div class="arch-grid">
+        <div class="stack">
+          <div class="arch-stage" data-node="s0" role="button" tabindex="0">
+            <div><div class="stage-name">Stage 0 · outer</div><div class="stage-dim">d = 256 · 4 enc / 4 dec</div></div>
+            <div class="stage-chips"><span class="chip">GGGA</span><span class="chip">router 1/4.57</span><span class="chip">smoothing dechunk</span><span class="chip" data-viz-out="s0Chunks">~224 chunks</span></div>
+          </div>
+          <div class="arrow">↓ pad 256 → 448</div>
+          <div class="arch-stage" data-node="s1" role="button" tabindex="0">
+            <div><div class="stage-name">Stage 1 · middle</div><div class="stage-dim">d = 448 · 6 enc / 4 dec</div></div>
+            <div class="stage-chips"><span class="chip">GGGA</span><span class="chip">router 1/8</span><span class="chip">window 4 + centring</span><span class="chip" data-viz-out="s1Chunks">~28 tokens</span></div>
+          </div>
+          <div class="arrow">↓ pad 448 → 768</div>
+          <div class="arch-stage" data-node="inner" role="button" tabindex="0">
+            <div><div class="stage-name">Inner · looped</div><div class="stage-dim">d = 768 · 8 blocks × R = 4</div></div>
+            <div class="stage-chips"><span class="chip acc">7 GDN + 1 global attn</span><span class="chip">loop_pos + zero gates</span><span class="chip">GLM KV on the one attn block</span></div>
+          </div>
+          <div class="arrow">↓ dechunk 28 → 224 → 1,024</div>
+          <div class="arch-stage" data-node="dechunk" role="button" tabindex="0">
+            <div><div class="stage-name">Dechunk + residual</div><div class="stage-dim">EMA smoothing · fp32 residual</div></div>
+            <div class="stage-chips"><span class="chip">c = p at boundary, 1−p otherwise</span><span class="chip">STE forward 1</span><span class="chip">no learned offset</span></div>
+          </div>
+          <div class="arrow">↓</div>
+          <div class="arch-stage" data-node="head" role="button" tabindex="0">
+            <div><div class="stage-name">Byte head</div><div class="stage-dim">256 → 256 vocab</div></div>
+            <div class="stage-chips"><span class="chip">cross-entropy</span><span class="chip">ratio loss 0.03</span><span class="chip">samples off (no GDN cache)</span></div>
+          </div>
+        </div>
+        <aside class="detail card" aria-live="polite">
+          <h3 id="det-title">Stage 0 · outer</h3>
+          <div id="det-copy" class="det-copy"></div>
+          <div id="det-facts" class="det-facts"></div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="viz-section">
+      <div class="sec-head"><div class="kicker">Step through</div><h2>Forward data flow</h2>
+        <p class="lede">Thirteen steps from bytes to next-byte logits. Shapes follow the selected context; 4 KB uses a smaller microbatch with more accumulation.</p>
+      </div>
+      <div class="viz-controls flow-ctl">
+        <button class="btn" id="prev" type="button" aria-label="Previous step">←</button>
+        <input id="step" name="step" type="range" min="1" max="13" step="1" value="1" aria-label="Data-flow step">
+        <button class="btn" id="next" type="button" aria-label="Next step">→</button>
+        <span class="small" data-viz-out="stepLabel">Step 1 / 13</span>
+      </div>
+      <div class="flow-strip" id="strip">
+        <button class="flow-node" data-step="1" type="button">bytes</button>
+        <button class="flow-node" data-step="2" type="button">embed</button>
+        <button class="flow-node" data-step="3" type="button">enc 0</button>
+        <button class="flow-node" data-step="4" type="button">route 0</button>
+        <button class="flow-node" data-step="5" type="button">pad 1</button>
+        <button class="flow-node" data-step="6" type="button">enc 1</button>
+        <button class="flow-node" data-step="7" type="button">route 1</button>
+        <button class="flow-node" data-step="8" type="button">inner 7:1</button>
+        <button class="flow-node" data-step="9" type="button">dechunk 1</button>
+        <button class="flow-node" data-step="10" type="button">dec 1</button>
+        <button class="flow-node" data-step="11" type="button">dechunk 0</button>
+        <button class="flow-node" data-step="12" type="button">dec 0</button>
+        <button class="flow-node" data-step="13" type="button">head</button>
+      </div>
+      <div class="card flow-detail" aria-live="polite">
+        <div class="flow-op" id="flow-op">bytes</div>
+        <div class="flow-shape" id="flow-shape">32 × 1024</div>
+        <div class="flow-note" id="flow-note"></div>
+        <div class="small" id="flow-count"></div>
+      </div>
+    </section>
+
+    <section class="viz-section">
+      <div class="sec-head"><div class="kicker">Measured</div><h2>Kernel-level wins (and non-wins)</h2>
+        <p class="lede">Profiling showed the step is kernel-count / host bound, not compute bound: thousands of tiny elementwise kernels and Python chunk loops dominated. These are the measured changes.</p>
+      </div>
+      <div class="card kernel-card">
+        <div class="krow"><span class="klabel">4 KB windowed attention, per block</span><span class="kbar"><i style="width:100%"></i></span><span class="kval">16.2 ms</span><span class="karrow">→</span><span class="kbar win"><i style="width:31%"></i></span><span class="kval win">5.1 ms flex</span></div>
+        <div class="krow"><span class="klabel">1 KB chunk gather, fwd+bwd</span><span class="kbar"><i style="width:100%"></i></span><span class="kval">25.4 ms</span><span class="karrow">→</span><span class="kbar win"><i style="width:7%"></i></span><span class="kval win">1.7 ms vectorised</span></div>
+        <div class="krow reject"><span class="klabel">Smoothing scan, 224 chunks</span><span class="kbar"><i style="width:100%"></i></span><span class="kval">22.3 ms loop</span><span class="karrow">→</span><span class="kbar"><i style="width:13%"></i></span><span class="kval">2.9 ms scan, rejected</span></div>
+        <p class="small">The fast triangular scan matches the forward pass but its backward produces NaNs in the gradient w.r.t. the router probabilities (chunk-start p is often exactly 1). The stable loop is kept; it costs a few percent of the step. <code>torch.compile</code> was rejected: the dynamic chunk count hits a <code>.item()</code> graph break. GDN kernels themselves are ~10–15% of CUDA time; elementwise casts and copies dominate.</p>
+      </div>
+    </section>
+
+    <section class="viz-section">
+      <div class="sec-head"><div class="kicker">Recipe</div><h2>Training pipeline</h2></div>
+      <div class="pipe">
+        <div class="pipe-box"><strong>FineWeb + Gutenberg</strong><span>50 / 50 batches</span><span>heldout hash / work split</span></div>
+        <div class="pipe-arrow">→</div>
+        <div class="pipe-box"><strong>bytes</strong><span>32,768–131,072 per step</span><span>1 KB or 4 KB native</span></div>
+        <div class="pipe-arrow">→</div>
+        <div class="pipe-box"><strong>H-NeNeNet</strong><span>CE + ratio loss 0.03</span><span>fixed cos&lt;0 router</span></div>
+        <div class="pipe-arrow">→</div>
+        <div class="pipe-box"><strong>AdamW + WSD</strong><span>lr 2e-4 · 10 % warmup</span><span>stage ×3.0 / ×1.7 / ×0.9</span></div>
+        <div class="pipe-arrow">→</div>
+        <div class="pipe-box"><strong>Eval &amp; checkpoints</strong><span>heldout bpb · recall</span><span>atomic ckpt rotation</span></div>
+      </div>
+      <div class="card budget">
+        <div class="viz-controls budget-ctl">
+          <label for="days">Budget (days)</label>
+          <input id="days" name="days" type="range" min="1" max="6" step="0.5" value="3" aria-label="Training days">
+          <span class="mono small" data-viz-out="daysLabel">3.0 d</span>
+        </div>
+        <div class="statrow compact">
+          <div class="stat"><span class="stat-label">bytes seen</span><span class="stat-value" data-viz-out="bytesSeen">12.9 GB</span></div>
+          <div class="stat"><span class="stat-label">optimizer steps</span><span class="stat-value" data-viz-out="steps">—</span></div>
+          <div class="stat"><span class="stat-label">bytes / parameter</span><span class="stat-value" data-viz-out="bpp">—</span></div>
+          <div class="stat"><span class="stat-label">BPE tokens / parameter</span><span class="stat-value" data-viz-out="tpp">—</span></div>
+        </div>
+        <p class="small">Estimate at the measured throughput for the selected context; bytes/step assumes 32,768 B at 1 KB (batch 32) and 131,072 B at 4 KB (batch 4 × accum 8). BPE tokens use 4.5 bytes/token.</p>
+      </div>
+    </section>
+
+    <section class="viz-section">
+      <div class="sec-head"><div class="kicker">Next phase</div><h2>Decode &amp; the decoder cache</h2></div>
+      <div class="card decode">
+        <p>Training runs without a decoder today; milestone sampling is disabled. The planned hybrid cache:</p>
+        <ul>
+          <li><strong>GDN layers</strong> — constant-size recurrent state plus the short-conv state per layer; no growing K/V.</li>
+          <li><strong>The one global attention block</strong> — normal KV; GLM-5.4 loop-KV sharing applies only here (pass 0 shared globally, later passes keep their own window).</li>
+          <li><strong>Outer stacks</strong> — GDN state plus the local-attention layers keep only a windowed KV cache; stage-0 byte K/V stops growing with context.</li>
+          <li><strong>Gate</strong> — incremental vs full-forward max abs diff ≤ 1e-5, then re-enable samples and benchmark 1 KB / 4 KB decode.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="viz-section">
+      <div class="sec-head"><div class="kicker">State</div><h2>What is validated, what is not</h2></div>
+      <div class="grid2">
+        <div class="card status"><h3>Validated</h3><p>300-step GDN GGGA + H-Net stabilizers: heldout <strong>2.406</strong> FineWeb / <strong>2.485</strong> Gutenberg bpb at step 299 — matches the 800-step attention-only baseline (2.403 / 2.438). keep0 settled 0.19–0.32, keep1 0.10–0.24; stage-1 cos 0.253 ± 0.410, sv ratio 1.8. 7:1 inner is 107.6M params (16 blocks would be 177.5M, over budget).</p></div>
+        <div class="card status"><h3>Open</h3><p>The first ~100 steps still have a routing transient (self-corrects). Native 4 KB requires flex attention — dense stage-0 masks OOM at 4,096 positions — and is the current gate. No long run has been launched yet. The GDN/GLA decoder cache is required before samples/exact decode. 8 KB is the next context gate; 16–32 KB wants the coarse memory stage.</p></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<style>
+  #hnene-viz { font-family: var(--font-sans); font-size: var(--font-size-base); line-height: 1.55; color: var(--foreground); background: var(--background); }
+  #hnene-viz *, #hnene-viz *::before, #hnene-viz *::after { box-sizing: border-box; }
+  #hnene-viz h1, #hnene-viz h2, #hnene-viz h3 { font-family: var(--font-display); margin: 0; font-weight: 500; letter-spacing: -0.01em; }
+  #hnene-viz h1 { font-size: 24px; }
+  #hnene-viz h2 { font-size: 19px; margin-bottom: 4px; }
+  #hnene-viz h3 { font-size: 15px; margin-bottom: 6px; }
+  #hnene-viz p { margin: 0; }
+  #hnene-viz ul { margin: 8px 0 0; padding-left: 18px; }
+  #hnene-viz li { margin: 4px 0; font-size: 13px; color: var(--muted-foreground); }
+  #hnene-viz .small { font-size: 11px; color: var(--muted-foreground); }
+  #hnene-viz .mono { font-family: var(--font-mono); }
+  #hnene-viz .viz-page-header { position: sticky; top: 0; z-index: 5; background: var(--background); border-bottom: 1px solid var(--border); padding: 14px 24px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; align-items: flex-end; }
+  #hnene-viz .hdr-id h1 { margin: 0; }
+  #hnene-viz .hdr-sub { color: var(--muted-foreground); font-size: 13px; margin-top: 4px; max-width: 760px; }
+  #hnene-viz .viz-controls { display: flex; gap: 8px; align-items: center; }
+  #hnene-viz .hdr-ctl { flex-direction: column; align-items: flex-start; gap: 4px; }
+  #hnene-viz .ctl-lab { font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+  #hnene-viz select { font-family: var(--font-sans); font-size: 12px; color: var(--foreground); background: var(--card); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+  #hnene-viz .viz-page { max-width: 1180px; margin: 0 auto; padding: 22px 24px 64px; }
+  #hnene-viz .viz-section { margin: 0 0 38px; }
+  #hnene-viz .sec-head { margin-bottom: 14px; max-width: 900px; }
+  #hnene-viz .kicker { font-size: 11px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase; color: var(--muted-foreground); margin-bottom: 4px; }
+  #hnene-viz .lede { font-size: 13px; color: var(--muted-foreground); max-width: 900px; }
+  #hnene-viz .statrow { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; background: var(--border); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; margin-bottom: 14px; }
+  #hnene-viz .statrow.compact { margin: 12px 0 0; }
+  #hnene-viz .stat { background: var(--background); padding: 12px 14px; }
+  #hnene-viz .stat-label { display: block; font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted-foreground); }
+  #hnene-viz .stat-value { display: block; font-family: var(--font-display); font-size: 21px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  #hnene-viz .stat-sub { display: block; font-size: 11px; color: var(--muted-foreground); margin-top: 2px; }
+  #hnene-viz .card { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 14px 16px; }
+  #hnene-viz .arch-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: 22px; align-items: start; }
+  #hnene-viz .stack { display: flex; flex-direction: column; gap: 6px; }
+  #hnene-viz .arch-stage { display: grid; grid-template-columns: 210px 1fr; gap: 12px; align-items: center; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); cursor: pointer; }
+  #hnene-viz .arch-stage:hover, #hnene-viz .arch-stage:focus-visible, #hnene-viz .arch-stage.active { border-color: var(--primary); outline: none; }
+  #hnene-viz .stage-name { font-size: 14px; font-weight: 600; }
+  #hnene-viz .stage-dim { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  #hnene-viz .stage-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  #hnene-viz .chip { font-size: 11px; color: var(--muted-foreground); border: 1px solid var(--border); border-radius: 999px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
+  #hnene-viz .chip.acc { color: var(--primary); border-color: var(--primary); }
+  #hnene-viz .arrow { font-size: 11px; color: var(--muted-foreground); padding-left: 12px; }
+  #hnene-viz .detail { position: sticky; top: 92px; }
+  #hnene-viz .det-copy { font-size: 13px; margin-bottom: 10px; }
+  #hnene-viz .det-facts { display: flex; flex-wrap: wrap; gap: 4px; }
+  #hnene-viz .flow-ctl { margin-bottom: 10px; }
+  #hnene-viz #step, #hnene-viz #days { flex: 1 1 160px; max-width: 280px; }
+  #hnene-viz .flow-strip { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+  #hnene-viz .flow-node { font-family: var(--font-sans); font-size: 11px; color: var(--muted-foreground); background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; cursor: pointer; }
+  #hnene-viz .flow-node.active { color: var(--primary-foreground); background: var(--primary); border-color: var(--primary); }
+  #hnene-viz .flow-detail { display: grid; grid-template-columns: 190px 1fr; gap: 4px 16px; align-items: baseline; }
+  #hnene-viz .flow-op { font-family: var(--font-display); font-size: 18px; }
+  #hnene-viz .flow-shape { font-family: var(--font-mono); font-size: 13px; color: var(--primary); }
+  #hnene-viz .flow-note, #hnene-viz #flow-count { grid-column: 1 / -1; font-size: 13px; }
+  #hnene-viz .kernel-card { display: flex; flex-direction: column; gap: 8px; }
+  #hnene-viz .krow { display: grid; grid-template-columns: 220px 1fr 70px 20px 1fr 130px; gap: 8px; align-items: center; font-size: 11px; }
+  #hnene-viz .klabel { color: var(--foreground); }
+  #hnene-viz .kbar { display: block; height: 10px; background: var(--viz-grid); border-radius: 999px; overflow: hidden; }
+  #hnene-viz .kbar i { display: block; height: 100%; background: var(--viz-series-1); }
+  #hnene-viz .kbar.win i { background: var(--viz-series-2); }
+  #hnene-viz .kval { font-family: var(--font-mono); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  #hnene-viz .kval.win { color: var(--viz-series-2); }
+  #hnene-viz .karrow { color: var(--muted-foreground); text-align: center; }
+  #hnene-viz .krow.reject .kbar i { background: var(--viz-context); }
+  #hnene-viz .kernel-card p { margin-top: 6px; }
+  #hnene-viz .pipe { display: flex; flex-wrap: wrap; margin-bottom: 16px; }
+  #hnene-viz .pipe-box { flex: 1 1 150px; min-width: 150px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 9px 11px; display: flex; flex-direction: column; gap: 2px; }
+  #hnene-viz .pipe-box strong { font-size: 12px; }
+  #hnene-viz .pipe-box span { font-size: 11px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+  #hnene-viz .pipe-arrow { display: flex; align-items: center; padding: 0 5px; color: var(--muted-foreground); font-size: 12px; }
+  #hnene-viz .budget-ctl { margin-bottom: 10px; }
+  #hnene-viz .budget p { margin-top: 10px; }
+  #hnene-viz .decode p { font-size: 13px; color: var(--muted-foreground); }
+  #hnene-viz .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  #hnene-viz .status p { font-size: 13px; }
+  @media (max-width: 900px) {
+    #hnene-viz .statrow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    #hnene-viz .arch-grid, #hnene-viz .grid2 { grid-template-columns: 1fr; }
+    #hnene-viz .detail { position: static; }
+    #hnene-viz .arch-stage { grid-template-columns: 1fr; }
+    #hnene-viz .flow-detail { grid-template-columns: 1fr; }
+    #hnene-viz .krow { grid-template-columns: 1fr 1fr; }
+    #hnene-viz .karrow { display: none; }
+  }
+  @media (prefers-reduced-motion: reduce) { #hnene-viz .arch-stage { transition: none; } }
+</style>
+
+<script>
+(function () {
+  var root = document.getElementById("hnene-viz");
+  var renderRef = null;
+  var selected = "s0";
+
+  var CTX = {
+    "1k": { label: "1 KB", bytes: 1024, micro: 32, accum: 1, s0: 224, s1: 224, inner: 28, throughput: 50, bytesPerStep: 32768 },
+    "4k": { label: "4 KB", bytes: 4096, micro: 4, accum: 8, s0: 896, s1: 896, inner: 112, throughput: 40, bytesPerStep: 131072 }
+  };
+
+  var NODES = {
+    s0: { title: "Stage 0 · outer", copy: "Byte-resolution encoder and decoder. Each stack is GGGA: three GatedDeltaNet layers and one local full-attention layer (window 256) per four blocks. The router compares adjacent encoder states with cosine similarity and places a boundary where cos < 0; there is no learned threshold or offset controller. The smoothing module turns chunk confidence into a differentiable dechunk.", facts: ["d = 256", "GGGA", "router 1/4.57", "smoothing dechunk", "fp32 residual"] },
+    s1: { title: "Stage 1 · middle", copy: "First coarse level: learned zero padding 256 → 448, six GGGA blocks at d=448 with a four-token window, then a running-mean centre before routing. The router keeps 1/8, so a 1 KB sequence becomes ~28 inner tokens and a 4 KB sequence ~112.", facts: ["d = 448", "GGGA", "window 4", "centre", "router 1/8"] },
+    inner: { title: "Inner · looped 7:1", copy: "The user’s 7:1 change: eight shared blocks, seven GatedDeltaNet layers and one global full-attention layer, applied four times. The single attention layer preserves an exact long-range path; the GDN layers do global mixing at linear cost. Each pass adds a fixed loop_pos buffer and writes back through a zero-initialised per-dimension gate. GLM-5.4 loop-KV sharing applies only to the one attention block.", facts: ["d = 768", "8 blocks = 7 GDN + 1 attn", "R = 4", "107.6M params", "16 blocks = 177.5M (over budget)"] },
+    dechunk: { title: "Dechunk + residual", copy: "Reference style: the chunk vectors are EMA-smoothed over the chunk sequence (zbar_m = P_m z_m + (1−P_m) zbar_{m−1}), expanded to positions, and weighted by STE(c_t), where c_t = p_t at a boundary and 1−p_t otherwise (forward value 1, backward derivative 1). The residual projection is zero-initialised and kept in fp32.", facts: ["smoothing module", "confidence STE", "no learned offset", "residual_proj fp32"] },
+    head: { title: "Byte head", copy: "A zero-initialised 256 → 256 linear map produces next-byte logits. Training loss is byte cross-entropy plus Cartesia’s ratio loss (weight 0.03), the only chunk-rate objective; there is no separate rate MSE, no offset controller and no per-step recalibration.", facts: ["256-way CE", "ratio loss 0.03", "WSD 10%/20%", "AdamW lr 2e-4"] }
+  };
+
+  var FLOW = [
+    { op: "bytes", shape: function (c) { return c.micro + " × " + c.bytes; }, note: "A batch of byte sequences; 1 KB uses batch 32, 4 KB uses batch 4 with 8 gradient-accumulation microbatches.", count: function (c) { return c.bytesPerStep.toLocaleString("en-US") + " B per optimizer step"; } },
+    { op: "byte embedding", shape: function (c) { return c.micro + " × " + c.bytes + " × 256"; }, note: "Every byte indexes a 256-wide embedding: no tokenizer anywhere in the model." },
+    { op: "stage-0 encoder", shape: function (c) { return c.micro + " × " + c.bytes + " × 256"; }, note: "Four GGGA blocks: three GDN + one local attention per four, then RMSNorm. Full byte resolution is preserved." },
+    { op: "router 0 → chunks", shape: function (c) { return c.micro + " × " + c.s0 + " × 256"; }, note: "Fixed cos < 0 boundary rule at the target rate 1/4.57; ~" + "4.57 bytes per chunk.", count: function (c) { return "~" + c.s0 + " chunks"; } },
+    { op: "pad to stage 1", shape: function (c) { return c.micro + " × " + c.s0 + " × 448"; }, note: "A learned zero padding lifts each chunk from 256 to 448 channels, exactly as the reference pad_dimension." },
+    { op: "stage-1 encoder", shape: function (c) { return c.micro + " × " + c.s1 + " × 448"; }, note: "Six GGGA blocks at d=448 with a four-token window, RMSNorm, then a running-mean centre before the router. Centre prevents the stage-1 mean-dominance collapse." },
+    { op: "router 1 → inner", shape: function (c) { return c.micro + " × " + c.inner + " × 448"; }, note: "The coarse router keeps 1/8; a name or multi-word place fits in one inner token (~37 B).", count: function (c) { return c.inner + " inner tokens"; } },
+    { op: "inner loop 7:1", shape: function (c) { return c.micro + " × " + c.inner + " × 768"; }, note: "Pad 448 → 768, eight shared blocks (7 GDN + 1 global attention) run four times; loop_pos and zero-init gates make each pass an identity correction at the start." },
+    { op: "dechunk → stage 1", shape: function (c) { return c.micro + " × " + c.inner + " → " + c.s1 + " × 448"; }, note: "The smoothed inner vectors expand over the stage-1 positions they cover, weighted by the router confidence STE, plus the zero-init residual projection." },
+    { op: "stage-1 decoder", shape: function (c) { return c.micro + " × " + c.s1 + " × 448"; }, note: "Four GGGA decoder blocks at d=448, RMSNorm, then truncation back to 256 channels." },
+    { op: "dechunk → bytes", shape: function (c) { return c.micro + " × " + c.bytes + " × 256"; }, note: "The stage-1 outputs expand to byte positions with the same smoothing + confidence weighting, plus the stage-0 residual." },
+    { op: "stage-0 decoder", shape: function (c) { return c.micro + " × " + c.bytes + " × 256"; }, note: "Four GGGA blocks at byte resolution and a final RMSNorm." },
+    { op: "byte head", shape: function (c) { return c.micro + " × " + c.bytes + " × 256 logits"; }, note: "Next-byte cross-entropy plus the 0.03 ratio loss at both routers. At initialisation the loss is ln 256 = 5.545." }
+  ];
+
+  function fmtInt(n) { return Math.round(n).toLocaleString("en-US"); }
+  function setText(id, v) { var el = document.getElementById(id); if (el) el.textContent = v; }
+
+  function draw(p) {
+    var c = CTX[p.ctx] || CTX["1k"];
+    var step = Math.max(1, Math.min(13, Number(p.step) || 1));
+    var days = Number(p.days) || 3;
+
+    setText("innerTokens", String(c.inner));
+    setText("ctxLabel", c.label);
+    setText("throughput", "~" + c.throughput + " KB/s");
+    setText("s0Chunks", "~" + c.s0 + " chunks");
+    setText("s1Chunks", "~" + c.s1 + " tokens");
+    setText("ctxNote", c.label + " native sequence: " + c.bytes.toLocaleString("en-US") + " bytes → ~" + c.s0 + " stage-0 chunks → " + c.s1 + " stage-1 tokens → " + c.inner + " inner tokens. 4 KB needs flex attention for the stage-0 window, and its throughput is lower.");
+
+    var n = NODES[selected] || NODES.s0;
+    setText("det-title", n.title);
+    setText("det-copy", n.copy);
+    var facts = document.getElementById("det-facts");
+    facts.innerHTML = "";
+    n.facts.forEach(function (f) { var s = document.createElement("span"); s.className = "chip"; s.textContent = f; facts.appendChild(s); });
+    var stages = root.querySelectorAll("[data-node]");
+    for (var i = 0; i < stages.length; i++) stages[i].classList.toggle("active", stages[i].getAttribute("data-node") === selected);
+
+    var f = FLOW[step - 1];
+    setText("flow-op", f.op);
+    setText("flow-shape", f.shape(c));
+    setText("flow-note", f.note);
+    setText("flow-count", f.count ? f.count(c) : "");
+    var nodes = root.querySelectorAll(".flow-node");
+    for (var j = 0; j < nodes.length; j++) nodes[j].classList.toggle("active", Number(nodes[j].getAttribute("data-step")) === step);
+
+    var bytes = days * 86400 * c.throughput * 1000;
+    var steps = bytes / c.bytesPerStep;
+    setText("daysLabel", days.toFixed(1) + " d");
+    setText("bytesSeen", (bytes / 1e9).toFixed(1) + " GB");
+    setText("steps", fmtInt(steps / 1000) + "k");
+    setText("bpp", fmtInt(bytes / 107.6e6));
+    setText("tpp", fmtInt(bytes / 107.6e6 / 4.5));
+
+    return {
+      innerTokens: String(c.inner), ctxLabel: c.label, throughput: "~" + c.throughput + " KB/s",
+      s0Chunks: "~" + c.s0 + " chunks", s1Chunks: "~" + c.s1 + " tokens",
+      stepLabel: "Step " + step + " / 13", daysLabel: days.toFixed(1) + " d",
+      bytesSeen: (bytes / 1e9).toFixed(1) + " GB", steps: fmtInt(steps / 1000) + "k",
+      bpp: fmtInt(bytes / 107.6e6), tpp: fmtInt(bytes / 107.6e6 / 4.5)
+    };
+  }
+
+  root.querySelectorAll("[data-node]").forEach(function (el) {
+    function choose() { selected = el.getAttribute("data-node"); if (renderRef) renderRef(); }
+    el.addEventListener("click", choose);
+    el.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); choose(); } });
+  });
+  var slider = document.getElementById("step");
+  function go(n) { slider.value = String(n); slider.dispatchEvent(new Event("input", { bubbles: true })); }
+  document.getElementById("prev").addEventListener("click", function () { go(Math.max(1, Number(slider.value) - 1)); });
+  document.getElementById("next").addEventListener("click", function () { go(Math.min(13, Number(slider.value) + 1)); });
+  root.querySelectorAll(".flow-node").forEach(function (el) { el.addEventListener("click", function () { go(Number(el.getAttribute("data-step"))); }); });
+
+  renderRef = dshViz.bind("#hnene-viz", draw);
+})();
+</script>
+</body>
+</html>
