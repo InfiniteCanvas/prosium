@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1560 980" width="100%" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b98a9"/>
+    </marker>
+    <marker id="arrow2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#7ee787"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1560" height="980" fill="#0e1117"/>
+  <text x="30" y="40" fill="#e6edf3" font-size="20" font-weight="700">prosium v5 — from scratch: dynamic 2-stage chunking + looped inner net</text>
+  <text x="30" y="64" fill="#8b98a9" font-size="13">500.8M params by instantiation · no donor, no tokenizer, no frozen weights · windowed attention replaces Mamba-2 (as v2/v3)</text>
+
+  <!-- row 1 -->
+  <g>
+    <rect x="30" y="100" width="120" height="86" rx="10" fill="#12202e" stroke="#2b3442"/>
+    <text x="45" y="130" fill="#79c0ff" font-size="15" font-weight="700">bytes</text>
+    <text x="45" y="152" fill="#e6edf3" font-size="11">256 values</text>
+    <text x="45" y="170" fill="#8b98a9" font-size="11">1 byte = 1 position</text>
+
+    <rect x="180" y="100" width="150" height="86" rx="10" fill="#12202e" stroke="#2b3442"/>
+    <text x="195" y="126" fill="#79c0ff" font-size="14" font-weight="700">token embed</text>
+    <text x="195" y="146" fill="#e6edf3" font-size="11">256 → d=512</text>
+    <text x="195" y="164" fill="#8b98a9" font-size="11">std 0.02</text>
+
+    <rect x="360" y="86" width="230" height="114" rx="10" fill="#141a22" stroke="#a5d6ff"/>
+    <text x="376" y="112" fill="#a5d6ff" font-size="14" font-weight="700">stage 0 · outer · d=512</text>
+    <text x="376" y="134" fill="#e6edf3" font-size="11.5">8 × RMSBlock</text>
+    <text x="376" y="152" fill="#8b98a9" font-size="11">windowed attn w=256 + SwiGLU</text>
+    <text x="376" y="170" fill="#f2cc60" font-size="11">RMSNorm</text>
+    <text x="376" y="188" fill="#8b98a9" font-size="11">47.6M params (incl. decoder below)</text>
+
+    <rect x="620" y="86" width="230" height="114" rx="10" fill="#141a22" stroke="#d2a8ff"/>
+    <text x="636" y="112" fill="#d2a8ff" font-size="14" font-weight="700">stage 1 · middle · d=768</text>
+    <text x="636" y="134" fill="#e6edf3" font-size="11.5">pad 512 → 768 (learned zeros)</text>
+    <text x="636" y="152" fill="#e6edf3" font-size="11.5">12 × RMSBlock · w=256</text>
+    <text x="636" y="170" fill="#f2cc60" font-size="11">RMSNorm</text>
+    <text x="636" y="188" fill="#8b98a9" font-size="11">134.5M params</text>
+
+    <rect x="880" y="86" width="270" height="114" rx="10" fill="#141a22" stroke="#ffa657"/>
+    <text x="896" y="112" fill="#ffa657" font-size="14" font-weight="700">inner · d=1536 · LOOPED</text>
+    <text x="896" y="134" fill="#e6edf3" font-size="11.5">pad 768 → 1536</text>
+    <text x="896" y="152" fill="#e6edf3" font-size="11.5">12 × global attn blocks × R=2 passes</text>
+    <text x="896" y="170" fill="#8b98a9" font-size="11">per-dim gate g_r (zero-init) + fixed loop_pos[r]</text>
+    <text x="896" y="188" fill="#8b98a9" font-size="11">318.7M unique params · RMSNorm → truncate 768</text>
+
+    <!-- routers and chunks between stages -->
+    <rect x="600" y="230" width="270" height="96" rx="10" fill="#1a1410" stroke="#f2cc60"/>
+    <text x="616" y="256" fill="#f2cc60" font-size="13" font-weight="700">router B → chunk (level 1)</text>
+    <text x="616" y="278" fill="#e6edf3" font-size="11">keep target 0.219 (same as v2/v3)</text>
+    <text x="616" y="296" fill="#8b98a9" font-size="11">≈ 4.57 stage-0 chunks per token</text>
+    <text x="616" y="314" fill="#8b98a9" font-size="11">≈ 21 bytes per inner token</text>
+
+    <rect x="360" y="230" width="220" height="96" rx="10" fill="#1a1410" stroke="#f2cc60"/>
+    <text x="376" y="256" fill="#f2cc60" font-size="13" font-weight="700">router A → chunk (level 0)</text>
+    <text x="376" y="278" fill="#e6edf3" font-size="11">keep target 0.219</text>
+    <text x="376" y="296" fill="#8b98a9" font-size="11">≈ 4.57 bytes per stage-0 chunk</text>
+    <text x="376" y="314" fill="#8b98a9" font-size="11">log keep0 / keep1 every eval</text>
+
+    <!-- arrows row 1 -->
+    <line x1="150" y1="143" x2="178" y2="143" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="330" y1="143" x2="358" y2="143" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="590" y1="143" x2="618" y2="143" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="850" y1="143" x2="878" y2="143" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="1015" y1="200" x2="1015" y2="228" stroke="#f2cc60" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="600" y1="278" x2="470" y2="278" stroke="#f2cc60" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#arrow)"/>
+    <text x="478" y="270" fill="#8b98a9" font-size="10.5">chunk stream at d=768</text>
+
+    <!-- row 2: contraction back to bytes -->
+    <rect x="940" y="420" width="300" height="104" rx="10" fill="#141a22" stroke="#7ee787"/>
+    <text x="956" y="446" fill="#7ee787" font-size="14" font-weight="700">dechunk (level 1) + residual₁</text>
+    <text x="956" y="468" fill="#e6edf3" font-size="11.5">STE weight: forward 1.0, backward dp</text>
+    <text x="956" y="486" fill="#8b98a9" font-size="11">= p + (1−p).detach() — the reference H-Net</text>
+    <text x="956" y="504" fill="#8b98a9" font-size="11">residual₁ = residual_proj₁(h₁), zero-init</text>
+
+    <rect x="700" y="420" width="220" height="104" rx="10" fill="#141a22" stroke="#d2a8ff"/>
+    <text x="716" y="446" fill="#d2a8ff" font-size="13" font-weight="700">stage-1 decoder</text>
+    <text x="716" y="468" fill="#e6edf3" font-size="11.5">8 × RMSBlock · w=256</text>
+    <text x="716" y="486" fill="#f2cc60" font-size="11">RMSNorm</text>
+    <text x="716" y="504" fill="#8b98a9" font-size="11">truncate 768 → 512</text>
+
+    <rect x="460" y="420" width="220" height="104" rx="10" fill="#141a22" stroke="#7ee787"/>
+    <text x="476" y="446" fill="#7ee787" font-size="13" font-weight="700">dechunk (level 0) + residual₀</text>
+    <text x="476" y="468" fill="#e6edf3" font-size="11.5">STE weight, same as level 1</text>
+    <text x="476" y="486" fill="#8b98a9" font-size="11">residual₀ = residual_proj₀(h₀), zero-init</text>
+    <text x="476" y="504" fill="#8b98a9" font-size="11">no full skip (v2/v3 had y=d+h)</text>
+
+    <rect x="220" y="420" width="220" height="104" rx="10" fill="#141a22" stroke="#a5d6ff"/>
+    <text x="236" y="446" fill="#a5d6ff" font-size="13" font-weight="700">stage-0 decoder</text>
+    <text x="236" y="468" fill="#e6edf3" font-size="11.5">8 × RMSBlock · w=256</text>
+    <text x="236" y="486" fill="#f2cc60" font-size="11">RMSNorm</text>
+    <text x="236" y="504" fill="#8b98a9" font-size="11">d=512, unit output</text>
+
+    <rect x="30" y="420" width="160" height="104" rx="10" fill="#12202e" stroke="#2b3442"/>
+    <text x="46" y="446" fill="#79c0ff" font-size="14" font-weight="700">byte head</text>
+    <text x="46" y="468" fill="#e6edf3" font-size="11.5">512 → 256</text>
+    <text x="46" y="486" fill="#8b98a9" font-size="11">zero-init</text>
+    <text x="46" y="504" fill="#8b98a9" font-size="11">loss ln256 at step 0</text>
+
+    <line x1="1090" y1="200" x2="1090" y2="418" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="940" y1="472" x2="922" y2="472" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="700" y1="472" x2="682" y2="472" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="460" y1="472" x2="442" y2="472" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+    <line x1="220" y1="472" x2="192" y2="472" stroke="#8b98a9" stroke-width="1.5" marker-end="url(#arrow)"/>
+
+    <!-- loop detail -->
+    <rect x="880" y="580" width="650" height="170" rx="12" fill="#161b22" stroke="#ffa657"/>
+    <text x="900" y="608" fill="#ffa657" font-size="14" font-weight="700">loop detail — innermost stage, R = 2</text>
+    <text x="900" y="632" fill="#e6edf3" font-size="11.5">m ← pad(z)                                  # chunk stream at d=1536</text>
+    <text x="900" y="652" fill="#e6edf3" font-size="11.5">for r in 0..R−1:    h_in = RMSNorm(m) + loop_pos[r]      # buffer, std 0.10 · cannot be learned away</text>
+    <text x="900" y="672" fill="#e6edf3" font-size="11.5">                    out  = 12 × global-attn RMSBlock(h_in)</text>
+    <text x="900" y="692" fill="#e6edf3" font-size="11.5">                    m   += g_r ⊙ (out − h_in)             # g_r zero-init, per-dimension</text>
+    <text x="900" y="712" fill="#8b98a9" font-size="11.5">v4 measured: a learned per-pass inject got shrunk and passes correlated 97–99.6%. Fixed buffer + logged gate corr.</text>
+    <text x="900" y="734" fill="#8b98a9" font-size="11.5">GLM-5.4: R=2; looping here is cheapest (49 tokens) and it is the entity/token level of the hierarchy.</text>
+
+    <!-- right column review notes -->
+    <rect x="30" y="580" width="820" height="170" rx="12" fill="#161b22" stroke="#2b3442"/>
+    <text x="50" y="608" fill="#f2cc60" font-size="14" font-weight="700">entity target and probes (why this architecture)</text>
+    <text x="50" y="632" fill="#e6edf3" font-size="11.5">target: a name / known place / invented fiction name = ONE stage-1 token (≈21 B), not a run of tokens.</text>
+    <text x="50" y="652" fill="#e6edf3" font-size="11.5">probe 1 (paired): 15 heldout docs, ordinary capitalised words vs invented names substituted in place,</text>
+    <text x="50" y="672" fill="#e6edf3" font-size="11.5">        measure stage-0 and stage-1 split rates → success = names split &lt; words split, near 0 at stage 1.</text>
+    <text x="50" y="692" fill="#e6edf3" font-size="11.5">probe 2 (Q3): invented name repeated 5× in one context → chunks-per-mention should fall vs shuffled null.</text>
+    <text x="50" y="712" fill="#e6edf3" font-size="11.5">the STE dechunk weight is the reference/v2 regime that preserved names; w=p (v3/v4) is what split them.</text>
+    <text x="50" y="734" fill="#8b98a9" font-size="11.5">heldout bpb (FineWeb in-domain) + Gutenberg cross-domain bpb + recall at d=500/1000/2000 + gate corr are health.</text>
+
+    <!-- init / params footer -->
+    <rect x="30" y="780" width="1500" height="170" rx="12" fill="#161b22" stroke="#2b3442"/>
+    <text x="50" y="808" fill="#7ee787" font-size="14" font-weight="700">init contract (all boundaries unit-scale; nothing collapsed at step 0 — measured)</text>
+    <text x="50" y="832" fill="#e6edf3" font-size="11.5">head zero ⇒ loss exactly ln 256 = 5.5452   ·   gates zero ⇒ loop is identity   ·   residual_proj zero ⇒ no skip</text>
+    <text x="50" y="852" fill="#e6edf3" font-size="11.5">routers: identity q/k (reference; hnet2's double init had silently overwritten this)   ·   out projections scaled 1/√(#residual adds)</text>
+    <text x="50" y="872" fill="#e6edf3" font-size="11.5">scale trace at init: s0_enc 1.00 · s1_enc 1.00 · inner_in 0.71 · inner_out 1.00 · s0_out 1.00  (v2/v3 measured 0.021 → 0.007)</text>
+    <text x="50" y="896" fill="#8b98a9" font-size="11.5">params 500.8M = stage0 47.6M (9.5%) + stage1 134.5M (26.9%) + inner 318.7M (63.6%) [+ head 0.13M];</text>
+    <text x="50" y="916" fill="#8b98a9" font-size="11.5">inner shares 12 blocks × R=2 = 24 effective block applications over ~49 stage-1 tokens per 1024 bytes.</text>
+    <text x="50" y="938" fill="#8b98a9" font-size="11.5">NOTE: chunker keep starts at ~0.004 at init (only the forced first boundary) and is driven to 0.22 by the rate loss — plumbing will confirm.</text>
+  </g>
+</svg>

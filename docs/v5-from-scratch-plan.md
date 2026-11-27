@@ -1,6 +1,11 @@
 # v5 — from scratch, scaled up, on FineWeb-Edu
 
-Status: **plan.** Written 2026-11-26 after the v4 control comparison (v4-spec.md §18).
+Status: **plan — superseded for execution (2026-11-27).** The architecture-vs-adoption
+experiment it specifies is no longer being run: the user decided the donor-adoption path
+is abandoned and everything is trained from scratch. The analysis and audit annotations
+stay; the run is now [v5-train-plan.md](v5-train-plan.md).
+
+**plan.** Written 2026-11-26 after the v4 control comparison (v4-spec.md §18).
 
 > **AUDIT 2026-11-27 — cannot be started as written.** See [v5-audit.md](v5-audit.md).
 > Blocking findings: (1) "matched 504M" matches the total only — the chunker is **8.27×**

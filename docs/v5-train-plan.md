@@ -1,0 +1,231 @@
+# v5 — from scratch: dynamic encoding + looped layers, entity-aware
+
+Status: **execution plan, 2026-11-27.** Supersedes the *run* in
+[v5-from-scratch-plan.md](v5-from-scratch-plan.md) (which stays as the analysis of the
+architecture-vs-adoption question) and retires [v5-spec.md](v5-spec.md) (the donor
+retrofit). Read [v5-audit.md](v5-audit.md) first — this plan exists to fix what that audit
+found.
+
+## 0. Decision record (user, 2026-11-27)
+
+- **The donor-adoption path is abandoned.** A pretrained network is trained on a fixed
+  vocabulary; feeding it dynamically chunked vectors ("~22–117 bytes per vector" vs the
+  ~4.5 bytes/token it saw in pretraining, findings.md §8) destroys what it learned. GLM-5.4's
+  retrofit works because its input stays tokens. Our input does not, so there is nothing to
+  adopt — **everything from scratch**.
+- **The model is the combination the project wanted:** Cartesia H-Net-style dynamic
+  encoding at two levels + looped inner layers (GLM-5.4 / SenseNova-Loop style).
+- **The chunker's job includes entities:** names, known places, and invented fiction names
+  should become *one token* (one stage-1 chunk) rather than being split. That is the
+  measurable target, not a hoped-for side effect.
+- The v4 retrofit numbers remain as history and as the negative control that motivated this;
+  they are not a baseline for bpb (different input unit).
+
+## 1. Architecture (reference-faithful, no donor)
+
+```
+bytes ─► stage 0 (d=512): 8 windowed attn @w=256 ─► RMSNorm ─► router A ─► chunks (~4.6 B target)
+      ─► stage 1 (d=768): pad 512→768 ─► 12 windowed attn ─► RMSNorm ─► router B ─► chunks (~21 B target)
+      ─► inner   (d=1536): pad 768→1536 ─► 12 global attn blocks, LOOPED R=2
+      ─► RMSNorm ─► truncate to 768
+      ─► dechunk (STE weight) + zero-init residual ─► 8 windowed decoders ─► RMSNorm
+      ─► truncate to 512 ─► dechunk (STE weight) + zero-init residual ─► 8 windowed decoders
+      ─► RMSNorm ─► byte head (256, zero-init)
+```
+
+Why each piece, stated as a fix to a measured failure:
+
+1. **RMSNorm at every stage boundary.** findings.md §9: without it the model learned to
+   mute the 70%-of-parameters inner path (inner_in 0.021 → inner_out 0.007). v4's norms
+   bounded that to 2×; this run has them from step 0, not as a retrofit.
+2. **Width changes by zero-padded learned `pad_dimension`, not unnormalised projections.**
+   This is the reference H-Net's construction (`hnet/models/hnet.py`): the child stage pads
+   its input to its own width, runs, and truncates its output back to the parent width.
+   v2/v3's bare `proj_in`/`proj_out` linears were the "defect" in findings §9.
+3. **Zero-initialised `residual_proj` at each stage, added at dechunk — no full skip.**
+   Reference: `out = dechunk(main) * ste(p) + residual`, `residual = residual_proj(encoder_out)`,
+   `residual_proj` zero-init. v2/v3 instead added the full encoder stream (`y = d + h`),
+   which let the model ignore the inner path entirely. At init the main path carries the
+   model; the skip is learned.
+4. **STE dechunk weight — the reference's `residual_func`.** `hnet/models/hnet.py` uses
+   `ste_func(p)` whose *forward* returns ones and whose *backward* passes `dp`. That is
+   exactly `p + (1-p).detach()`. This is the form **v2 ran** (names preserved: 1.1% split)
+   and it is what the v3/v4 "fix" replaced with `w = p` — which inverted the name
+   preference (v4: 100% split). It is not a bug; it is the reference design. The router
+   still receives task gradient (through `p`, via the STE), unlike v5-spec's proposed
+   detach.
+5. **Looped inner net, R=2, with a fixed per-pass signal.** The loop is the GLM-5.4 /
+   SenseNova-Loop element: shared block weights applied R times, per-token gates
+   `g_r ∈ R^d`, zero-init. v4 measured that with a *learned*, shrinkable per-pass inject,
+   the passes are 97–99.6% correlated and the loop contributes 0.000 nats. Here the
+   per-pass vector is a **fixed buffer** (not a Parameter, no weight decay) added after the
+   loop norm at 10% of the unit loop input, so the passes cannot collapse into one another
+   by shrinking it. R=4 stays in reserve; the gates and per-loop gate correlations are
+   logged.
+6. **No frozen anything.** The whole stack trains jointly, including the routers.
+
+Params: ~504M at the plan's config, measured by instantiation (the pad/truncate scheme and
+residual_proj changes the count by <1% from the 504.0M figure).
+
+### 1b. As implemented — review snapshot (2026-11-27)
+
+Implemented in [hnet_v5.py](../experiments/train/hnet_v5.py), instantiated and measured on
+CPU at full size; the diagram is
+[v5-from-scratch-architecture.svg](v5-from-scratch-architecture.svg).
+
+| component | shape/depth | params | share |
+| --- | --- | --- | --- |
+| token embed | 256 → 512 | 0.13M | 0.03% |
+| stage 0 (enc 8 + dec 8, w=256) | d=512, 16 RMSBlocks | 47.6M | 9.5% |
+| stage 1 (enc 12 + dec 8, w=256) | d=768, 20 RMSBlocks | 134.5M | 26.9% |
+| inner looped net | d=1536, 12 global blocks × R=2 | 318.7M | 63.6% |
+| byte head | 512 → 256, zero-init | 0.13M | 0.03% |
+| **total** |  | **500.8M** |  |
+
+Positions per 1,024-byte block at the target rates: stage 0 = 1,024 bytes; stage 1 = ~224
+stage-0 chunks; inner = ~49 stage-1 tokens. Rough compute share (params × positions,
+inner × R): stage 0 44%, stage 1 27%, inner 28% — the outer stage dominates compute
+because it sees every byte, not because it holds the most parameters.
+
+Initialisation measured on the real model (not asserted):
+
+- head zero ⇒ loss exactly **5.5452 = ln 256** at step 0.
+- scale trace at init: `s0_enc 1.000 · s1_enc 1.000 · inner_in 0.707 · inner_out 1.000 ·
+  s0_out 1.000` — every boundary is unit scale, nothing collapsed (v2/v3 measured
+  0.021 → 0.007 through the inner path).
+- router q/k identity init survives model init; gates zero; residual_proj zero; pad
+  vectors zero; fixed `loop_pos` RMS 0.0988.
+- **chunker keep starts at ~0.004** (only the forced first boundary per sequence) because
+  identity-router cosines on adjacent encoder states are positive at init; the rate loss
+  (weight 1.0) drives it to 0.22. v2/v3's rate recovered from 0.65 to 0.22 in ~50 steps;
+  this start is lower and the plumbing run will confirm the rate trajectory before launch.
+
+### 1c. Reference mapping (what is Cartesia's and what is ours)
+
+| reference H-Net | v5 | why |
+| --- | --- | --- |
+| Mamba-2 `m`/`M` outer/middle mixers | windowed attention w=256 | mamba-ssm will not build on aarch64/sm_121a (hnet-2stage.md); the local-receptive-field property is preserved |
+| `Isotropic.rmsnorm` after every sub-network | RMSNorm after every encoder/decoder/inner | findings §9's collapse fix |
+| `pad_dimension` + truncation at width change | same | reference construction; replaces v2/v3's unnormalised proj_in/out |
+| `residual_func = out·ste(p) + residual_proj(enc)` | same, with zero-init residual_proj | removes the full skip that let v2/v3 mute the inner path |
+| `ste_func(p)` = forward 1, backward dp | same (`p + (1-p).detach()`) | reference **and v2**; v3/v4's `w=p` is what split names |
+| no loops | 12-block inner net applied R=2 with per-dim gates + fixed per-pass buffer | GLM-5.4 / SenseNova-Loop element; v4 shows a learned inject gets shrunk |
+| 26 inner layers, d=1536, no FFN on lowercase layers | 12 inner blocks with SwiGLU, d=1536 | our scale; every block has two residual adds, reflected in the init scaling |
+
+## 2. Data
+
+- **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
+  2026-11-26. It is the **unfiltered** sample (all shards kept; no `int_score` retained) and
+  was **not typography-normalised**; this plan uses it as-is and fixes both at load:
+  - typography is normalised through `tools/collect/normalise.py`'s table per document, so
+    curly quotes/dashes cannot be a FineWeb-only style signal (AGENTS.md);
+  - no int_score filter is possible offline; FineWeb-Edu is already the edu-filtered
+    corpus (score ≥3), and the audit measured score ≥4 would be 13.2% = 6.25 GB, less than
+    the planned budget. Recorded, not hidden.
+- **Deterministic hash split:** `blake2b(id)`; heldout 0.2% of docs (~92 MB, capped at
+  64 MB for the in-domain eval buffer), training sample = 1 in 9 of the rest until the
+  buffer budget is reached (~5.1 GB for the first 10 B/param run; the loader can build up
+  to 10.2 GB for a 20 B/param extension without re-pulling).
+- **Gutenberg (normalised, heldout works)** stays the source for the **recall and entity
+  probes** (same distribution v2/v3/v4 were scored on) and gives a cross-domain bpb number.
+  It is *not* the training corpus.
+- Nothing else is added; dialogue sets are SFT-only and are not touched.
+
+## 3. Budget (to be finalised by the 300-step plumbing run)
+
+| quantity | value | source |
+| --- | --- | --- |
+| params | ~504M | instantiation |
+| first checkpoint | **10 B/param = 5.04 GB bytes** | plan §Compute; this is the first annealed checkpoint, not the end |
+| extension | 20 B/param = 10.08 GB if the 10 B checkpoint is healthy | reserved |
+| bytes/step | 16,384 (bs 4 × grad-accum 4 × 1024) unless plumbing shows bs 8 fits | v4 config |
+| steps at 10 B/param | 307,617 | 5.04e9 / 16,384 |
+| wall clock | **measured in plumbing**, not assumed; expectations ~4–7 days | audit P3: the only honest numbers are measured ones |
+| optimizer | AdamW, WSD schedule, base LR 2e-4 with compounded per-stage multipliers 3.0/1.7/0.9 | v2/v3 recipe |
+| memory | ~72 GiB was v4's 521M peak at 16,384 B/step; this model's stage-0 is heavier, so plumbing measures before commit | v4 spec §13 |
+
+The run is **one job on the GPU**; nothing else memory-resident runs beside it.
+
+## 4. Metrics, committed before launch
+
+Entity chunking (the user's target):
+
+- **stage-1 name split (paired).** For each of 15 heldout documents (8 KB), ordinary
+  capitalised 9-byte words are replaced one at a time by invented names; the fraction of
+  the token's bytes that contain a stage-1 boundary is measured for word vs name in the
+  identical position. Target: **names split < ordinary words split**, ideally names ~0
+  (one token per entity).
+- **chunk consolidation for invented names** (Q3): a name met repeatedly in one context
+  should cost fewer stage-1 chunks on later mentions. Report `chunks_per_mention` by
+  mention index against a shuffled-position null (consolidation.py's instrument).
+- stage-0 split rate is logged too, but a name can span two stage-0 chunks and still be one
+  stage-1 token — the inner net consumes stage-1, so that is the target level.
+
+Semantics / training health:
+
+- **heldout bpb** on the FineWeb hash-heldout (in-domain) — the main fit metric.
+- **Gutenberg heldout bpb** (cross-domain; also the number comparable in *shape* to
+  v2/v3's 1.37, though not in unit/distribution).
+- **recall margin** at d=500/1000/2000 (fact-correct nats/byte, with control and
+  margin/control reported; this is the audit's corrected instrument).
+- **stage-0 / stage-1 keep** must stay 0.15–0.25.
+- **scale trace** at every boundary every eval; `inner_in`/`inner_out` must not collapse
+  (the whole point of §1.1).
+- **gate means and gate correlations** per loop (R=2 instrument).
+- **samples** at every 10k-step checkpoint, read as samples (not scored).
+
+Decision checkpoints: after the plumbing run (throughput/memory go-no-go) and at 2 / 5 /
+10 B/param (continue to 20 B/param only if bpb and entity metrics are still improving).
+
+## 5. Launch and recovery
+
+- `systemd-run --user` unit with `OOMScoreAdjust=0`, `KillSignal=SIGINT`,
+  `TimeoutStopSec=900`; log to `runs/v5-scratch/train.log`.
+- Checkpoints every 2,000 steps; **rotation**: keep last 2 + every 10,000-step milestone +
+  final. Non-atomic saves: never delete a checkpoint until the newest one loads and its step
+  is ahead; the run aborts rather than saving over a good one.
+- Resume from an explicit verified path (`--resume`), after `tools/collect/check_mount.sh`.
+- Probes every eval (recall) / every 5k steps (entity) are budgeted in the timing; if they
+  cost >5% of wall clock they are cut, not the training.
+
+## 6. Open decisions for review (2026-11-27)
+
+These are the points where the architecture can still change before a step is run; the
+implementation is otherwise ready.
+
+1. **Model size and token budget.** 500.8M at 10 B/param = 5.04 GB = 2.2 tokens/param
+   (GPT-token equivalents); at 20 B/param = 10.08 GB = 4.4 tok/param. v2/v3 trained 75M at
+   4.4 tok/param (20 B/param) and learned syntax. One full pass of FineWeb (45.97 GB) would
+   be 20.4 tok/param at 500M but ~40 days at the measured rate. Alternatives: keep 500M
+   and run 10 B/param first (annealed, ~5–6 days) and extend to 20 B/param if healthy; or
+   a 300M model that gets ~2× more tokens/param for the same wall clock. This is a
+   capability-vs-time decision, not a coding one.
+2. **Stage-1 chunk rate.** Both levels target keep 0.219 (stage-1 token ≈ 21 B). Names
+   (8–10 B) fit easily; multi-word places ("the Free City of Vaelthorn", ~28 B) may not.
+   Option: stage-1 keep 0.10–0.15 (token ≈ 30–45 B) with a separate config knob. Trades
+   entity tokens against inner sequence length (fewer tokens = cheaper loop).
+3. **Loop configuration.** R=2, per-dim gates, fixed per-pass buffer at 0.10, looping the
+   innermost (cheapest) stage. R=4 doubles inner compute; the v4 clone result says it is
+   not free capacity. Confirm R=2 is the version to prove first.
+4. **Dechunk gradient regime.** The implementation uses the reference/v2 STE
+   (forward 1, backward dp), deliberately *not* v5-spec's detach and *not* v3/v4's `w=p`
+   (which split names). This is the entity-preserving choice; if you want a controlled A/B
+   first, it is the 4-arm ablation in v5-audit.md §6A.
+5. **No full skip.** The reference's zero-init residual_proj means the model starts with
+   the main path as the only path. It is a change from v2/v3's `y = d + h`; if optimisation
+   is unstable in plumbing, the fallback is v2/v3's skip (one line, logged as such).
+6. **Attention operator.** Windowed attention for outer/middle, global for inner, as
+   validated in v2/v3. fla linear attention is not implemented; the audit found no code and
+   no measurement for our architecture. Deferred, not rejected.
+7. **Router start.** Keep starts at ~0.004. If plumbing shows the rate loss takes too long
+   to reach 0.22 (or overshoots), the options are a one-batch data-dependent
+   `boundary_offset` init or random q/k init (what v2/v3 effectively had). Cheap to test in
+   the 300-step plumbing run.
+
+## 7. What this run deliberately does not do
+
+- No donor, no tokenizer, no frozen weights (user decision).
+- No fla linear-attention stages: the audit found no code and no measurement for them; the
+  windowed-attention stand-in is the validated operator. Revisit only after a measured A/B.
+- No R=4: v4 measured it clones; R=2 with an unshrinkable per-pass signal is the test.
+- No matched retrofit control: the adoption question was decided, not measured again.

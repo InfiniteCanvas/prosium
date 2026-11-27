@@ -1,6 +1,11 @@
 # prosium v5 — specification
 
-Status: **spec, written while the v4 token twin finishes.** Builds on v4 (v4-spec.md) and
+Status: **SUPERSEDED (user decision, 2026-11-27): the donor-adoption path is abandoned.
+Everything is trained from scratch; do not run this retrofit.** See
+[v5-train-plan.md](v5-train-plan.md) for the run that replaces it. The audit below stays
+because the retrofit's failures are what motivated the from-scratch design.
+
+**spec, written while the v4 token twin finishes.** Builds on v4 (v4-spec.md) and
 its measured findings. Decisions marked **[user]** were taken by the user.
 
 > **AUDIT 2026-11-27 — does NOT check out as written; do not launch.**
