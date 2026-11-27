@@ -112,6 +112,51 @@ Initialisation measured on the real model (not asserted):
 | no loops | 12-block inner net applied R=2 with per-dim gates + fixed per-pass buffer | GLM-5.4 / SenseNova-Loop element; v4 shows a learned inject gets shrunk |
 | 26 inner layers, d=1536, no FFN on lowercase layers | 12 inner blocks with SwiGLU, d=1536 | our scale; every block has two residual adds, reflected in the init scaling |
 
+### 1d. Revision 2 — user direction, 2026-11-27 (pending confirmation)
+
+After the first architecture review the user changed the scale and two design knobs:
+
+- **Smaller model, <100M, like v2/v3, with R=4.** Question: can a model in this size class
+  be smart enough when trained on both corpora? The ~500M v5 above stays as the scaled
+  reference; the run below is the one to execute first.
+- **Stage-1 much coarser** ("let's try coarser"): stage-0 keep stays 0.219 (~4.6 B), stage-1
+  keep goes to **0.125** (N=8), i.e. ~37 bytes per inner token and ~28 inner tokens per
+  1,024 bytes (was ~21 B / 49 tokens). Alternative N=10 (~46 B).
+- **Both corpora:** train on FineWeb-Edu and Gutenberg together (50/50 by bytes to start).
+- **R=4** (was R=2): 8 inner blocks × 4 passes = 32 effective inner layers at the v2/v3-like
+  size. Coarser stage-1 offsets most of the R=4 compute, so total compute stays near v2/v3's
+  measured R=2 run.
+
+Candidate configs, instantiated (same HNetV5 code; positions: 1024 → 224 → 28):
+
+| config | dims (outer/middle/inner) | enc0/enc1/inner/dec | params | est. speed | 3 days of data |
+| --- | --- | --- | --- | --- | --- |
+| **A (v2/v3-like, recommended)** | 256/384/768 | 4/5/8/4 | **74.5M** | ~76 KB/s | ~19.7 GB = ~59 tok/param |
+| F (max under 100M) | 256/448/768 | 4/6/10/4 | 96.0M | ~63 KB/s | ~16.3 GB = ~38 tok/param |
+
+3 days at A is ~260 bytes/param = ~59 tokens/param — 13× v2/v3's 4.4 tok/param, which is
+the "enough data" half of the user's hypothesis. One pass of the 61 GB mixed corpus is
+~820 B/param, so there is room to extend.
+
+**KV cache (answer to the user's question).** v4's approach worked and is the plan: caches
+are created per forward, never stored on a layer, and each loop pass gets its **own** state
+(`retro_incremental.py`; exactness 0.0 / 6.2e-06 / 7.6e-06 vs full forward). v5 decode will
+have three cache families: (1) stage-0 windowed attention at byte resolution, (2) stage-1
+windowed attention at stage-0-chunk resolution, (3) **R=4 separate per-pass cache sets over
+the looped inner blocks**; the inner loop runs only when a stage-1 boundary fires (~once per
+37 B), not per byte. Plus streaming chunker state: last hidden state per stage (router
+cosine), byte→chunk0 and chunk0→chunk1 maps, current chunk vectors for dechunk broadcast.
+Not implemented for `hnet_v5` yet (training does not need it); it will be built and given
+the same incremental-vs-full exactness test before any checkpoint sampling.
+
+**Dechunk regime (answer to point 4).** No — the implemented plan is *not* `w=p` detached.
+The audit showed v2's weight was `p + (1-p).detach()` (forward 1, backward dp), which is
+exactly the reference H-Net's `ste_func`; v2 *did* receive task gradient, and it preserved
+names (1.1% split) where `w=p` split them (v3 49.5%, v4 100%). Detaching `w=p` removes all
+task gradient from the router (there is no differentiable path through `b`), leaving only
+rate/load-balance. The entity-preserving choice, and what `hnet_v5` implements, is the
+reference/v2 STE: forward 1, backward dp.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
