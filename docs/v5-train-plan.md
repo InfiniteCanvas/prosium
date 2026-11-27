@@ -415,6 +415,38 @@ Order of work after the 1 KB run starts (one change per gate, so failures stay a
    option, 16 blocks the larger one.
 
 
+### 1l. Kernel pass and the native-4 KB gate (2026-11-27)
+
+Profiling a 1 KB step (B=32) showed the model is **kernel-count / host bound**, not compute
+bound: across three steps it launched ~14k elementwise kernels, with CUDA time split roughly
+elementwise 21%, `aten::add` 19%, matmul 17%, `copy_` 12%, GatedDeltaNet chunk scan 10%,
+RMSNorm backward 4%, short conv 4%. The GDN kernel itself is not the bottleneck.
+
+Measured changes:
+* **Flex attention for the 4 KB stage-0 window**: 16.2 -> 5.1 ms per attention block
+  (B=4, T=4096, d=256, window 256) and it removes the dense T x T mask allocation. This is
+  mandatory at 4 KB: without it the check was killed by `NV_ERR_NO_MEMORY` (GPU OOM).
+* **Vectorised chunk gather** (`chunk_fast`, advanced indexing instead of a per-batch Python
+  loop): 25.4 -> 1.7 ms fwd+bwd at B=32x1024 and 2.3 -> 1.1 ms at B=4x4096. Output and index
+  map are bit-identical to `hnet2.chunk` on the checked shapes.
+* **Peak memory at 4 KB with flex + batch 4 x accum 8: 18.8 GB**, well inside the 113 GB budget.
+
+Rejected after measurement:
+* A blockwise triangular scan for the smoothing module is 8x faster forward (22.3 -> 2.9 ms
+  fwd+bwd at 224 chunks) and matches the recurrence, but its backward produces **NaN
+  gradients w.r.t. chunk-start probabilities** (p is often exactly 1 on padded/last chunks).
+  The stable Python recurrence is kept; it costs only a few percent of the step.
+* `torch.compile` on the model: the dynamic chunk count hits a `.item()` graph break in
+  `chunk_fast` and triggers recompilation; not adopted without static bucketing.
+* Fused AdamW was already measured slower on this box (330 vs 308 ms for the optimizer step).
+
+**4 KB status**: a 60-step run is numerically stable (loss finite, no NaN) with flex, batch 4
+x accum 8, but the early routing transient lasts longer than at 1 KB (keep still ~0 at step
+50). A 200-step run is checking that it recovers before the 3-day launch is switched to
+native 4 KB; the 1 KB 300-step run (2.406 / 2.485 bpb) remains the fallback. If 4 KB
+recovers, target 10.4 GB at ~40 KB/s (about 3 days, ~79k optimizer steps); otherwise launch
+the validated 1 KB configuration.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
