@@ -440,12 +440,24 @@ Rejected after measurement:
   `chunk_fast` and triggers recompilation; not adopted without static bucketing.
 * Fused AdamW was already measured slower on this box (330 vs 308 ms for the optimizer step).
 
-**4 KB status**: a 60-step run is numerically stable (loss finite, no NaN) with flex, batch 4
-x accum 8, but the early routing transient lasts longer than at 1 KB (keep still ~0 at step
-50). A 200-step run is checking that it recovers before the 3-day launch is switched to
-native 4 KB; the 1 KB 300-step run (2.406 / 2.485 bpb) remains the fallback. If 4 KB
-recovers, target 10.4 GB at ~40 KB/s (about 3 days, ~79k optimizer steps); otherwise launch
-the validated 1 KB configuration.
+**4 KB gate passed.** A 300-step native-4 KB run (`/tmp/v5-4k300`, batch 4 x accum 8,
+flex) recovered from the early transient by ~step 120 and settled:
+
+| step | keep0 / keep1 | heldout bpb FineWeb / Gutenberg |
+| --- | --- | --- |
+| 99 | 0.00 / 1.00 (transient) | 4.484 / 4.568 |
+| 199 | 0.21 / 0.07 | 3.391 / 3.432 |
+| 299 | 0.23 / 0.14 | **2.644 / 2.698** |
+
+Inner tokens at step 299: 114 (target ~112). Stage-1 cos 0.72 +/- 0.67, sv ratio 9.0 (higher
+than 1 KB but not collapsed). Throughput ~41 KB/s. The 4 KB eval is a different context than
+the 1 KB numbers (2.406 / 2.485), so those are not directly comparable.
+
+**Launched 2026-11-27 08:47 CET**: `prosium-v5-gdn4k`, output `runs/v5-gdn-4k`, native
+4,096-byte context, 107.6M params, batch 4 x accum 8 (131,072 B/step), flex attention,
+7:1 inner, target **10.4 GB = 79,345 optimizer steps**, lr 2e-4, 10% warmup, 20% decay,
+eval every 1,000, checkpoint every 5,000. ETA ~3 days at ~40 KB/s. Sampling remains off
+until the GDN/GLA decoder cache exists.
 
 ## 2. Data
 
