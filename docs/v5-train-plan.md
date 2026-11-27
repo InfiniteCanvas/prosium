@@ -202,7 +202,7 @@ RMSNorm backward 8%. Two concrete wins measured on the real model:
 
 | option | result | note |
 | --- | --- | --- |
-| **flex windowed attention** (`HNetV5Config.flex_attention=True`, `attention_flex.py`) | isolated T=1024/w=256 block **13.7 → 5.0 ms** (2.7×); end-to-end **310 → 288 ms/step = 114 KB/s (+7.6 %)**; max logit diff vs base **1.8e-07** | same mask re-expressed: T≤W uses causal SDPA, T>W uses `flex_attention` block mask. Opt-in, off by default until the go/no-go decision. Decode still uses the base cache path |
+| **flex windowed attention** (`HNetV5Config.flex_attention=True`, `attention_flex.py`) | isolated T=1024/w=256 block **13.7 → 5.0 ms** (2.7×); max logit diff vs base **1.8e-07**; end-to-end gain depends on the inner-loop share and must be measured in a fresh calibrated run | same mask re-expressed: T≤W uses causal SDPA, T>W uses `flex_attention` block mask. **Must be enabled from initialisation** — changing kernels mid-run flips the knife-edge stage-1 router. Decode uses the base cache path. Also gated to window>=64 because a 4-token window has no masked blocks and its varying T tripped the compile recompile limit into the slow unfused path |
 | bs64 + flex | **126.7 KB/s (+20 % vs 106)**, 8.7 GB peak | effective batch becomes 65,536 B/step (2× v2/v3); would need LR re-validation |
 | `torch.compile(WindowedAttention)` | 11.0 vs 13.7 ms on the module (1.25×) | whole-model compile is blocked by Python chunk/gather control flow |
 | fused AdamW | **slower** (330 vs 308 ms/step) | do not use |
@@ -210,6 +210,80 @@ RMSNorm backward 8%. Two concrete wins measured on the real model:
 Not attempted: linear-attention (fla) mixers replacing windowed attention; bf16 master
 weights; compiling the whole model. Recommendation: take flex (exact, +7.6 %); consider
 bs64 only with a short LR check because it doubles the effective batch.
+
+### 1h. What the real-corpus validation found (2026-11-27)
+
+The first 300-step runs on the 24 GB mixed corpus (never a tiny smoke corpus — AGENTS.md's
+rule held: a 20 MB smoke run produced a visibly wrong keep=0.00/1.00) exposed three defects
+that the CPU self-test and random-token benchmarks could not see. All three are fixed in
+`hnet_v5.py`; the fixes are **not yet in a training run**.
+
+1. **Stage-1 encoder rank collapse (mean dominance).** After 300 steps the stage-1 encoder
+   output had adjacent-token cosine **0.999993**, singular values **344 vs 1.0**, and
+   mean-vector / token-norm **0.99**: every chunk representation was nearly the same vector.
+   The per-token information was still there (centred cosine 0.31), buried under a shared
+   component that grew with depth (block-by-block cosine 0.45 → 0.78 → 0.93 → 0.97 → 0.98 →
+   0.99 with window 32). Consequences: stage-1 was useless to the looped child, and the
+   stage-1 router cosine spread was 2e-4, so its keep rate was a knife edge (measured
+   0.00 ↔ 1.00, inner tokens 1 ↔ 392).
+   Fixes (all measured):
+   * **stage-1 attention window 4** (config `window_stage1=4`): mixing 250-token sequences
+     globally was the source; a 4-token window keeps the residual stream healthy.
+   * **LayerScale 0.1** on both residual branches (`layer_scale_init=0.1`), so the branches
+     cannot dominate the residual stream.
+   * **running-mean centering** of the stage-1 encoder output before its RMSNorm
+     (`center_stage1=True`): an EMA (0.9) of the batch mean, frozen at eval/decode, removes
+     the shared component (cos 0.99 → 0.31 when measured). Without it the collapse returned.
+   After the three: eval stage-1 cosine 0.53 → -0.03 → 0.04 over 300 steps, sv ratio ~2-8,
+   and 800 steps stay healthy. Stage 0 is untouched (window 256, no centering): it never
+   collapsed (cos 0.26-0.55).
+2. **Router keep rate uncontrolled.** The reference learns `boundary_offset` with the
+   optimizer; at stage 1 that either saturates (linear p clamps when |cos-offset|>1) or, with
+   a small LR, cannot track representation drift (keep 0.125 → 0.00 within 25 steps). Fixes:
+   the offsets are **excluded from the optimizer** and re-quantiled from current
+   representations every **10 steps** (`--recal-every`), which is ~1 % overhead; route on the
+   stage-1 encoder output *after centering*. Measured keep: stage 0 ~0.20-0.24 (target
+   0.219), stage 1 ~0.04-0.15 (target 0.125), inner tokens ~12-43 per 1,024 B (target 28).
+3. **bf16 router cosine.** Under autocast, a 2e-4-wide cosine spread rounds to exactly 1.0
+   and the router loses the signal. `Router` now computes cosine in fp32 and casts the
+   probability back (`cosine_similarity`).
+
+**800-step confirmation (runs/v5-plumbing12).** With window 4 + LayerScale 0.1 + centering +
+recalibration every 10 steps: heldout bpb **2.403 (FineWeb) / 2.438 (Gutenberg)** at step 800
+(26 MB seen, 0.27 B/param), keep **0.21-0.23** stage 0 and **0.09-0.16** stage 1 (targets
+0.219 / 0.125), inner tokens 30-42 per 1,024 B. This is a healthy, decreasing curve.
+
+**Remaining known defects (not yet solved):**
+* Late mean dominance returns: stage-1 centred cosine was -0.17 at step 199 but 0.77 at step
+  799 (sv ratio 14). The EMA centre (0.9) lags a shared component that keeps growing, so the
+  representation is not fully collapsed but is drifting back toward mean dominance.
+* The eval/probe path uses the training-mixed centre buffer on FineWeb-only or
+  Gutenberg-only eval batches. The mean mismatch shifts the stage-1 keep rate on probes
+  (entity probe at step 799 reported 97-100 % splits, inconsistent with the 0.12 training
+  rate), so **entity numbers from these runs are not interpretable yet**. Heldout bpb is
+  unaffected (the decoder is robust to the shift).
+* The router remains knife-edge (a 2e-4 cosine spread); anything that changes numerics
+  mid-run (e.g. enabling flex attention later) flips its decisions.
+
+**Options to fix the remaining collapse properly** (next experiment, not yet run):
+1. **Use the reference mixers.** `fla 0.6.0` is installed (only `mamba_ssm`/`flash_attn`
+   are missing), so stage-0/1 can use fla Mamba-2 / GLA instead of windowed attention. This
+   matches the reference architecture that trains without collapse, and is O(T) rather than
+   O(T·W).
+2. **Causal high-pass centre**: subtract a windowed running mean of the previous W chunk
+   vectors (cumsum in training, ring buffer in decode) instead of a batch EMA centre. It is
+   causal, corpus-independent and tracks per-sequence drift.
+3. **Shallower stage 1** (2-3 blocks instead of 6) plus fixed residual scaling (e.g. 0.25,
+   not learnable) to bound mean growth by construction.
+4. **Learned centre parameter** instead of a running statistic: consistent train/eval/decode,
+   but may track the mean more slowly.
+
+**Throughput (measured, authoritative):** the earlier 106 KB/s figure came from a model whose
+uncalibrated router skipped the looped inner net. With the router at its real keep rate
+(inner net actually runs ~28-40 tokens per 1,024 B), the fixed architecture runs at
+**~55 KB/s** at bs 32 (800-step run: 0.60 s/step incl. evals/probes). A 3-day budget is
+therefore ~**14.3 GB** ≈ **148 B/param** ≈ 33 BPE-token/param at 96M — still 7.5× v2/v3's
+4.4 tok/param. The buffers hold 24 GB, so 4-5 days is possible without rebuilding.
 
 ## 2. Data
 

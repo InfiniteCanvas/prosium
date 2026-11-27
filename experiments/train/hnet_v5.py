@@ -68,7 +68,27 @@ class HNetV5Config:
     # loops at the innermost stage (GLM-5.4 / SenseNova-Loop element)
     inner_loops: int = 2
 
-    window: int = 256
+    window: int = 256            # stage-0 window (local mixing over bytes)
+    # Stage 1's sequence is ~250 tokens, so a 256 window is *global* attention: six blocks
+    # of it average all chunk representations together and collapse them to rank-1 (measured:
+    # cos 0.999993, singular values 344 vs 1 after 300 steps; the router then only sees a
+    # constant and its keep rate becomes 0 or 1). A small window keeps stage-1 mixing local.
+    window_stage1: int = 32
+    # LayerScale on the two residual branches (Touvron et al. / DeepNet residual scaling).
+    # Stage-1's residual stream develops a large shared component and the per-token
+    # variation disappears (measured cos 0.999993, sv ratio 344): six blocks of attention +
+    # FFN with full-strength residual branches smooth the tokens together. A learnable
+    # per-channel scale, initialised small, keeps the branches from dominating the residual
+    # while still allowing the model to grow them. 0.0 disables it (plain reference block).
+    layer_scale_init: float = 0.0
+    # Running-mean centering. Measured on the real corpus: the stage-1 encoder output
+    # develops a huge shared component (mean/token norm 0.99) that hides the per-token
+    # variation (raw adjacent cos 0.99, but 0.31 after subtracting the batch mean). The
+    # shared component changes as the network trains, so the centre is a running mean
+    # buffer updated from training batches and frozen at eval/decode (a running statistic,
+    # like a BatchNorm mean; decode stays exact because the buffer does not change in eval).
+    center_stage1: bool = True
+    center_inner: bool = False
     block_size: int = 1024
 
     # chunking rates. Stage 0 is BPE-matched (4.57 bytes/chunk). Stage 1 is deliberately
@@ -89,6 +109,11 @@ class HNetV5Config:
     # training-speed option: windowed attention via flex_attention block masks (same
     # mask, ~2.7x faster on stage 0). Off by default; validated in attention_flex.py
     flex_attention: bool = False
+    # The router offsets are a controller, not a feature: at stage 1 the hidden states are
+    # so correlated that cos has a tiny spread, and an Adam step at the normal LR moves the
+    # threshold across the whole distribution (measured: keep oscillated 0.00 <-> 1.00).
+    # Give them their own much smaller LR.
+    router_lr_mult: float = 0.02
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -135,17 +160,28 @@ class RMSBlock(nn.Module):
     """Reference `Block`: RMSNorm pre-norm, mixer, RMSNorm pre-norm, SwiGLU MLP, residual."""
 
     def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
-                 flex: bool = False):
+                 flex: bool = False, ls_init: float = 0.0):
         super().__init__()
         self.norm1 = nn.RMSNorm(d_model)
-        cls = FlexWindowedAttention if (flex and FlexWindowedAttention is not None) else WindowedAttention
+        # flex only pays off for genuinely local masks; a 4-token window has almost no
+        # masked-out blocks and its varying T caused torch.compile to hit the recompile
+        # limit and fall back to the unfused path (measured warning). Use it for the
+        # stage-0 window and keep the small-window/global layers on the base module.
+        use_flex = flex and FlexWindowedAttention is not None and window >= 64
+        cls = FlexWindowedAttention if use_flex else WindowedAttention
         self.attn = cls(d_model, _heads(d_model), block_size, window=window)
         self.norm2 = nn.RMSNorm(d_model)
         self.ffn = FFN(d_model, mult)
+        self.ls1 = self.ls2 = None
+        if ls_init > 0:
+            self.ls1 = nn.Parameter(torch.full((d_model,), float(ls_init)))
+            self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
 
     def forward(self, x, cache=None, shared=None):
-        x = x + self.attn(self.norm1(x), cache=cache, shared=shared)
-        x = x + self.ffn(self.norm2(x))
+        a = self.attn(self.norm1(x), cache=cache, shared=shared)
+        x = x + (a * self.ls1 if self.ls1 is not None else a)
+        f = self.ffn(self.norm2(x))
+        x = x + (f * self.ls2 if self.ls2 is not None else f)
         return x
 
 
@@ -178,8 +214,8 @@ class InnerLoopedNet(nn.Module):
         self.d = cfg.d_inner
         self.pad = PadTo(d_parent, self.d)
         self.blocks = nn.ModuleList([
-            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention)
-            for _ in range(cfg.inner_layers)
+            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
+                     ls_init=cfg.layer_scale_init) for _ in range(cfg.inner_layers)
         ])
         self.loop_norm = nn.RMSNorm(self.d)
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
@@ -189,6 +225,10 @@ class InnerLoopedNet(nn.Module):
         # per-dimension gates, zero-init: the stack starts as an identity on the residual
         self.gate = nn.Parameter(torch.zeros(cfg.inner_loops, self.d))
         self.out_norm = nn.RMSNorm(self.d)
+        if cfg.center_inner:
+            self.register_buffer("out_center", torch.zeros(self.d))
+        else:
+            self.out_center = None
 
     def forward(self, z):
         m = self.pad(z)
@@ -198,6 +238,12 @@ class InnerLoopedNet(nn.Module):
             for blk in self.blocks:
                 out = blk(out)
             m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * (out - h_in)
+        if self.out_center is not None:
+            if self.training:
+                with torch.no_grad():
+                    mc = m.detach().float().reshape(-1, m.shape[-1]).mean(0)
+                    self.out_center.mul_(0.9).add_(mc, alpha=0.1)
+            m = m - self.out_center.to(m.dtype)
         return self.out_norm(m)[..., : self.d_parent]
 
 
@@ -207,23 +253,30 @@ class Stage(nn.Module):
     `d_stage`-wide (reference HNet.forward pads at entry, truncates at exit)."""
 
     def __init__(self, cfg: HNetV5Config, d_parent: int, d_stage: int,
-                 n_enc: int, n_dec: int, child: nn.Module):
+                 n_enc: int, n_dec: int, child: nn.Module, window: int,
+                 center: bool = False):
         super().__init__()
         self.d_parent = d_parent
         self.d = d_stage
         self.pad = PadTo(d_parent, d_stage)
         self.enc = nn.ModuleList([
-            RMSBlock(d_stage, cfg.block_size, cfg.window, cfg.ffn_mult,
-                   flex=cfg.flex_attention) for _ in range(n_enc)
+            RMSBlock(d_stage, cfg.block_size, window, cfg.ffn_mult,
+                   flex=cfg.flex_attention, ls_init=cfg.layer_scale_init)
+            for _ in range(n_enc)
         ])
         self.enc_norm = nn.RMSNorm(d_stage)
         self.router = Router(d_stage)
+        if center:
+            self.register_buffer("enc_center", torch.zeros(d_stage))
+        else:
+            self.enc_center = None
         self.child = child
         self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
         nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList([
-            RMSBlock(d_stage, cfg.block_size, cfg.window, cfg.ffn_mult,
-                   flex=cfg.flex_attention) for _ in range(n_dec)
+            RMSBlock(d_stage, cfg.block_size, window, cfg.ffn_mult,
+                   flex=cfg.flex_attention, ls_init=cfg.layer_scale_init)
+            for _ in range(n_dec)
         ])
         self.dec_norm = nn.RMSNorm(d_stage)
         self._last_ios = None
@@ -233,6 +286,14 @@ class Stage(nn.Module):
         h = x
         for blk in self.enc:
             h = blk(h)
+        if self.enc_center is not None:
+            if self.training:
+                with torch.no_grad():
+                    m = h.detach().float().reshape(-1, h.shape[-1]).mean(0)
+                    self.enc_center.mul_(0.9).add_(m, alpha=0.1)
+                h = h - self.enc_center.to(h.dtype)
+            else:
+                h = h - self.enc_center.to(h.dtype)
         h = self.enc_norm(h)
         residual = self.residual_proj(h)
         p, b = self.router(h)
@@ -255,9 +316,11 @@ class HNetV5ByteLM(nn.Module):
         self.cfg = cfg
         inner = InnerLoopedNet(cfg, d_parent=cfg.d_middle)
         stage1 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
-                       n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner)
+                       n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
+                       window=cfg.window_stage1, center=cfg.center_stage1)
         stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
-                       n_enc=cfg.outer_layers, n_dec=cfg.decoder_layers, child=stage1)
+                       n_enc=cfg.outer_layers, n_dec=cfg.decoder_layers, child=stage1,
+                       window=cfg.window, center=False)
         self.tok_emb = nn.Embedding(256, cfg.d_outer)
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
@@ -419,22 +482,9 @@ class HNetV5ByteLM(nn.Module):
 
     # ---- router calibration ---------------------------------------------------
     @torch.no_grad()
-    def calibrate_routers(self, batch_fn, target0: float, target1: float,
-                          n_batches: int = 8):
-        """One-time data-calibrated operating point for the two routers.
-
-        The reference initialises the routers with the *identity* projection and no offset.
-        At init the encoder's adjacent hidden states are correlated (cos > 0), so
-        p = (1-cos)/2 < 0.5 almost everywhere and the achieved keep rate is ~0.004 —
-        roughly 50x below target. The rate loss does move the offset, but only after the
-        LR warmup, which is thousands of steps. Instead we set each `boundary_offset` to
-        the quantile of the observed cosine that yields the target keep rate:
-        b = 1[cos < offset], so offset = quantile(cos, target_keep).
-
-        This keeps the reference's identity q/k while starting at a sane rate. Called by
-        the trainer once, before the optimizer is created (resumes keep the checkpointed
-        offsets). Returns (offset0, offset1).
-        """
+    def _router_offsets(self, batch_fn, target0: float, target1: float, n_batches: int):
+        """Offsets that put each router's hard keep rate at its target on fresh data."""
+        was_training = self.training
         self.eval()
         cos0 = []
         for _ in range(n_batches):
@@ -465,6 +515,10 @@ class HNetV5ByteLM(nn.Module):
             h1 = s1.pad(z)
             for blk in s1.enc:
                 h1 = blk(h1)
+            if s1.enc_center is not None:
+                mc = h1.detach().float().reshape(-1, h1.shape[-1]).mean(0)
+                s1.enc_center.copy_(mc)
+                h1 = h1 - s1.enc_center.to(h1.dtype)
             h1 = s1.enc_norm(h1)
             if h1.shape[1] > 2:
                 q = s1.router.q(h1)
@@ -472,9 +526,51 @@ class HNetV5ByteLM(nn.Module):
                 cos1.append(torch.nn.functional.cosine_similarity(
                     q[:, :-1], k[:, 1:], dim=-1).reshape(-1))
         off1 = torch.quantile(torch.cat(cos1).float(), target1)
-        s1.router.boundary_offset.fill_(off1)
-        self.train()
+        if was_training:
+            self.train()
         return float(off0), float(off1)
+
+    @torch.no_grad()
+    def calibrate_routers(self, batch_fn, target0: float, target1: float,
+                          n_batches: int = 16):
+        """One-time data-calibrated operating point for the two routers.
+
+        The reference initialises the routers with the *identity* projection and no offset.
+        At init the encoder's adjacent hidden states are correlated (cos > 0), so
+        p = (1-cos)/2 < 0.5 almost everywhere and the achieved keep rate is ~0.004 —
+        roughly 50x below target. The rate loss does move the offset, but only after the
+        LR warmup, which is thousands of steps. Instead we set each `boundary_offset` to
+        the quantile of the observed cosine that yields the target keep rate:
+        b = 1[cos < offset], so offset = quantile(cos, target_keep).
+
+        This keeps the reference's identity q/k while starting at a sane rate. Called by
+        the trainer once, before the optimizer is created (resumes keep the checkpointed
+        offsets). Returns (offset0, offset1).
+        """
+        self.eval()
+        off0, off1 = self._router_offsets(batch_fn, target0, target1, n_batches)
+        self.stage0.router.boundary_offset.fill_(off0)
+        self.stage0.child.router.boundary_offset.fill_(off1)
+        self.train()
+        return off0, off1
+
+    @torch.no_grad()
+    def recalibrate_routers(self, batch_fn, target0: float, target1: float,
+                            n_batches: int = 4):
+        """Re-quantile the two router thresholds on current representations.
+
+        The offsets are a rate controller, not a learned feature: an Adam update at the
+        normal LR moved the stage-1 threshold across the whole cosine distribution
+        (measured keep oscillating 0.00 <-> 1.00, and 0.00 steadily once the encoder
+        drifted). Re-measuring the quantile keeps each level at its target rate while
+        costing ~0.3 s per 100 steps. `calibrate_routers` is the same measurement with
+        more batches, used once at init."""
+        self.eval()
+        off0, off1 = self._router_offsets(batch_fn, target0, target1, n_batches)
+        self.stage0.router.boundary_offset.fill_(off0)
+        self.stage0.child.router.boundary_offset.fill_(off1)
+        self.train()
+        return off0, off1
 
     # ---- optimisation ---------------------------------------------------------
     def param_stage(self, name: str) -> int:
@@ -505,12 +601,56 @@ class HNetV5ByteLM(nn.Module):
                 or "loop_pos" in name
             )
             wd = 0.0 if no_decay else weight_decay
+            if "boundary_offset" in name:
+                continue          # rate controller output, recalibrated by the trainer
             key = (round(base_lr * self.lr_multiplier_for(name), 12), wd)
             groups.setdefault(key, []).append(p)
         return [{"params": ps, "lr": lr, "weight_decay": wd} for (lr, wd), ps in groups.items()]
 
     def n_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
+
+    # ---- representation diagnostic --------------------------------------------
+    @torch.no_grad()
+    def representation_stats(self, x) -> dict:
+        """Adjacent-token cosine and singular-value ratio for each stage.
+
+        A healthy stage encoder keeps its per-chunk representations distinguishable: adjacent
+        cos well below 1 and a modest sv1/sv2. Stage-1 global attention collapsed this to
+        cos=0.999993 / sv ratio 344 in the first real validation run, which silently made the
+        router and the looped path useless. The trainer logs this every eval.
+        """
+        was_training = self.training
+        self.eval()
+        F = torch.nn.functional
+        h = self.tok_emb(x)
+        h = self.stage0.pad(h)
+        for blk in self.stage0.enc:
+            h = blk(h)
+        h = self.stage0.enc_norm(h)
+        c0 = F.cosine_similarity(h[:, :-1].float(), h[:, 1:].float(), dim=-1).flatten()
+        p0, b0 = self.stage0.router(h)
+        z, _, _ = chunk(h, b0)
+        s1 = self.stage0.child
+        h1 = s1.pad(z)
+        for blk in s1.enc:
+            h1 = blk(h1)
+        if s1.enc_center is not None:
+            h1 = h1 - s1.enc_center.to(h1.dtype)
+        h1 = s1.enc_norm(h1)
+        out = {"stage0_cos_mean": float(c0.mean()), "stage0_cos_std": float(c0.std()),
+               "stage1_tokens": int(h1.shape[1])}
+        if h1.shape[1] > 2:
+            c1 = F.cosine_similarity(h1[:, :-1].float(), h1[:, 1:].float(), dim=-1).flatten()
+            sv = torch.linalg.svdvals(h1[0].float())
+            out.update(stage1_cos_mean=float(c1.mean()), stage1_cos_std=float(c1.std()),
+                       stage1_sv_ratio=float(sv[0] / sv[1]))
+        else:
+            out.update(stage1_cos_mean=float("nan"), stage1_cos_std=float("nan"),
+                       stage1_sv_ratio=float("nan"))
+        if was_training:
+            self.train()
+        return out
 
     # ---- loop instrument ------------------------------------------------------
     @torch.no_grad()
@@ -539,7 +679,7 @@ def _self_test():
     torch.manual_seed(0)
     cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128, outer_layers=2,
                        middle_layers=2, inner_layers=2, decoder_layers=2,
-                       inner_loops=2, window=32, block_size=64, ffn_mult=2.0,
+                       inner_loops=2, window=32, window_stage1=8, block_size=64, ffn_mult=2.0,
                        stage0_downsample_factor=4.57, stage1_downsample_factor=8.0)
     m = HNetV5ByteLM(cfg).eval()
     idx = torch.randint(0, 256, (2, 64))
@@ -579,7 +719,7 @@ def _self_test():
     # router calibration hits the rate targets from step 0
     m = HNetV5ByteLM(HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
                                   outer_layers=2, middle_layers=2, inner_layers=2,
-                                  decoder_layers=2, inner_loops=2, window=32,
+                                  decoder_layers=2, inner_loops=2, window=32, window_stage1=8,
                                   block_size=128, ffn_mult=2.0))
     torch.manual_seed(1)
     def _batch():

@@ -55,13 +55,19 @@ def build_config(args) -> HNetV5Config:
         cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
                            outer_layers=2, middle_layers=2, inner_layers=2,
                            decoder_layers=2, inner_loops=args.inner_loops,
-                           window=32, block_size=128, ffn_mult=2.0,
+                           window=32, window_stage1=16, block_size=128, ffn_mult=2.0,
+                           layer_scale_init=args.layer_scale_init,
+                           flex_attention=args.flex_attention,
+                      flex_attention=args.flex_attention,
                            stage0_downsample_factor=args.stage0_downsample,
                            stage1_downsample_factor=args.stage1_downsample,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
         cfg = replace(cfg, inner_loops=args.inner_loops,
+                      window_stage1=args.window_stage1,
+                      layer_scale_init=args.layer_scale_init,
+                      flex_attention=args.flex_attention,
                       stage0_downsample_factor=args.stage0_downsample,
                       stage1_downsample_factor=args.stage1_downsample,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
@@ -70,14 +76,16 @@ def build_config(args) -> HNetV5Config:
 
 def aux_loss(model, cfg: HNetV5Config, weights):
     """Load-balancing + rate loss at each router, with that level's own rate target."""
-    aux_w, rate_w = weights
+    aux_w0, aux_w1, rate_w0, rate_w1 = weights
     total = 0.0
     keeps = []
     targets = (cfg.stage0_downsample_factor, cfg.stage1_downsample_factor)
-    for (p, b), n in zip(model.router_ios, targets):
-        total = total + aux_w * load_balancing_loss(p, b, n)
-        total = total + rate_w * chunk_rate_loss(b.float().mean(), 1.0 / n)
-        keeps.append(float(b.float().mean()))
+    aux_ws = (aux_w0, aux_w1)
+    rate_ws = (rate_w0, rate_w1)
+    for i, ((p, b), n) in enumerate(zip(model.router_ios, targets)):
+        total = total + aux_ws[i] * load_balancing_loss(p, b, n)
+        total = total + rate_ws[i] * chunk_rate_loss(b.float().mean(), 1.0 / n)
+        keeps.append(float(b.float().mean().detach()))
     return total, keeps
 
 
@@ -141,6 +149,19 @@ def main():
     ap.add_argument("--warmup-frac", type=float, default=0.05)
     ap.add_argument("--decay-frac", type=float, default=0.20)
     ap.add_argument("--inner-loops", type=int, default=4)
+    ap.add_argument("--window-stage1", type=int, default=32)
+    ap.add_argument("--layer-scale-init", type=float, default=0.0)
+    ap.add_argument("--flex-attention", action="store_true",
+                    help="use flex_attention block masks for windowed attention (must be "
+                         "enabled from initialisation: it changes kernel numerics)")
+    ap.add_argument("--rate-stage0", type=float, default=1.0)
+    ap.add_argument("--rate-stage1", type=float, default=1.0)
+    ap.add_argument("--rate-control-gain", type=float, default=0.2,
+                    help="per-step integral controller gain for each router's keep rate")
+    ap.add_argument("--rate-control-max-step", type=float, default=0.02)
+    ap.add_argument("--rate-deadband", type=float, default=0.03)
+    ap.add_argument("--aux-stage1", type=float, default=None,
+                    help="load-balancing weight at stage 1 (default: config value)")
     ap.add_argument("--stage0-downsample", type=float, default=4.57)
     ap.add_argument("--stage1-downsample", type=float, default=8.0)
     ap.add_argument("--weight-decay", type=float, default=0.1)
@@ -151,6 +172,8 @@ def main():
     ap.add_argument("--sample-prompts", default="The |She said, \"|Vaelthorn the ")
     ap.add_argument("--recall-distances", default="200,500,1000")
     ap.add_argument("--log-every", type=int, default=25)
+    ap.add_argument("--recal-every", type=int, default=100,
+                    help="re-quantile the router thresholds every N steps (rate controller)")
     ap.add_argument("--ckpt-every", type=int, default=5000)
     ap.add_argument("--ckpt-keep", type=int, default=2)
     ap.add_argument("--milestone-every", type=int, default=50000)
@@ -212,12 +235,17 @@ def main():
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
     rng = random.Random(args.seed)
+    targets = (1.0 / cfg.stage0_downsample_factor, 1.0 / cfg.stage1_downsample_factor)
+
+    def _router_batch():
+        return corpus.get_batch(args.batch_size, args.block_size, rng, device)[0]
+
     if not args.resume:
-        off0, off1 = model.calibrate_routers(
-            lambda: corpus.get_batch(args.batch_size, args.block_size, rng, device)[0],
-            1.0 / cfg.stage0_downsample_factor, 1.0 / cfg.stage1_downsample_factor)
-        print(f"router calibration: offsets={off0:.3f}/{off1:.3f}",
-              flush=True)
+        off0, off1 = model.calibrate_routers(_router_batch, *targets, n_batches=16)
+        print(f"router calibration: offsets={off0:.3f}/{off1:.3f}", flush=True)
+    else:
+        off0, off1 = model.recalibrate_routers(_router_batch, *targets, n_batches=8)
+        print(f"router recalibration (resume): offsets={off0:.3f}/{off1:.3f}", flush=True)
     n_params = model.n_params()
     print(f"params={n_params/1e6:.1f}M | stage0 keep 1/{cfg.stage0_downsample_factor} "
           f"stage1 keep 1/{cfg.stage1_downsample_factor} | R={cfg.inner_loops}", flush=True)
@@ -249,7 +277,10 @@ def main():
     signal.signal(signal.SIGTERM, _sig)
 
     warmup = max(10, int(steps * args.warmup_frac))
-    weights = (cfg.aux_loss_weight, cfg.rate_loss_weight)
+    weights = (cfg.aux_loss_weight,
+               cfg.aux_loss_weight if args.aux_stage1 is None else args.aux_stage1,
+               cfg.rate_loss_weight * args.rate_stage0,
+               cfg.rate_loss_weight * args.rate_stage1)
     use_amp = device == "cuda"
     model.train()
     t0 = last = time.time()
@@ -281,14 +312,34 @@ def main():
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         acc_gnorm += float(gn)
         opt.step()
+        # rate controller: the offset is excluded from the optimizer; move it each step by
+        # a bounded integral step toward the level's target keep. Representations drift fast
+        # early in training, and a periodically-refreshed absolute threshold went stale
+        # (measured keep 0.125 -> 0.00 in 25 steps). This tracks the drift continuously.
+        if args.rate_control_gain > 0:
+            with torch.no_grad():
+                for i, (target, router) in enumerate(zip(targets, (
+                        model.stage0.router, model.stage0.child.router))):
+                    keep = float(model.router_ios[i][1].float().mean())
+                    err = target - keep
+                    if abs(err) > args.rate_deadband:
+                        d = max(-args.rate_control_max_step,
+                                min(args.rate_control_max_step,
+                                    args.rate_control_gain * err))
+                        router.boundary_offset.add_(d)
 
         if step % args.log_every == 0:
             dt = max(time.time() - last, 1e-9)
             last = time.time()
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
+            off0 = float(model.stage0.router.boundary_offset)
+            off1 = float(model.stage0.child.router.boundary_offset)
+            n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
             rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
                    "aux": acc_aux, "grad_norm": acc_gnorm / args.grad_accum,
                    "keep0": round(km[0], 3), "keep1": round(km[1], 3),
+                   "off0": round(off0, 3), "off1": round(off1, 3),
+                   "inner_tokens": round(n1, 1),
                    "bytes_per_s": round(bytes_per_step * args.log_every / dt),
                    "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
                    if use_amp else 0.0}
@@ -296,9 +347,13 @@ def main():
             log_f.flush()
             print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
                   f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} "
+                  f"off={off0:.2f}/{off1:.2f} n1={n1:.0f} "
                   f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
                   flush=True)
             pass
+
+        if args.recal_every and (step + 1) % args.recal_every == 0:
+            off0, off1 = model.recalibrate_routers(_router_batch, *targets, n_batches=4)
 
         if (step + 1) % args.eval_every == 0 or stop["flag"]:
             model.eval()
@@ -315,6 +370,7 @@ def main():
             rec["loop"] = model.loop_instrument()
             xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
             rec["scale"] = model.scale_trace(xb)
+            rec["rep"] = model.representation_stats(xb)
             rec["recall"] = recall_probe(
                 model, probe_prose, device,
                 distances=tuple(int(d) for d in args.recall_distances.split(",")))
@@ -332,10 +388,14 @@ def main():
                 model.train()
             gate = rec["loop"]["gate_means"]
             rc = rec["recall"].get("500", {})
+            rp = rec["rep"]
             print(f"  EVAL step {step} bpb fw={rec['heldout_fineweb_bpb']:.4f} "
                   f"gu={rec['heldout_gutenberg_bpb']:.4f} "
                   f"gates={gate} corr={rec['loop']['gate_corr_vs_0']} "
-                  f"recall500={rc.get('margin', float('nan')):.3f}", flush=True)
+                  f"recall500={rc.get('margin', float('nan')):.3f} | "
+                  f"rep s0cos={rp['stage0_cos_mean']:.2f} "
+                  f"s1cos={rp['stage1_cos_mean']:.3f}±{rp['stage1_cos_std']:.3f} "
+                  f"svratio={rp['stage1_sv_ratio']:.1f} n1={rp['stage1_tokens']}", flush=True)
             if "entity" in rec:
                 e = rec["entity"]
                 print(f"  ENTITY n={e['n']} split s0 word={e['word_stage0']:.2f} "
