@@ -65,7 +65,7 @@ class FlexWindowedAttention(WindowedAttention):
                 mask_mod, 1, 1, T, T, device=self.qkv.weight.device)
         return self._bm_cache[key]
 
-    def forward(self, x, attn_bias=None, cache=None, shared=None):
+    def forward(self, x, attn_bias=None, cache=None, shared=None, window_override=None):
         if not _HAVE_FLEX or cache is not None or shared is not None or attn_bias is not None:
             return super().forward(x, attn_bias=attn_bias, cache=cache, shared=shared)
         B, T, C = x.shape

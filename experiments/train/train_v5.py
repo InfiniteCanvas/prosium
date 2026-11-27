@@ -340,6 +340,8 @@ def main():
                    "inner_tokens": round(n1, 1),
                    "bytes_per_s": round(bytes_per_step * args.log_every / dt),
                    "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
+                   if use_amp else 0.0,
+                   "mem_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 1)
                    if use_amp else 0.0}
             log_f.write(json.dumps(rec) + "\n")
             log_f.flush()
