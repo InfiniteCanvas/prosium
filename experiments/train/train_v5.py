@@ -58,7 +58,6 @@ def build_config(args) -> HNetV5Config:
                            window=32, window_stage1=16, block_size=128, ffn_mult=2.0,
                            layer_scale_init=args.layer_scale_init,
                            flex_attention=args.flex_attention,
-                      flex_attention=args.flex_attention,
                            stage0_downsample_factor=args.stage0_downsample,
                            stage1_downsample_factor=args.stage1_downsample,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
@@ -68,6 +67,9 @@ def build_config(args) -> HNetV5Config:
                       window_stage1=args.window_stage1,
                       layer_scale_init=args.layer_scale_init,
                       flex_attention=args.flex_attention,
+                      mixer_kind=args.mixer_kind, mixer_pattern=args.mixer_pattern,
+                      loop_kv_sharing=args.loop_kv_sharing,
+                      loop_local_window=args.loop_local_window,
                       stage0_downsample_factor=args.stage0_downsample,
                       stage1_downsample_factor=args.stage1_downsample,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
@@ -150,6 +152,15 @@ def main():
     ap.add_argument("--decay-frac", type=float, default=0.20)
     ap.add_argument("--inner-loops", type=int, default=4)
     ap.add_argument("--window-stage1", type=int, default=32)
+    ap.add_argument("--mixer-kind", choices=["attn", "gdn", "gla"], default="attn",
+                    help="linear mixer for the hybrid pattern (needs CUDA kernels)")
+    ap.add_argument("--loop-kv-sharing", action="store_true",
+                    help="GLM-5.4 cross-loop KV: pass 0 full K/V, later passes share it "
+                         "plus their own sliding window (loop-local-window)")
+    ap.add_argument("--loop-local-window", type=int, default=8)
+    ap.add_argument("--mixer-pattern", default="A",
+                    help="per-stack mixer cycle: A=full attention, G=linear mixer. "
+                         "e.g. GGGA for 3 linear : 1 full")
     ap.add_argument("--layer-scale-init", type=float, default=0.0)
     ap.add_argument("--flex-attention", action="store_true",
                     help="use flex_attention block masks for windowed attention (must be "
@@ -203,6 +214,8 @@ def main():
         args.cache_dir = None
         args.device = "cpu"
         args.target_bytes = 0
+        args.mixer_kind = "attn"      # fla kernels are CUDA-only
+        args.mixer_pattern = "A"
         args.lr = 2e-5                 # the smoke test checks code paths, not convergence
         args.recall_distances = "20,40"  # tiny model's global attention is capped at 128
         args.samples_every = 10
@@ -282,6 +295,10 @@ def main():
                cfg.rate_loss_weight * args.rate_stage0,
                cfg.rate_loss_weight * args.rate_stage1)
     use_amp = device == "cuda"
+    if not getattr(model, "supports_incremental", True) and args.samples_every:
+        print("samples disabled: hybrid linear mixers have no cached decoder yet",
+              flush=True)
+        args.samples_every = 0
     model.train()
     t0 = last = time.time()
     acc = acc_aux = acc_gnorm = 0.0
@@ -358,24 +375,27 @@ def main():
         if (step + 1) % args.eval_every == 0 or stop["flag"]:
             model.eval()
             rec = {"step": step}
-            rec["heldout_fineweb"] = eval_bpb(model, corpus, "fineweb", device,
-                                              args.eval_batches, args.batch_size,
-                                              args.block_size)
-            rec["heldout_gutenberg"] = eval_bpb(model, corpus, "gutenberg", device,
-                                                args.eval_batches, args.batch_size,
-                                                args.block_size)
-            rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
-            rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
-            model.eval()   # eval_bpb toggles train() at its end; keep the probes in eval
-            rec["loop"] = model.loop_instrument()
-            xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
-            rec["scale"] = model.scale_trace(xb)
-            rec["rep"] = model.representation_stats(xb)
-            rec["recall"] = recall_probe(
-                model, probe_prose, device,
-                distances=tuple(int(d) for d in args.recall_distances.split(",")))
-            if (step + 1) % args.entity_every == 0:
-                rec["entity"] = name_split(model, corpus.probe_docs, device)
+            amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if use_amp \
+                else __import__("contextlib").nullcontext()
+            with amp_ctx:
+                rec["heldout_fineweb"] = eval_bpb(model, corpus, "fineweb", device,
+                                                  args.eval_batches, args.batch_size,
+                                                  args.block_size)
+                rec["heldout_gutenberg"] = eval_bpb(model, corpus, "gutenberg", device,
+                                                    args.eval_batches, args.batch_size,
+                                                    args.block_size)
+                rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
+                rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
+                model.eval()   # eval_bpb toggles train() at its end; keep probes in eval
+                rec["loop"] = model.loop_instrument()
+                xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
+                rec["scale"] = model.scale_trace(xb)
+                rec["rep"] = model.representation_stats(xb)
+                rec["recall"] = recall_probe(
+                    model, probe_prose, device,
+                    distances=tuple(int(d) for d in args.recall_distances.split(",")))
+                if (step + 1) % args.entity_every == 0:
+                    rec["entity"] = name_split(model, corpus.probe_docs, device)
             samples = None
             if args.samples_every and (step + 1) % args.samples_every == 0:
                 model.eval()

@@ -48,6 +48,10 @@ try:
     from attention_flex import FlexWindowedAttention
 except Exception:                      # pragma: no cover
     FlexWindowedAttention = None
+try:
+    from mixers import make_linear_mixer
+except Exception:                      # pragma: no cover
+    make_linear_mixer = None
 from hnet import Router
 from hnet2 import FFN, _heads, chunk, chunk_start_positions
 
@@ -89,6 +93,16 @@ class HNetV5Config:
     # like a BatchNorm mean; decode stays exact because the buffer does not change in eval).
     center_stage1: bool = True
     center_inner: bool = False
+    # Hybrid stack: 'A' = full attention, 'G' = the linear mixer named by mixer_kind.
+    # The reference H-Net interleaves Mamba-2 and attention (m4 / T1m4); with mamba_ssm
+    # unavailable we tested fla's GatedDeltaNet and GLA instead. "GGGA" = 3:1.
+    mixer_kind: str = "attn"          # "attn" | "gdn" | "gla"
+    mixer_pattern: str = "A"
+    # GLM-5.4 loop KV cache: pass 0 computes the full K/V; later passes reuse it as a
+    # globally-shared stream and keep only their own sliding window of K/V. Training uses
+    # the same attention pattern, so decoding is exact.
+    loop_kv_sharing: bool = False
+    loop_local_window: int = 8
     block_size: int = 1024
 
     # chunking rates. Stage 0 is BPE-matched (4.57 bytes/chunk). Stage 1 is deliberately
@@ -134,6 +148,15 @@ class HNetV5Config:
         )
 
 
+def _amp_ctx():
+    """bf16 autocast where available: fla's CUDA kernels require bf16 activations, and the
+    trainer's training forward already runs under autocast, so eval/diagnostics must match."""
+    if torch.cuda.is_available():
+        return torch.autocast("cuda", dtype=torch.bfloat16)
+    from contextlib import nullcontext
+    return nullcontext()
+
+
 def ste_weight(p_sel):
     """Reference `STE` (hnet/models/hnet.py): forward 1.0, backward identity.
 
@@ -160,16 +183,27 @@ class RMSBlock(nn.Module):
     """Reference `Block`: RMSNorm pre-norm, mixer, RMSNorm pre-norm, SwiGLU MLP, residual."""
 
     def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
-                 flex: bool = False, ls_init: float = 0.0):
+                 flex: bool = False, ls_init: float = 0.0, mixer: str = "attn",
+                 layer_idx: int | None = None):
         super().__init__()
         self.norm1 = nn.RMSNorm(d_model)
-        # flex only pays off for genuinely local masks; a 4-token window has almost no
-        # masked-out blocks and its varying T caused torch.compile to hit the recompile
-        # limit and fall back to the unfused path (measured warning). Use it for the
-        # stage-0 window and keep the small-window/global layers on the base module.
-        use_flex = flex and FlexWindowedAttention is not None and window >= 64
-        cls = FlexWindowedAttention if use_flex else WindowedAttention
-        self.attn = cls(d_model, _heads(d_model), block_size, window=window)
+        self.mixer_kind = mixer
+        if mixer != "attn":
+            if make_linear_mixer is None:
+                raise RuntimeError("fla mixers unavailable")
+            self.attn = make_linear_mixer(mixer, d_model, layer_idx=layer_idx)
+        else:
+            # flex only pays off for genuinely local masks; a 4-token window has almost no
+            # masked-out blocks and its varying T caused torch.compile to hit the recompile
+            # limit and fall back to the unfused path (measured warning). Use it for the
+            # stage-0 window and keep the small-window/global layers on the base module.
+            use_flex = flex and FlexWindowedAttention is not None and window >= 64
+            cls = FlexWindowedAttention if use_flex else WindowedAttention
+            # Global layers are position-capped at their trained range; allow a little
+            # headroom so evaluation prompts (e.g. the recall probe's ~1070-byte prompt)
+            # are not rejected by the cap.
+            attn_block = block_size if window > 0 else max(block_size, 2048)
+            self.attn = cls(d_model, _heads(d_model), attn_block, window=window)
         self.norm2 = nn.RMSNorm(d_model)
         self.ffn = FFN(d_model, mult)
         self.ls1 = self.ls2 = None
@@ -177,8 +211,9 @@ class RMSBlock(nn.Module):
             self.ls1 = nn.Parameter(torch.full((d_model,), float(ls_init)))
             self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
 
-    def forward(self, x, cache=None, shared=None):
-        a = self.attn(self.norm1(x), cache=cache, shared=shared)
+    def forward(self, x, cache=None, shared=None, window_override=None):
+        a = self.attn(self.norm1(x), cache=cache, shared=shared,
+                      window_override=window_override)
         x = x + (a * self.ls1 if self.ls1 is not None else a)
         f = self.ffn(self.norm2(x))
         x = x + (f * self.ls2 if self.ls2 is not None else f)
@@ -212,6 +247,8 @@ class InnerLoopedNet(nn.Module):
         super().__init__()
         self.d_parent = d_parent
         self.d = cfg.d_inner
+        self.kv_sharing = cfg.loop_kv_sharing
+        self.local_window = cfg.loop_local_window
         self.pad = PadTo(d_parent, self.d)
         self.blocks = nn.ModuleList([
             RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
@@ -232,11 +269,23 @@ class InnerLoopedNet(nn.Module):
 
     def forward(self, z):
         m = self.pad(z)
+        sharing = self.kv_sharing
+        local_w = self.local_window
+        captured = None
         for r in range(self.gate.shape[0]):
             h_in = self.loop_norm(m) + self.loop_pos[r]
             out = h_in
-            for blk in self.blocks:
-                out = blk(out)
+            win = None if (r == 0 or not sharing) else local_w
+            for i, blk in enumerate(self.blocks):
+                shared = captured[i] if (r > 0 and captured is not None) else None
+                if r == 0 and sharing:
+                    blk.attn._capture = {}
+                out = blk(out, shared=shared, window_override=win)
+            if r == 0 and sharing:
+                captured = [(c["k"], c["v"], c["pos"])
+                            for c in (blk.attn._capture for blk in self.blocks)]
+                for blk in self.blocks:
+                    blk.attn._capture = None
             m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * (out - h_in)
         if self.out_center is not None:
             if self.training:
@@ -259,11 +308,26 @@ class Stage(nn.Module):
         self.d_parent = d_parent
         self.d = d_stage
         self.pad = PadTo(d_parent, d_stage)
-        self.enc = nn.ModuleList([
-            RMSBlock(d_stage, cfg.block_size, window, cfg.ffn_mult,
-                   flex=cfg.flex_attention, ls_init=cfg.layer_scale_init)
-            for _ in range(n_enc)
-        ])
+        pattern = cfg.mixer_pattern or "A"
+        hybrid = any(ch.upper() != "A" for ch in pattern)
+
+        def make_blocks(n: int, base: int) -> list:
+            blocks = []
+            for i in range(n):
+                ch = pattern[(base + i) % len(pattern)]
+                kind = "attn" if ch.upper() == "A" else cfg.mixer_kind
+                # The full-attention layer in a hybrid stack is the *local exactness* layer;
+                # the linear mixers provide the global context. Making it global instead
+                # (window=-1) reproduced the stage-0 mean dominance: measured keep0 collapsed
+                # to 0.001 on the first GDN "GGGA" run. Keep the stage window.
+                win = window
+                blocks.append(RMSBlock(
+                    d_stage, cfg.block_size, win, cfg.ffn_mult,
+                    flex=cfg.flex_attention, ls_init=cfg.layer_scale_init,
+                    mixer=kind, layer_idx=base + i))
+            return blocks
+
+        self.enc = nn.ModuleList(make_blocks(n_enc, 0))
         self.enc_norm = nn.RMSNorm(d_stage)
         self.router = Router(d_stage)
         if center:
@@ -273,11 +337,7 @@ class Stage(nn.Module):
         self.child = child
         self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
         nn.init.zeros_(self.residual_proj.weight)
-        self.dec = nn.ModuleList([
-            RMSBlock(d_stage, cfg.block_size, window, cfg.ffn_mult,
-                   flex=cfg.flex_attention, ls_init=cfg.layer_scale_init)
-            for _ in range(n_dec)
-        ])
+        self.dec = nn.ModuleList(make_blocks(n_dec, n_enc))
         self.dec_norm = nn.RMSNorm(d_stage)
         self._last_ios = None
 
@@ -325,6 +385,9 @@ class HNetV5ByteLM(nn.Module):
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
         self.router_ios = []
+        pattern = cfg.mixer_pattern or "A"
+        self.supports_incremental = (cfg.mixer_kind == "attn"
+                                     or all(ch.upper() == "A" for ch in pattern))
         self._init_weights(cfg)
 
     # ---- init -----------------------------------------------------------------
@@ -332,7 +395,10 @@ class HNetV5ByteLM(nn.Module):
     def _scale_out(block: RMSBlock, n_residuals: int):
         """Reference `_init_weights`: output projections scaled by 1/sqrt(#residual adds)."""
         std = 0.02 / math.sqrt(max(n_residuals, 1))
-        nn.init.normal_(block.attn.proj.weight, mean=0.0, std=std)
+        if hasattr(block.attn, "proj"):
+            nn.init.normal_(block.attn.proj.weight, mean=0.0, std=std)
+        elif hasattr(block.attn, "mixer") and hasattr(block.attn.mixer, "o_proj"):
+            nn.init.normal_(block.attn.mixer.o_proj.weight, mean=0.0, std=std)
         nn.init.normal_(block.ffn.w2.weight, mean=0.0, std=std)
 
     def _init_weights(self, cfg: HNetV5Config):
@@ -340,7 +406,9 @@ class HNetV5ByteLM(nn.Module):
         #    IDENTITY init, and hnet2's second `self.apply(self._init)` used to overwrite it
         #    (so v2/v3 routers actually started random). Here identity is restored below and
         #    nothing re-inits afterwards.
-        for m in self.modules():
+        for name, m in self.named_modules():
+            if ".attn.mixer" in name:
+                continue          # fla mixers ship their own init (A_log, dt_bias, conv)
             if isinstance(m, nn.Linear):
                 nn.init.normal_(m.weight, mean=0.0, std=0.02)
             elif isinstance(m, nn.Embedding):
@@ -489,13 +557,14 @@ class HNetV5ByteLM(nn.Module):
         cos0 = []
         for _ in range(n_batches):
             x = batch_fn()
-            h = self.tok_emb(x)
-            h = self.stage0.pad(h)
-            for blk in self.stage0.enc:
-                h = blk(h)
-            h = self.stage0.enc_norm(h)
-            q = self.stage0.router.q(h)
-            k = self.stage0.router.k(h)
+            with _amp_ctx():
+                h = self.tok_emb(x)
+                h = self.stage0.pad(h)
+                for blk in self.stage0.enc:
+                    h = blk(h)
+                h = self.stage0.enc_norm(h)
+                q = self.stage0.router.q(h)
+                k = self.stage0.router.k(h)
             cos0.append(torch.nn.functional.cosine_similarity(
                 q[:, :-1], k[:, 1:], dim=-1).reshape(-1))
         off0 = torch.quantile(torch.cat(cos0).float(), target0)
@@ -505,16 +574,17 @@ class HNetV5ByteLM(nn.Module):
         cos1 = []
         for _ in range(n_batches):
             x = batch_fn()
-            h = self.tok_emb(x)
-            h = self.stage0.pad(h)
-            for blk in self.stage0.enc:
-                h = blk(h)
-            h = self.stage0.enc_norm(h)
-            p0, b0 = self.stage0.router(h)
-            z, _, _ = chunk(h, b0)
-            h1 = s1.pad(z)
-            for blk in s1.enc:
-                h1 = blk(h1)
+            with _amp_ctx():
+                h = self.tok_emb(x)
+                h = self.stage0.pad(h)
+                for blk in self.stage0.enc:
+                    h = blk(h)
+                h = self.stage0.enc_norm(h)
+                p0, b0 = self.stage0.router(h)
+                z, _, _ = chunk(h, b0)
+                h1 = s1.pad(z)
+                for blk in s1.enc:
+                    h1 = blk(h1)
             if s1.enc_center is not None:
                 mc = h1.detach().float().reshape(-1, h1.shape[-1]).mean(0)
                 s1.enc_center.copy_(mc)
@@ -623,18 +693,20 @@ class HNetV5ByteLM(nn.Module):
         was_training = self.training
         self.eval()
         F = torch.nn.functional
-        h = self.tok_emb(x)
-        h = self.stage0.pad(h)
-        for blk in self.stage0.enc:
-            h = blk(h)
-        h = self.stage0.enc_norm(h)
+        with _amp_ctx():
+            h = self.tok_emb(x)
+            h = self.stage0.pad(h)
+            for blk in self.stage0.enc:
+                h = blk(h)
+            h = self.stage0.enc_norm(h)
         c0 = F.cosine_similarity(h[:, :-1].float(), h[:, 1:].float(), dim=-1).flatten()
-        p0, b0 = self.stage0.router(h)
-        z, _, _ = chunk(h, b0)
-        s1 = self.stage0.child
-        h1 = s1.pad(z)
-        for blk in s1.enc:
-            h1 = blk(h1)
+        with _amp_ctx():
+            p0, b0 = self.stage0.router(h)
+            z, _, _ = chunk(h, b0)
+            s1 = self.stage0.child
+            h1 = s1.pad(z)
+            for blk in s1.enc:
+                h1 = blk(h1)
         if s1.enc_center is not None:
             h1 = h1 - s1.enc_center.to(h1.dtype)
         h1 = s1.enc_norm(h1)

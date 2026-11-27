@@ -285,6 +285,46 @@ uncalibrated router skipped the looped inner net. With the router at its real ke
 therefore ~**14.3 GB** ≈ **148 B/param** ≈ 33 BPE-token/param at 96M — still 7.5× v2/v3's
 4.4 tok/param. The buffers hold 24 GB, so 4-5 days is possible without rebuilding.
 
+### 1i. Hybrid GDN + full attention, and the GLM-5.4 loop KV cache (2026-11-27)
+
+**Hybrid mixers implemented** (`experiments/train/mixers.py`, config `mixer_kind` /
+`mixer_pattern`): `GGGA` = three fla GatedDeltaNet layers per one full-attention layer, in
+both stage encoders/decoders; the inner loop stays all-attention. Measured fwd+bwd at
+B=32: GDN 19.3 / 8.4 / 3.8 ms and GLA 14.8 / 7.6 / ~4 ms at (T,d) =
+(1024,256)/(224,448)/(28,768); our windowed attention is 13.7 / 5.6 / 3.6 ms. fla's
+Mamba-2 is unusable without `mamba_ssm` (falls back to naive PyTorch: 527 ms vs 3.7 ms),
+so GDN/GLA are the practical linear mixers.
+
+300-step real-corpus run (`runs/v5-hybrid-gdn3`, 104.2M params, ~37-44 KB/s):
+* **Heldout bpb 2.704 (FineWeb) / 2.739 (Gutenberg) at step 299** vs 2.98-3.12 for the
+  attention-only stack at the same step count — the hybrid learns faster.
+* Stage-1 representation was healthy at step 99 (centred cosine -0.195, sv ratio 5.1) but
+  **mean dominance returned by step 299** (cos 0.999, sv ratio 38), and the chunk rates
+  still oscillate (keep0 0.11-0.60, keep1 0.01-1.00) even with recalibration every 10 steps.
+  So GDN improves the loss but does not by itself solve the router/representation stability.
+* **A global full-attention layer in stage 0 is wrong**: the first `GGGA` attempt gave the
+  hybrid's attention layers window=-1 and stage-0 keep collapsed to 0.001 (cos 0.99,
+  sv ratio 109); in a hybrid the attention layer must stay local (stage window) and the
+  linear mixers provide the global context.
+* Still to try: GLA instead of GDN, lower LR for the mixer group, stage-0 centering, and a
+  length-matched comparison against the attention-only recipe.
+
+**GLM-5.4 loop KV cache implemented** (`loop_kv_sharing`, `loop_local_window`):
+pass 0 computes the full K/V; later loop passes attend the pass-0 K/V as a globally shared
+stream (causal) plus their own sliding window of K/V. Implemented in both the training
+forward (`InnerLoopedNet`) and `incremental_v5` decode; attention now stores only "own"
+keys so shared keys are never duplicated into the cache.
+* Exactness: incremental vs full forward **4.77e-07** with sharing on (4.17e-07 with it off).
+* Decode cache at 1,024 bytes of context: **23.89M → 7.21M K/V elements (3.3x smaller,
+  95.6 → 28.8 MB fp32)**, decode time unchanged (8.4 vs 8.6 s for 1,024 bytes; dominated
+  by the per-byte stage-0 work).
+* A 300-step training check is running to confirm the sharing pattern does not hurt
+  heldout bpb; the GLM post also describes reusing the first pass' sparse-attention indices,
+  which does not apply to us (we use dense attention; there is no indexer).
+
+**Kernel-level work is deliberately deferred** until the architecture (mixer kind/ratio,
+centering, router control) is settled.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

@@ -42,6 +42,7 @@ class DecodeState:
         self.p1: list[torch.Tensor] = []           # router-1 confidence per stage-1 chunk
         self.b0: list[int] = []                    # boundary decision per byte
         self.b1: list[int] = []                    # boundary decision per stage-0 chunk
+        self.inner_shared: list | None = None      # pass-0 K/V reused by later loop passes
         self.n_bytes_seen = 0
 
     def attn(self, name: str) -> dict:
@@ -117,14 +118,34 @@ def decode_step(model, byte_id: int, state: DecodeState):
             state.n_chunk1 += 1
             state.p1.append(p1t.detach().clone())
 
-            # ---- looped inner net: one new stage-1 token, R passes, per-pass caches
+            # ---- looped inner net: one new stage-1 token, R passes.
+            # GLM-5.4 loop cache: pass 0 keeps the full K/V; later passes reuse it as a
+            # globally shared stream and cache only their own sliding window (local_w+1).
+            sharing = getattr(model.cfg, "loop_kv_sharing", False)
+            local_w = getattr(model.cfg, "loop_local_window", 8)
             m = inner.pad(h1)                            # 768 -> 1536
             for r in range(inner.gate.shape[0]):
                 h_in = inner.loop_norm(m) + inner.loop_pos[r]
                 out = h_in
                 for i, blk in enumerate(inner.blocks):
-                    out = blk(out, cache=state.attn(f"in.r{r}.b{i}"))
+                    if r == 0:
+                        out = blk(out, cache=state.attn(f"in.b{i}"))
+                    elif sharing:
+                        out = blk(out, cache=state.attn(f"in.r{r}.b{i}"),
+                                  shared=state.inner_shared[i],
+                                  window_override=local_w)
+                    else:
+                        out = blk(out, cache=state.attn(f"in.r{r}.b{i}"))
+                if r == 0 and sharing:
+                    state.inner_shared = [
+                        (state.c[f"in.b{i}"]["k"], state.c[f"in.b{i}"]["v"],
+                         state.c[f"in.b{i}"]["pos"])
+                        for i in range(len(inner.blocks))]
                 m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (out - h_in)
+            if sharing:
+                for rr in range(1, inner.gate.shape[0]):
+                    for i in range(len(inner.blocks)):
+                        state.c[f"in.r{rr}.b{i}"]["max_len"] = local_w + 1
             o = inner.out_norm(m)[..., : inner.d_parent]
             state.inner_out.append(o[0, 0].clone())
 

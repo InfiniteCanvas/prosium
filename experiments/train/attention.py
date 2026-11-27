@@ -110,8 +110,14 @@ class WindowedAttention(nn.Module):
         sin = self._sin[pos_offset:need].to(device=q.device, dtype=q.dtype).unsqueeze(0).unsqueeze(0)
         return q * cos + self._rotate_half(q) * sin, k * cos + self._rotate_half(k) * sin
 
-    def forward(self, x, attn_bias=None, cache=None, shared=None):
+    def forward(self, x, attn_bias=None, cache=None, shared=None,
+                window_override=None):
         """Causal self-attention.
+
+        window_override:
+            Optional per-call window. A loop pass can then use a small local window for
+            its own keys while the shared (first-pass) keys stay global — GLM-5.4's
+            "global sharing + independent sliding window" loop cache.
 
         cache:
             Optional dict mutated in place. Keys: "k" [B,H,Tc,hd], "v", "n" (number of
@@ -130,6 +136,7 @@ class WindowedAttention(nn.Module):
         because with two key streams the keys are not contiguous in position.
         """
         B, T, C = x.shape
+        w = self.window if window_override is None else window_override
         q, k, v = self.qkv(x).split(C, dim=2)
         q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
@@ -138,39 +145,54 @@ class WindowedAttention(nn.Module):
         q, k = self._rope(q, k, T, pos_offset)
 
         new_pos = torch.arange(pos_offset, pos_offset + T, device=x.device)
+        n_shared = 0
+        shared_k = shared_v = shared_pos = None
         if shared is not None:
-            sk, sv, spos = shared
-            k = torch.cat([sk, k], dim=2)
-            v = torch.cat([sv, v], dim=2)
-            new_pos = torch.cat([spos.to(new_pos.device), new_pos])
+            shared_k, shared_v, spos = shared
+            n_shared = shared_k.shape[2]
+            shared_pos = spos.to(new_pos.device)
 
+        # "own" keys = this pass's keys plus its own cached past; shared first-pass keys
+        # are kept separate so the loop cache never stores them (GLM-5.4's design: the
+        # shared stream is stored once, an extra pass costs only its own sliding window).
+        own_k, own_v, own_pos = k, v, new_pos
         if cache is not None:
             ck, cv = cache["k"], cache["v"]
             if ck is not None:
-                k = torch.cat([ck, k], dim=2)
-                v = torch.cat([cv, v], dim=2)
-                new_pos = torch.cat([cache["pos"].to(new_pos.device), new_pos])
-            # keep only what the window can still attend to
+                own_k = torch.cat([ck, own_k], dim=2)
+                own_v = torch.cat([cv, own_v], dim=2)
+                own_pos = torch.cat([cache["pos"].to(own_pos.device), own_pos])
             keep = None
-            if self.window is not None and self.window > 0:
-                keep = self.window + 1          # +1 for the current position itself
+            if w is not None and w > 0:
+                keep = w + 1          # +1 for the current position itself
             if cache.get("max_len"):
                 keep = min(keep, cache["max_len"]) if keep else cache["max_len"]
             if self.max_positions is not None:
-                # a global layer must not see more positions than it was trained on
                 keep = min(keep, self.max_positions) if keep else self.max_positions
-            if keep is not None and k.shape[2] > keep:
-                k = k[:, :, -keep:]
-                v = v[:, :, -keep:]
-                new_pos = new_pos[-keep:]
-            cache["k"], cache["v"], cache["n"] = k, v, pos_offset + T
-            cache["pos"] = new_pos
+            if keep is not None and own_k.shape[2] > keep:
+                own_k = own_k[:, :, -keep:]
+                own_v = own_v[:, :, -keep:]
+                own_pos = own_pos[-keep:]
+            cache["k"], cache["v"], cache["n"] = own_k, own_v, pos_offset + T
+            cache["pos"] = own_pos
+
+        if shared_k is not None:
+            k = torch.cat([shared_k, own_k], dim=2)
+            v = torch.cat([shared_v, own_v], dim=2)
+            new_pos = torch.cat([shared_pos, own_pos])
+        else:
+            k, v, new_pos = own_k, own_v, own_pos
 
         Tk = k.shape[2]
         qpos = torch.arange(pos_offset, pos_offset + T, device=x.device)
-        if self.window is not None and self.window > 0:
+        if w is not None and w > 0:
             # a query at absolute position q may attend to keys at absolute position >= q-W
-            allowed = (qpos[:, None] - new_pos[None, :]) <= self.window
+            allowed = (qpos[:, None] - new_pos[None, :]) <= w
+            if n_shared:
+                # GLM-style: shared first-pass keys stay global; only this pass's own
+                # keys are limited to the sliding window.
+                is_own = torch.arange(Tk, device=x.device)[None, :] >= n_shared
+                allowed = allowed | ~is_own
             allowed = allowed & (qpos[:, None] >= new_pos[None, :])       # causal
             mask = torch.zeros(T, Tk, device=x.device, dtype=q.dtype)
             mask.masked_fill_(~allowed, float("-inf"))
@@ -198,8 +220,8 @@ class WindowedAttention(nn.Module):
                 )
         if getattr(self, "_capture", None) is not None:
             # save this pass's own K/V so a later loop can reuse it as shared context
-            self._capture["k"], self._capture["v"] = k, v
-            self._capture["pos"] = new_pos
+            self._capture["k"], self._capture["v"] = own_k, own_v
+            self._capture["pos"] = own_pos
         y = y.transpose(1, 2).contiguous().view(B, T, C)
         return self.proj(y)
 
