@@ -198,7 +198,9 @@ Do not "helpfully" add these:
 - ~~**FineWeb-Edu download.**~~ **Downloaded 2026-11-26** (43.7 GiB, 9.67M docs, for the
   v5 from-scratch scale-up — see `v5-from-scratch-plan.md`). The "not needed below 750M"
   note above still holds for *token-budget* purposes; this pull was for the
-  architecture-vs-adoption experiment at matched 500M.
+  architecture-vs-adoption experiment at matched 500M. **The pull is unfiltered and not
+  typography-normalised** — it is not the `--min-int-score 4` pull the docs describe. Read
+  `docs/v5-audit.md` P6 and `docs/corpus-status.md` before training on it.
 - **Novel texts.** No synthetic stand-ins, no downloading copyrighted works. The pipeline
   exists; the user supplies the files.
 

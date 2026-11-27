@@ -2,6 +2,21 @@
 
 Status: **plan.** Written 2026-11-26 after the v4 control comparison (v4-spec.md §18).
 
+> **AUDIT 2026-11-27 — cannot be started as written.** See [v5-audit.md](v5-audit.md).
+> Blocking findings: (1) "matched 504M" matches the total only — the chunker is **8.27×**
+> bigger (185.2M vs 22.4M) and the inner net **0.64×** (318.6M vs ~499M), so it does not
+> hold the variable it claims, and "identical chunker" is false at size, code, norm and
+> layer type; (2) **10,000 steps is 0.65 B/param, not 10 B/param** (10 B/param at 504M is
+> 153,809 steps at v2/v3's 32,768 B/step), so the 2k/5k/10k early-stop ladder is
+> 0.13/0.32/0.65 B/param and cannot reach the bar; (3) the wall clock assumes a 2.4×
+> kernel gain that exists only for the donor's Qwen kernels, not our architecture
+> (measured 521M rate ⇒ 6.2–6.3 days for 5.04 GB); (4) GainNorm boundaries, fla
+> linear-attention stages, a FineWeb split, cross-corpus eval, in-loop probes and
+> checkpoint rotation **do not exist**; (5) no from-scratch control ⇒ a negative result
+> cannot be attributed to the chunker; (6) the FineWeb pull was unfiltered and
+> un-normalised, contrary to this plan and to commit 8d8df69. Corrections and the
+> design decision points are in §"Audit corrections" at the end.
+
 ## The question
 
 > Is it our model's architecture, or the adoption, that's making this not work?
@@ -30,11 +45,26 @@ experiment.
 | boundary norms | GainNorm at every boundary | **same** |
 | metric | recall margin @ d=500 | **recall margin @ d=500** |
 
+> **Audit 2026-11-27 (P1): "MATCHED" is matched on the total only.** Direct instantiation:
+> the 504M config = **185.2M chunker + 318.6M inner**, while v4's 521.4M = **22.4M chunker
+> + ~499M donor inner**. Chunker ×8.27, inner ×0.64, effective inner compute ×0.51. For an
+> experiment whose suspect is the chunker, that is the wrong variable. "Same GainNorm
+> boundaries" is also not true yet: `hnet2.py` has no GainNorm (only LayerNorm).
+
 **Why matched parameters:** v2/v3 were 75M from scratch. Comparing those to a 521M retrofit
 would let "from scratch works" mean "bigger works" — the confound we are trying to escape.
 The from-scratch model must be the same size as the thing it is explaining.
 
 **Why the same chunker:** it is the suspect. Changing it would answer a different question.
+
+> **Audit 2026-11-27 (P1): this claim is false at size, code and layer type.** v4's
+> chunker is `retro._Stage` at 256/384 with 4/5/4 layers and GainNorm boundaries; the plan's
+> is `hnet2._Stage` at 512/768 with 8/12/8 layers and no GainNorm; and the plan also swaps
+> its windowed attention for fla linear attention (a third change). The intended design is
+> reachable with the chunker held fixed: **256/384/1536, 4/5 enc, inner 18, dec 4 =
+> 500.7M** (chunker 22.7M, inner 477.9M), or both capacities matched at **256/384/768,
+> inner 75 = 520.1M**. At the plan's widths a 500M inner net needs 689.9M total. See
+> v5-audit.md P1.
 
 ## Architecture choice — ours, and the fast kernels change the calculus
 
@@ -85,9 +115,24 @@ At 521M and the v2/v3 from-scratch rate (80 KB/s at 75M, 1/params):
 | 10 B/param | 5.2 GB | 5.2 days | ~2.2 days |
 | 20 B/param | 10.4 GB | 10.5 days | ~4.4 days |
 
+> **Audit 2026-11-27 (P3): both wall-clock columns are wrong.** The only measured 521M
+> run (v4-byte) did **9.21–9.49 KB/s = 1.76 s/step**, so 5.04 GB is **6.2–6.3 days**, not
+> 5.2 — the "pessimistic" column is already faster than measured. The 2.4× column is not
+> implemented or measured for this architecture: `grep -rn "import fla" experiments/` is
+> empty, `attention.py` has only windowed attention, and the 2.4× (1.48→3.50 Ktok/s) is
+> Qwen donor layers on native Triton kernels. Measure s/step and peak memory in the
+> 300-step plumbing run before committing any wall clock.
+
 **Start at 10 B/param.** v2/v3 reached useful behaviour at 20 B/param on 75M; at 521M with
 FineWeb-Edu's quality, 10 B/param is the first checkpoint, not the final one. Measure recall
 at 2k / 5k / 10k steps — if it is clearing the bar early, the run can stop early.
+
+> **Audit 2026-11-27 (P2): 10,000 steps is 0.65 B/param, not 10 B/param.** At v2/v3's
+> 32,768 bytes/step (bs 8 × ga 4 × 1024), 10 B/param at 504M = 5.04 GB = **153,809 steps**.
+> The stated 2k/5k/10k checkpoints are **0.13/0.32/0.65 B/param** — 1/15 of the plan's own
+> budget at 10k — so the early-stopping ladder can never reach its own bar. "10,000 steps"
+> appears to have been inherited from v5-spec's 0.8B adoption run, where it is 16,384
+> B/step. Milestones must be expressed in B/param, not steps.
 
 ## Order of work — one job on the GPU at a time
 
@@ -119,3 +164,34 @@ same 2-stage chunker, same R=2, same per-stage LR multipliers.
 Training budget at the measured v2/v3 rate scaled by 1/params (80 KB/s × 75/504 ≈ 12 KB/s,
 flagged as likely 2–3× pessimistic given the fast kernels): 10 B/param = 5.0 GB → **4.8–11.6
 days**. First recall measurement at 2k steps; early stopping if it clears the bar.
+
+## Audit corrections, 2026-11-27
+
+Full report: [v5-audit.md](v5-audit.md). Verdict: **the plan cannot be started as written.**
+Corrections and decisions required, in order:
+
+1. **Design point.** The 504M config changes the suspect (chunker ×8.27, inner ×0.64) while
+   claiming to hold it fixed. Choose: (i) chunker held at v4 dims/depths + inner 18×1536 =
+   500.7M; (ii) both chunker and inner capacity matched at 256/384/768 + inner 75 =
+   520.1M; or (iii) state explicitly that the experiment is "our whole scaled architecture
+   from scratch", not "the v4 chunker alone".
+2. **Attention type.** Keep windowed attention and implement GainNorm boundaries first
+   (findings §9 says the inner path collapses without them), or implement fla linear
+   attention and measure it — do not change the chunker's layer type while calling it
+   identical.
+3. **Arithmetic.** State bytes/step and the training config; express milestones in B/param;
+   10 B/param at 504M = 5.04 GB = 153,809 steps at 32,768 B/step. Wall clock from the
+   plumbing run, not from 1/params; the honest measured range so far is ~6.2–12.5 days.
+4. **Attribution.** Add a matched from-scratch control with the chunker path ablated (dense
+   byte-level, same params/bytes/steps) and one pre-registered rule relative to it. The
+   twin's +2.13 nats/byte is a pretrained-donor result at 0.011 B/param and is not
+   transposable; the three thresholds in the two v5 docs (≥1.5, ≥1.83, >0.5) must become
+   one.
+5. **Implementation.** GainNorm boundaries, FineWeb split, cross-corpus eval, in-loop
+   recall + name-split probes, checkpoint rotation (6.05 GB/ckpt; the real step count at
+   ckpt-every-2000 is 77 ckpts = 466 GB vs 367 GB free) — none exist.
+6. **Data.** The pull is **unfiltered** (all 14 shards `kept_total == rows`; `int_score`
+   not retained, so it cannot be filtered offline) and **not typography-normalised** (64% of
+   a 20,000-doc sample contain curly quotes; 0.26% non-ASCII chars) while Gutenberg eval is
+   normalised. Decide: keep unfiltered (and correct the docs/commit) or re-pull `>=4`
+   (~6.25 GB, 13.2% of docs); normalise, or measure and state the shift.

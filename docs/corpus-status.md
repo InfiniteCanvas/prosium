@@ -1,6 +1,7 @@
 # Corpus status
 
-Last updated: 2026-11-24, end of the first collection session.
+Last updated: 2026-11-27 (v5 audit corrections to the FineWeb rows — see §"FineWeb-Edu:
+downloaded, with caveats").
 Plan: [data-collection.md](data-collection.md). Numbers here are measured, not estimated;
 anything I could not measure is labelled as such.
 
@@ -19,7 +20,7 @@ Run `tools/collect/check_mount.sh` before any job that writes there — see
 | Dialogue — NPC-Dialogue_v2 | `processed/sft/npc_dialogue_sft.jsonl` | 1,689 convs | 9.3 MB | SFT only |
 | Dialogue — multi-character | `processed/sft/multi_character_dialogue_sft.jsonl` | 13,874 convs | 28.7 MB | SFT only |
 | Novels | `private/novels/in/` | 0 | — | **waiting on you** |
-| **FineWeb-Edu 10BT** | `data/processed/fineweb_edu.jsonl` | **downloaded 2026-11-26** — 9.67M docs, 45.97 GB of text bytes (43.7 GiB jsonl), 0.05% exact dups, 0 bad lines. For the v5 from-scratch scale-up; Gutenberg stays as eval. |
+| **FineWeb-Edu 10BT** | `data/processed/fineweb_edu.jsonl` | **downloaded 2026-11-26** — 9.67M docs, 45.97 GB of text bytes (43.7 GiB jsonl), 0 bad lines. **Not** the documented filtered pull: all 14 shards kept 100% of rows and `int_score` was not retained (see below). **Not** typography-normalised. For the v5 from-scratch scale-up; Gutenberg stays as eval |
 
 Gutenberg characters: 14,870,785,340 raw → 14,860,438,953 after cleaning (0.07% removed),
 → 14,860,483,965 after normalisation.
@@ -72,7 +73,7 @@ Raw distribution on a 300-doc sample, before normalisation:
 
 Non-ASCII was ~0.115% of characters overall.
 
-## FineWeb-Edu: sized, not downloaded
+## FineWeb-Edu: downloaded (10BT), with caveats
 
 The full `data/` repo is 6.19 TB (~1.3T tokens) — the TBs are the whole corpus, which we
 never need. The `sample/` splits are the usable ones and are *not* named after their disk
@@ -101,6 +102,24 @@ How to take it without ever holding a shard whole:
 Streaming is what makes this cheap: a 726k-doc shard is read row-group by row-group over
 ranged HTTP, so 8B tokens costs ~7 GB of transfer and O(5 MB) of memory. `--max-tokens`
 stops mid-shard, and reruns resume by id.
+
+### What was actually pulled — audit 2026-11-27
+
+- The command above was **not** the one that ran. `runs/fineweb_pull.log` shows
+  `kept_total == rows` for every shard (726,000/726,000 … 182,101/182,101), and the jsonl
+  records carry only `{id, text}`. The corpus is the **unfiltered** 10BT (9.97B GPT-2
+  tokens) and `int_score` was not retained, so it cannot be filtered offline. Commit
+  8d8df69's "Pulled with the fixed score filter" is false.
+- Measured `int_score` on the source parquet: 3 for 86.8% of docs, 4 for 13.1%, 5 for
+  0.07%. `>=4` would keep 13.2% of docs / 13.6% of tokens ≈ **6.25 GB, not 46 GB** — so
+  "46 GB" and "filtered by int_score" are mutually exclusive.
+- **Typography was not normalised.** In a 20,000-doc sample, 12,735 docs (64%) contain
+  curly quotes/dashes and 0.26% of characters are non-ASCII, while the Gutenberg eval is
+  ASCII-normalised. AGENTS.md requires `tools/collect/normalise.py` for a new corpus;
+  normalise before training or measure and state the distribution shift.
+- **Dedup arithmetic is inconsistent.** "0.05% exact dups (~44.1 GB unique)" in commit
+  8d8df69: 0.05% of 9.672M docs × 4,753 B ≈ 23 MB, so unique is ≈45.95 GB; 44.1 GB would
+  imply ~1.87 GB (4.07%) of duplicated bytes.
 
 ## The dialogue sets (§4 — SFT only, never pretrain)
 

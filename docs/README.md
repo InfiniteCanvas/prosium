@@ -7,3 +7,6 @@
 - `base-model.md` — provisional base spec.
 - `architecture-sweep.md` — the three gating experiments + kill criteria.
 - `eval.md` — judge-free prose metrics and the diversity safeguard.
+- `v5-audit.md` — audit of the v5 specs and from-scratch plan (2026-11-27). **Neither
+  checks out as written; read this before launching anything v5.** Raw sub-audit reports
+  are in `runs/audit/` (gitignored).

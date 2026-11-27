@@ -33,6 +33,14 @@
 <header>
   <h1>prosium v5 — byte-level 2-stage H-Net · looped pretrained inner net</h1>
   <div class="sub">donor: Qwen3.5-0.8B text layers (LLLF ×6) · byte-first · dechunk weight detached from the task gradient · trained from scratch on FineWeb-Edu</div>
+  <div style="margin-top:10px;padding:10px 12px;border:1px solid #f85149;border-radius:8px;background:#2d1214;color:#ffb3b3;font-size:12.5px;max-width:1000px">
+    <b>AUDIT 2026-11-27 — this diagram describes no experiment that exists.</b>
+    It mixes the v5-spec retrofit (Qwen3.5-0.8B <i>pretrained</i> inner net, Gutenberg, 10k
+    steps) with the from-scratch plan (random init, FineWeb-Edu, 8+12 windowed layers), and
+    its layer widths/depths match neither. Do not treat it as a specification; see
+    <code>docs/v5-audit.md</code> §1 and the revised status banners on
+    <code>docs/v5-spec.md</code> and <code>docs/v5-from-scratch-plan.md</code>.
+  </div>
 </header>
 <main>
   <svg id="d" viewBox="0 0 1200 760" width="100%"></svg>

@@ -385,6 +385,13 @@ At the spec configuration (R=4 over 4 periods, `loop=[8,24)`, 16,384 tokens/step
 | **byte-first** | **4.7 s** (1.18 s × 4 accum) | 72 GiB | 25 GiB | **2.6 h** |
 | **token twin** | **23.6 s** | 72 GiB | **83 GiB** | **13 h** |
 
+> **Correction, 2026-11-27.** The 4.7 s/step row is not the cost the v4-byte run actually
+> paid. `runs/v4-byte/log.jsonl` measures 9.21–9.49 KB/s at 16,384 B/step = **1.76 s/step**
+> (2,000 steps in 59.7 min, config mtime 00:40:11 → last ckpt 01:39:54). The 4.7 s figure
+> is 2.7× stale, it propagated into v5-spec's 9–13 h estimate, and it should not be used
+> for budgeting. The twin's 23.6 s is ~19% above its measured 19.9 s/step — closer, but
+> also not the run. See [v5-audit.md](v5-audit.md) S4.
+
 Smaller micro-batches fit in memory (bs1×ga16 → 31 GiB host) but do not help: ~22 s/step is
 compute, not memory. With only 2 looped periods the twin is still 16 s — the loop is most
 of the cost.
@@ -513,6 +520,15 @@ Across 1,024 dimensions the four gate vectors are 97.4% correlated. The symmetry
 distinct. And the model then **shrank `inject` from RMS 0.02 to 0.0017** — it actively
 suppressed the only thing that told the passes apart.
 
+> **Correction, 2026-11-27.** This is a units error and the direction is reversed. The
+> formula gives elementwise RMS 6.25e-4 at d=1024 (per-row L2 0.02). The checkpoints measure
+> elementwise **1.445e-3 at step 500** and **1.743e-3 at step 2,000** — it **grew 2.8×**.
+> "0.02 → 0.0017" compares the intended per-row 0.02 with the measured elementwise 0.0017.
+> The passes were clones because the perturbation was ~0.1% of `m` (1.4e-3 vs
+> `after_entry` 1.27–1.96), not because it was learned down. This matters because
+> v5-spec's loop-position embedding is motivated by this sentence. See
+> [v5-audit.md](v5-audit.md) S1.
+
 **So at this scale, R=4 is not earning its compute.** It is paying 4× the looped layer cost
 to apply one gate four times. GLM-5.4's "first pass writes conservatively, second opens up"
 did not emerge, and the measurement says why: nothing in the architecture *forces* the
@@ -581,8 +597,9 @@ Two conclusions:
 **Honest status:** the byte arm has demonstrated the *plumbing* (routers hold, scales in
 contract, donor stable, loss falls) and has demonstrated that **R=4 is not earning its
 compute at this budget**. It has not demonstrated recall, and at 2,000 steps it could not
-have. The next byte run should be **R=2 and ≥10,000 steps**, which is ~13 h at the measured
-4.7 s/step.
+have. The next byte run should be **R=2 and ≥10,000 steps**, which is **~4.9 h at the
+measured 1.76 s/step** (R=2 ≈ 3 h) — corrected 2026-11-27; the "13 h at 4.7 s/step" this
+line carried was based on the stale figure in §13.
 
 ---
 
@@ -667,6 +684,17 @@ The v2 behaviour was produced by the router being forced to act **only through s
 The principled version: keep `w = p` in the forward pass but **detach it from the task
 gradient**, so forward and backward agree (the bug stays fixed) *and* the router is shaped
 only by selection pressure plus the rate loss.
+
+> **Correction, 2026-11-27 — the premise of the paragraph above is wrong.** v2's weight was
+> `p + (1-p).detach()`: forward **1.0**, backward **dp**. So v2 *did* receive task gradient
+> through the dechunk weight (inconsistently with its forward); it was not "selection only".
+> And there is no task gradient through the selection `b` — `b` is used only as bool/long
+> indices, and the straight-through `b = b_hard + (p-p.detach())` is consumed only by the
+> aux losses. Detaching `w` therefore removes **all** task gradient to the router (measured:
+> `w=p` → router grads 0.0041/0.00038/0.00033; `w=p.detach()` → None), leaving it shaped by
+> the rate/load-balance losses alone. That is a third regime, neither v2's nor v4's; v5-spec
+> was built on this error. See [v5-audit.md](v5-audit.md) S2 and §6A (the 2×2 that tests the
+> forward-weight and gradient-path effects separately).
 
 I proposed exactly this once, then **retracted it** on the grounds that it "assumed v2's
 rate was the target". That retraction was itself wrong: the target was never v2's *rate*,
