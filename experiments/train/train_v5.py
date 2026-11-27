@@ -53,7 +53,7 @@ def lr_at(step: int, total: int, warmup: int, decay_frac: float) -> float:
 def build_config(args) -> HNetV5Config:
     if args.arch == "tiny":
         cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
-                           outer_layers=2, middle_layers=2, inner_layers=2,
+                           outer_layers=2, middle_layers=2,
                            decoder_layers=2, inner_loops=args.inner_loops,
                            window=32, window_stage1=16, block_size=128, ffn_mult=2.0,
                            layer_scale_init=args.layer_scale_init,
@@ -62,6 +62,8 @@ def build_config(args) -> HNetV5Config:
                            stage1_downsample_factor=args.stage1_downsample,
                            ratio_loss_weight=args.ratio_loss_weight,
                            residual_fp32=args.residual_fp32,
+                           inner_pattern=args.inner_pattern,
+                           inner_layers=args.inner_layers or 2,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
@@ -70,6 +72,8 @@ def build_config(args) -> HNetV5Config:
                       layer_scale_init=args.layer_scale_init,
                       flex_attention=args.flex_attention,
                       mixer_kind=args.mixer_kind, mixer_pattern=args.mixer_pattern,
+                      inner_pattern=args.inner_pattern,
+                      **(dict(inner_layers=args.inner_layers) if args.inner_layers else {}),
                       loop_kv_sharing=args.loop_kv_sharing,
                       loop_local_window=args.loop_local_window,
                       stage0_downsample_factor=args.stage0_downsample,
@@ -166,6 +170,11 @@ def main():
                     help="per-stack mixer cycle: A=full attention, G=linear mixer. "
                          "e.g. GGGA for 3 linear : 1 full")
     ap.add_argument("--layer-scale-init", type=float, default=0.0)
+    ap.add_argument("--inner-pattern", default="A",
+                    help="inner-loop mixer cycle; GGGGGGGA = 7 linear : 1 full attention. "
+                         "Use an inner depth that is a multiple of 8 for exact 7:1")
+    ap.add_argument("--inner-layers", type=int, default=None,
+                    help="override the inner-loop depth (default: config, 10)")
     ap.add_argument("--flex-attention", action="store_true",
                     help="use flex_attention block masks for windowed attention (must be "
                          "enabled from initialisation: it changes kernel numerics)")

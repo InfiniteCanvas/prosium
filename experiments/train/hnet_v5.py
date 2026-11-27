@@ -98,6 +98,11 @@ class HNetV5Config:
     # unavailable we tested fla's GatedDeltaNet and GLA instead. "GGGA" = 3:1.
     mixer_kind: str = "attn"          # "attn" | "gdn" | "gla"
     mixer_pattern: str = "A"
+    # Inner-loop mixer cycle. The user's choice is 7 linear : 1 full attention, i.e.
+    # "GGGGGGGA" (8-block cycle). The single attention layer stays GLOBAL (the exact
+    # long-range path); the seven linear mixers provide the rest at linear cost. Use an
+    # inner depth that is a multiple of 8 for the exact 7:1 ratio (8 blocks = 7 G + 1 A).
+    inner_pattern: str = "A"
     # GLM-5.4 loop KV cache: pass 0 computes the full K/V; later passes reuse it as a
     # globally-shared stream and keep only their own sliding window of K/V. Training uses
     # the same attention pattern, so decoding is exact.
@@ -299,6 +304,13 @@ class PadTo(nn.Module):
         return torch.cat([x, self.pad.expand(*x.shape[:-1], self.delta)], dim=-1)
 
 
+def inner_block_kinds(pattern: str, linear_kind: str, n: int) -> list[str]:
+    """Expand an inner mixer cycle ("GGGGGGGA") to n block kinds."""
+    pattern = pattern or "A"
+    return ["attn" if pattern[i % len(pattern)].upper() == "A" else linear_kind
+            for i in range(n)]
+
+
 class InnerLoopedNet(nn.Module):
     """Innermost stage: shared blocks applied R times, gated, then RMSNorm + truncation."""
 
@@ -309,11 +321,16 @@ class InnerLoopedNet(nn.Module):
         self.kv_sharing = cfg.loop_kv_sharing
         self.local_window = cfg.loop_local_window
         self.pad = PadTo(d_parent, self.d)
-        self.blocks = nn.ModuleList([
-            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
-                     ls_init=cfg.layer_scale_init, residual_fp32=cfg.residual_fp32)
-            for _ in range(cfg.inner_layers)
-        ])
+        pattern = cfg.inner_pattern or "A"
+        kinds = inner_block_kinds(pattern, cfg.mixer_kind, cfg.inner_layers)
+        self.is_attn = [k == "attn" for k in kinds]
+        blocks = [RMSBlock(
+            self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
+            ls_init=cfg.layer_scale_init, mixer=k, layer_idx=i,
+            residual_fp32=cfg.residual_fp32)
+            for i, k in enumerate(kinds)]
+        self.blocks = nn.ModuleList(blocks)
+        self.inner_pattern = pattern
         self.loop_norm = nn.RMSNorm(self.d)
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
         gen = torch.Generator().manual_seed(20261127)
@@ -329,23 +346,30 @@ class InnerLoopedNet(nn.Module):
 
     def forward(self, z):
         m = self.pad(z)
-        sharing = self.kv_sharing
+        # GLM-style loop KV sharing only applies to the full-attention blocks; linear
+        # mixers have no K/V to share (they keep a constant recurrent state in the decoder).
+        sharing = self.kv_sharing and any(self.is_attn)
         local_w = self.local_window
         captured = None
         for r in range(self.gate.shape[0]):
             h_in = self.loop_norm(m) + self.loop_pos[r]
             out = h_in
-            win = None if (r == 0 or not sharing) else local_w
             for i, blk in enumerate(self.blocks):
-                shared = captured[i] if (r > 0 and captured is not None) else None
-                if r == 0 and sharing:
+                is_attn = self.is_attn[i]
+                shared = captured[i] if (r > 0 and captured is not None and is_attn) else None
+                win = None if (r == 0 or not sharing or not is_attn) else local_w
+                if r == 0 and sharing and is_attn:
                     blk.attn._capture = {}
                 out = blk(out, shared=shared, window_override=win)
             if r == 0 and sharing:
-                captured = [(c["k"], c["v"], c["pos"])
-                            for c in (blk.attn._capture for blk in self.blocks)]
-                for blk in self.blocks:
-                    blk.attn._capture = None
+                captured = []
+                for i, blk in enumerate(self.blocks):
+                    if self.is_attn[i]:
+                        c = blk.attn._capture
+                        captured.append((c["k"], c["v"], c["pos"]))
+                        blk.attn._capture = None
+                    else:
+                        captured.append(None)
             m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * (out - h_in)
         if self.out_center is not None:
             if self.training:
@@ -448,8 +472,10 @@ class HNetV5ByteLM(nn.Module):
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
         self.router_ios = []
         pattern = cfg.mixer_pattern or "A"
-        self.supports_incremental = (cfg.mixer_kind == "attn"
-                                     or all(ch.upper() == "A" for ch in pattern))
+        inner_pattern = cfg.inner_pattern or "A"
+        self.supports_incremental = ((cfg.mixer_kind == "attn"
+                                      or all(ch.upper() == "A" for ch in pattern))
+                                     and all(ch.upper() == "A" for ch in inner_pattern))
         self._init_weights(cfg)
 
     # ---- init -----------------------------------------------------------------
@@ -783,6 +809,12 @@ def _self_test():
     b_bad = torch.ones(1, 100)
     assert float(load_balancing_loss(p_bad, b_bad, N)) > 2.0, "ratio loss must rise at F=G=1"
     print("router: fixed cos<0 threshold; smoothing EMA and ratio loss verified")
+
+    # 7:1 inner cycle builds the right mixer types (8 blocks = 7 linear + 1 attention)
+    kinds = inner_block_kinds("GGGGGGGA", "gdn", 8)
+    assert kinds == ["gdn"] * 7 + ["attn"], kinds
+    kinds16 = inner_block_kinds("GGGGGGGA", "gdn", 16)
+    assert kinds16 == ["gdn"] * 7 + ["attn"] + ["gdn"] * 7 + ["attn"], kinds16
 
     # the confirmed small config instantiates and keeps the init contract
     m = HNetV5ByteLM(HNetV5Config.small())

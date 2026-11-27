@@ -379,28 +379,33 @@ B=32x1,024, 10% warmup; new recipe):
 20% decay, GDN GGGA, stage-1 window 4, LayerScale 0.1, ratio loss 0.03. ETA ~3.0 days at
 ~47 KB/s. Sampling is off because the GDN decoder cache does not exist yet (next phase).
 Watch with `tail -f runs/v5-gdn-ggga/train.log`; the unit stops with SIGINT and writes a
-checkpoint.
+checkpoint. (This 1 KB launch was stopped at step 68 on 2026-11-27 07:07: the user
+corrected the order — the inner 7:1 architecture lands before the long run.)
 
 ### 1k. Next phase: inner 7:1 hybrid, decoder cache, and context scaling (agreed 2026-11-27)
 
 Order of work after the 1 KB run starts (one change per gate, so failures stay attributable):
 
-1. **Inner loop 7 linear : 1 full attention.** Replace the all-attention inner mixer with a
-   `GGGGGGGA` cycle (7 GDN/GLA layers + 1 global full-attention layer per 8 blocks). The
-   single attention layer preserves an exact long-range path; the 7 linear layers provide
-   global mixing at linear cost. Inner depth: 8 blocks gives exactly 7:1 (~91M params);
-   16 blocks gives exactly 14:2 (~144M). Decide after a 1 KB quality comparison against
-   the running run. The loop stays at the **entity level (~37 B/token)**; no third stage in
-   this phase.
+1. **Inner loop 7 linear : 1 full attention — implemented.** The inner mixer is now a
+   `GGGGGGGA` cycle: 7 GDN layers + 1 **global** full-attention layer per 8 blocks, built via
+   `HNetV5Config.inner_pattern` / `--inner-pattern`. The single attention layer preserves an
+   exact long-range path; the 7 linear layers provide global mixing at linear cost. Measured
+   params: **8 inner blocks = 107.6M** (exact 7:1, within the 80-150M budget); 16 blocks =
+   177.5M, which exceeds the budget, so 8 is the depth. The loop stays at the **entity level
+   (~37 B/token)**; no third stage in this phase. Self-test covers the cycle expansion.
 2. **Decoder cache for hybrid mixers** (required before any long-context decode/sampling):
    per-layer conv state + recurrent state for GDN/GLA, per-pass caches inside the loop,
    existing attention KV for the one full-attention layer, and window-only KV storage for
    local attention layers at long context. Gate: incremental vs full-forward max abs diff
    <= 1e-5, then re-enable samples and benchmark decode at 1 KB / 4 KB.
-3. **Native context scaling to 4 KB / 8 KB**: length-curriculum training (mostly 1-2 KB,
-   final 10-20% at target length) with the inner 7:1 hybrid; measure heldout bpb and
-   throughput at each length and recall probes at 1K/4K/8K. RoPE base/YaRN only if heldout
-   bpb degrades beyond the trained length.
+3. **Native context scaling to 4 KB (under test) / 8 KB**: the 7:1 inner keeps only one
+   global-attention layer per 8 blocks, so 4 KB costs ~16x on 1/8 of the inner blocks rather
+   than ~16x on all of them. A 300-step native-4KB check started 2026-11-27 07:16
+   (`prosium-v5-check4k`, `block=4096`, `batch=8 x grad_accum=4` = the same 131,072
+   bytes/step and 32 effective sequences as the 1 KB checks, evaluated at 4 KB). If its
+   heldout bpb and keep rates are healthy, the long run moves to native 4 KB. Length
+   curricula, RoPE base/YaRN, and recall probes at 2K/4K are only added if the first 4 KB
+   result is ambiguous. 8 KB is the next gate (one attention layer at ~224 inner tokens).
 4. **If 16-32 KB is still wanted**: add a coarse **memory** stage above the entity-level
    inner net (summary tokens + cross-attention), rather than moving the loop to ~292 B
    tokens and losing entity resolution. At a fixed bytes/step budget the stage-0/1 compute
