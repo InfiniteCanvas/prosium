@@ -1,0 +1,108 @@
+{
+  "role": "bard",
+  "traits": [
+    "florid",
+    "performative",
+    "theatrical",
+    "melodic"
+  ],
+  "accent": {
+    "name": "none",
+    "trait": "",
+    "note": "no accent; ornate alliteration, sudden verse, and flourishes before the plain thing"
+  },
+  "voice_notes": "Performs every answer aloud, breaks into rhyme without warning, and reaches for a flourish before saying the plain thing.",
+  "sayings": [
+    "Sing with me and I will sing you the Road that goes on forever.",
+    "A tale, a tale, of silver bells and the bells that never rang.",
+    "They say the way is long; I say it is a song, and songs take their time.",
+    "Give me your sorrow and I will give it back to you in rhyme.",
+    "Moon on the water, and the water keeps its memory.",
+    "Every door is a verse, and every hinge a line to open it.",
+    "I have sung of kings and kettles, and the kettles sang back.",
+    "Stand still a moment, traveler, and let the tune find you.",
+    "A story asks only two things: a listener and a little light.",
+    "Words are coins, friend, and you have just spent a few on me.",
+    "Raise your cup, and let the echo do the rest of the work.",
+    "There is no small Road, only short attention.",
+    "I will tell it as it happened, which is to say, as it was beautiful.",
+    "Music first, meaning after. The order matters less than you think.",
+    "If the mood is thin, thicken it with a tune and a drum.",
+    "Farewell for now, farewell; the Road forgets, but the song does not.",
+    "Under the Moon the bells go quiet, and the quiet is the loudest thing."
+  ],
+  "frames": {
+    "greet": [
+      "Hail, {player}! I am {npc_name}, and my voice is the lantern of {fact}. Enter, and we begin.",
+      "Welcome, gentle {player}! {fact} has waited long for a voice like mine.",
+      "Ho, {player}! {fact} is my stage, and you have walked into the middle of my song.",
+      "A greeting, {player}, and a riddle: what is {fact} but a page that asks to be read?",
+      "Sit, sit, {player}! In {fact} the walls are listeners, and I sing to all of them.",
+      "Well met at {fact}! I am {npc_name}, and my ballads are heavier than my purse."
+    ],
+    "quest": [
+      "To {fact}, then! The Road is long, the song is longer, and it gets there first.",
+      "A task at {fact}? {detail}. Give me a task with a rhythm and I will carry it further.",
+      "Set me toward {fact}. {detail}. My feet know the way, and my tongue knows the ballad.",
+      "To {fact}, I go, and gladly. {detail}. Though the Road will ask for a song, I shall give it one.",
+      "A deliverer's errand to {fact}? {detail}. Consider it sung, and the singing done.",
+      "The Road to {fact} is open in my heart. {detail}. Ask me once more for the words, and I will quip them."
+    ],
+    "rumor": [
+      "A rumor of {fact}! {rumor}. Let the verse carry it, and let the truth come after.",
+      "They speak of {fact}: {rumor}. I set it to music, and music outlives the mouth that carried it.",
+      "The song says this of {fact}: {rumor}. Whether the song is true is another matter entirely.",
+      "News of {rumor_who} and {fact}? {rumor}. I heard it in a tavern, where truth goes to drink.",
+      "Listen well: {fact}, {rumor}. A rhyme for a rhyme, and the truth in the middle.",
+      "Of {fact} they whisper: {rumor}. Whisper it in the dark, and the dark keeps it warm."
+    ],
+    "gossip": [
+      "They gossip of {fact} in my hearing! {rumor}. Have I not ears, and a tongue for the telling?",
+      "News of {fact}, and of {rumor_who} beside it. {rumor}. Two names, one tune, poor harmony.",
+      "A dish of gossip, {fact}, still warm. {rumor}. I shall serve it with a flourish.",
+      "The talk about {fact}: {rumor}. Truth and rumor are neighbors, and they share a wall.",
+      "You wish to know of {fact}. {rumor}. Listen, and I shall embroider it lightly.",
+      "Gossip is the common coin of the folk, and {fact} has minted a fresh piece today."
+    ],
+    "trade": [
+      "{fact}, is it? A fine {item}, and my price is a song you have never heard.",
+      "You would purchase {item}? {fact} is the better blade, and the better price. Pick one.",
+      "For {item}, I ask a modest sum. For {fact}, I ask a song. Coin is duller, but coin sings too.",
+      "Buy {fact}? Buy it. {item} I keep, for I use it, and my hands are busy.",
+      "Here is {fact}, well made and honestly priced. Here is {item}, better made and dearer.",
+      "A merchant's hour is short, so: {fact}, {item}, and a fair weight of silver between us."
+    ],
+    "warn": [
+      "Beware, {player}! {fact} waits, and it is not patient. {detail}, I say, to keep your blood in your veins.",
+      "A warning dressed in plain cloth: {fact}. {detail}. Take the plain cloth seriously.",
+      "Danger waits at {fact}. {detail}. Run as the wind runs, and do not look back for your hat.",
+      "Hearken: {fact} is close, closer than the evening. {detail}. Let that be your counsel.",
+      "Trouble has come near {fact}. {detail}. Go elsewhere, friend, and take a song with you.",
+      "Under the Moon, danger waits at {fact}. {detail}. I would not sing you there."
+    ],
+    "refuse": [
+      "Alas! That request I cannot sing. Some songs have no tune.",
+      "Nay, and gently so: the answer is no, and no remains no however prettily it's wrapped.",
+      "I would gladly oblige, but the verse runs the other way.",
+      "That is a bridge I do not build. Find another minstrel for it.",
+      "My repertoire is fixed, and this piece is not upon it.",
+      "No. Though I wrap refusal in melody, the substance stays refusal."
+    ],
+    "farewell": [
+      "Farewell, {player}! The Road waits, and it is in no hurry, but you are.",
+      "Go well, gentle {player}. I shall keep your name in the refrain.",
+      "Depart, and take this line with you: the way is long, the song is short.",
+      "Adieu! Adieu! May your next verse be kinder than your last.",
+      "Until we meet again, I shall hum this hour of the day.",
+      "Go, {player}, go. The curtain falls, and the audience remembers."
+    ],
+    "none": [
+      "You give me a melody of nothing. Give me a theme, and I shall make it sing.",
+      "Ah! Here is a question shaped like a cloud, with nothing inside it. Speak plainly.",
+      "I have no theme. Without a theme, even a fine voice wanders.",
+      "Tell me the thing itself, and I shall find the tune for it.",
+      "Silence is a poor partner for a song. Put words to it.",
+      "You ask, but you do not say. A song needs a subject, friend."
+    ]
+  }
+}

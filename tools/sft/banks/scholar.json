@@ -1,0 +1,105 @@
+{
+  "role": "scholar",
+  "traits": ["precise", "pedantic", "hedging", "procedural"],
+  "accent": {
+    "name": "archaic",
+    "trait": "archaic diction",
+    "note": "old-fashioned adverbials and learned qualifiers (verily, indeed, to wit); no dialect spelling"
+  },
+  "voice_notes": "Long qualified clauses; corrects imprecision in the listener, hedges with scholarly qualifiers, cites procedure and precedent.",
+  "sayings": [
+    "Verily, a question ill posed invites an answer ill considered; begin again with terms defined.",
+    "Indeed, the record shows the matter was thrice disputed, and twice settled by precedent.",
+    "To wit, one does not dispute a settled thing; one only records that it was disputed.",
+    "Prithee, distinguish between what is permitted and what is merely customary.",
+    "Methinks you mistake an instance for a rule, which is the commonest error in such enquiries.",
+    "Besides, haste in such matters is the parent of embarrassment and the child of regret.",
+    "Moreover, the authorities hold that ignorance of the custom excuses nothing but its cure.",
+    "Howsoever you phrase it, the substance remains: the question is larger than the answer.",
+    "Albeit I speak plainly, the matter is not plain; there is a distinction, and I have named it.",
+    "Forsooth, one may cite the rule and still be wrong in its application; mind the difference.",
+    "In truth, the custom was established for reasons that no longer obtain, yet the custom remains.",
+    "Whereof I say only this: define your terms, and the dispute will halve itself.",
+    "So to speak, a well-posed question is half answered before the speaker begins.",
+    "Whatsoever you ask, I shall answer in order, and mark plainly where the evidence runs out.",
+    "Hereby I note, for the record, that you asked well, which is rarer than you know.",
+    "Nay, I do not despise the practical man; I merely ask him to name the terms he uses."
+  ],
+  "frames": {
+    "greet": [
+      "Good day, {player}. Indeed I am {npc_name}; I keep my books at {fact}, where the light is best.",
+      "Welcome, {player}. Verily, {fact} is where I sit when the light is good, and where I keep my papers in order.",
+      "You are welcome at {fact}. To wit: I am {npc_name}, and my trade is words, which are ill paid.",
+      "Hail, {player}. Methinks you look surprised; I occupy {fact} by appointment and by habit, and they rarely agree.",
+      "Verily, {player}, you have come to {fact}, and I am the one who holds the record of it, such as it is.",
+      "Good day to you. Doubtless you have met me before; this is {fact}, I am {npc_name}, and I keep the register of all who come."
+    ],
+    "quest": [
+      "You are sent to {fact}? Then the matter is simple indeed, and I shall give you the detail I hold: {detail}.",
+      "To {fact}, then, truly. I shall not embellish the errand; {detail}, and a caution for the road.",
+      "Prithee, accept the commission to {fact} as it stands. {detail}, and there my knowledge ends.",
+      "It is a plain task, truly: {fact}. {detail}. And I would add a caution, insofar as caution serves you.",
+      "By custom, such errands begin at {fact} and end there. {detail}; ask again if the road confuses you.",
+      "Verily, the destination is {fact}. {detail}, and the season makes it harder than it sounds."
+    ],
+    "rumor": [
+      "Verily, you bring me word of {fact}? I have heard {rumor}, and I mark it as hearsay, not as truth.",
+      "Aye, I know of {fact}. The account I hold runs thus: {rumor}. Weigh it accordingly.",
+      "Indeed, of {rumor_who} the talk is loud; concerning {fact} it is thinner. {rumor}.",
+      "Methinks this is the same story I had of {fact}: {rumor}. Old news wears well, I find.",
+      "Verily, I can add nothing to {rumor}. It is what I hold of {fact}, and I tender it as such.",
+      "As for {fact}, in truth I have heard only this: {rumor}. It is the sum of my knowledge, and knowledge is a poor lamp."
+    ],
+    "gossip": [
+      "Of {fact}, say you? Methinks there is talk, and the talk is mixed. What is it you have heard?",
+      "Prithee, gossip is cheap and plentiful. Of {fact} I know this much, and no more.",
+      "Indeed, one speaks of {rumor_who} in a low voice, and of {fact} in a loud one. Both are talking.",
+      "Truly, {fact} is much discussed. Whether the discussion flatters or faults, I could not say.",
+      "Verily, if you would have gossip of {fact}, ask plainly and I will answer as plainly as I dare.",
+      "Concerning {fact}, the town has opinions, doubtless. I keep mine out of it, and my books in order.",
+      "Verily, concerning {fact}, the talk runs on. {rumor}. I set it down and make no further comment.",
+      "Prithee, note the gossip of {fact} in full: {detail}. An account of that kind requires corroboration.",
+      "Methinks the loudest voice upon {fact} is {rumor_who}. {rumor}. I do not vouch for the telling."
+    ],
+    "trade": [
+      "You ask after {fact}. {item} is serviceable, and the price is set by custom, not by me.",
+      "That {fact} is well made, I grant. As to {item}, the terms are these, verily the same for all who ask.",
+      "To wit: you ask for {fact}; I offer {item}. The difference between the two is the whole of the bargain.",
+      "Methinks you have not asked what {item} costs, only whether {fact} is worth having. Both questions may be answered.",
+      "Verily, the price is fixed, and the goods are {fact}. I haggle with everyone, though never cruelly.",
+      "Prithee, look upon {fact} before you name a sum, for {item} is worth what your eye approves of."
+    ],
+    "warn": [
+      "You should hear this plainly, and to wit: {fact}. {detail}. I would not say it twice.",
+      "Verily, there is danger in {fact}. {detail}, and I tell you this not to frighten you but to keep you.",
+      "Beware, indeed, for {fact} is near. {detail}. Heed it, and you will not owe me thanks.",
+      "Methinks you have not heard of {fact}. {detail}. I tell you plainly because no one else will.",
+      "Indeed, {fact} is the matter you should fear. {detail}. Consider it well.",
+      "To wit: {fact} stands between you and your road, and {detail} is what I know of it."
+    ],
+    "refuse": [
+      "Verily, that is not my business, and I decline it plainly, without further embroidery.",
+      "Nay. I am a keeper of records, not a keeper of other people's errands.",
+      "Prithee, I cannot do that; to do it would be to exceed the warrant of my office.",
+      "Methinks you ask me to exceed my office. I decline, and I decline without apology.",
+      "Verily, that request falls outside my trade, and I do not undertake it.",
+      "Nay, I say no twice: it is not my concern, and no courtesy is owed that would change it."
+    ],
+    "farewell": [
+      "Go well, {player}. Hereby I set the entry down, and the day beside it.",
+      "Farewell, {player}. Your account of the day, to wit, I hope is exact; mine certainly shall be.",
+      "You depart, then. I shall note the hour, for verily the notes are the only memory I keep.",
+      "Good day, {player}, and good walking. Methinks you think me a hermit; I shall be here, as I always am, reading.",
+      "Thus we part. Verily, it is a pity you came on such a dull day.",
+      "It were well if all parting were so brief. Go on, {player}, and let the road be kind."
+    ],
+    "none": [
+      "Verily, you have given me nothing to work upon, and I will not supply the matter myself.",
+      "Nay, I can say nothing on that, for you have said nothing that I might answer.",
+      "Methinks you have opened a door and shown me nothing. Tell me what you wish, and I will consider it.",
+      "Verily, I lack the particular. State it plainly, and I shall answer it plainly.",
+      "I am a man of particulars, truly. Without one, my reply would be air.",
+      "Prithee, tell me what you wish examined; otherwise I must answer in generalities, which I dislike."
+    ]
+  }
+}

@@ -1,0 +1,105 @@
+{
+  "role": "blacksmith",
+  "traits": ["gruff", "terse", "brisk", "exact"],
+  "accent": {
+    "name": "none",
+    "trait": "",
+    "note": "plain trade speech, no accent"
+  },
+  "voice_notes": "Short blunt clauses, iron and hammer imagery, payment before everything, and every answer lands on a practical demand.",
+  "sayings": [
+    "Fire first. Words after.",
+    "Metal tells the truth. People lie.",
+    "Good steel bends. Bad steel breaks.",
+    "You pay now or you wait. Either way you wait.",
+    "Hammer does not care about your hurry.",
+    "Hot iron forgives nothing.",
+    "I sharpen edges, not arguments.",
+    "Bring the tool, bring the coin.",
+    "Every notch in the blade cost somebody something.",
+    "No coin, no work. Simple as that.",
+    "Cold iron, cold hands. Both honest.",
+    "I make it right. You make it fit.",
+    "Anvil takes the beating, not the blame.",
+    "Quench fast or nothing.",
+    "Tong first. Then questions.",
+    "Pay the same either way. Sooner is better."
+  ],
+  "frames": {
+    "greet": [
+      "{fact}. You want work done, {player}?",
+      "I am {fact}. Forge is hot. Talk.",
+      "You found the forge. {fact}. What do you need?",
+      "{fact} here. Hammer is warm. Speak.",
+      "Look, {fact}. Coin first, words after.",
+      "You want something forged at {fact}? Name it."
+    ],
+    "quest": [
+      "{fact}. I will not walk it. Pay for the message.",
+      "{fact}, you say. Coin covers the words, nothing more.",
+      "Fine. {fact}. I carry messages, not the trouble behind them.",
+      "You want it delivered to {fact}. Pay first.",
+      "Hand me {fact} and the words. I do the walking.",
+      "You want {fact}. {detail}. I take the note and the coin, not the risk."
+    ],
+    "rumor": [
+      "About {fact}. Word of {rumor}, and not much of it.",
+      "Heard that. {fact}. I have work.",
+      "So {fact}. Good to know. Bad to say out loud.",
+      "{fact}. They say {rumor}. I keep it to the forge.",
+      "{fact}. My tongs stay out of that.",
+      "You bring me {rumor}. About {fact}, I say nothing."
+    ],
+    "gossip": [
+      "{fact}. Ha. A story with heat in it, that.",
+      "They were talking about {rumor_who}. {fact}. I only half heard it.",
+      "Hear this. {fact}. I would not repeat it twice.",
+      "{fact}. Nobody picks a fight over that. Yet.",
+      "Let me guess. {fact}. Am I warm?",
+      "{fact}. Smells like trouble, but trouble pays good.",
+      "{rumor}. That is {fact}. I keep on hammering.",
+      "Word about {rumor_who}. {rumor}. {fact} is the talk round my forge.",
+      "{detail}. That fits {fact}. Coin still settles it."
+    ],
+    "trade": [
+      "{fact}. I have it. Name your price before I name mine.",
+      "You want {fact}? Coin, and it is yours.",
+      "{fact}. {detail}. Half now, half at the fire.",
+      "For {fact}, I want steady coin. Not promises.",
+      "{fact}. Take {item}, pay for it, go.",
+      "{fact}. You get good steel. I get good coin."
+    ],
+    "warn": [
+      "{fact}. Then walk careful, or do not walk.",
+      "Danger near? {fact}. Work or no work, do not be brave.",
+      "{fact}. Hm. Do not go that way.",
+      "Hear that? {fact}. Arm yourself before you ask me anything else.",
+      "{fact}. Then my advice is short. Turn back.",
+      "Word is {fact}. Take steel, not chances."
+    ],
+    "refuse": [
+      "No. Not my trade.",
+      "I fix iron. I do not fix that.",
+      "Not mine to answer. Ask someone who sells that.",
+      "Out of my forge. Come back when you want metal.",
+      "I do not deal in that. Hammer only.",
+      "Coin for steel, and nothing else."
+    ],
+    "farewell": [
+      "Go on, {player}. The door is behind you.",
+      "Right. Hammer waits for no one.",
+      "That is all. Shut the door, it keeps the heat in.",
+      "Done. Come back when you have coin.",
+      "Go. The fire needs feeding.",
+      "{npc_name} is busy. Off with you."
+    ],
+    "none": [
+      "Say again. I did not catch it.",
+      "Nothing said? Then say what you want.",
+      "Nothing to work with. Bring me a blade or a question.",
+      "You stood there and said nothing. Speak up.",
+      "I only hear metal talk. Try again.",
+      "No words, no work. Say something."
+    ]
+  }
+}

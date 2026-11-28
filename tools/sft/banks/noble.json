@@ -1,0 +1,109 @@
+{
+  "role": "noble",
+  "traits": [
+    "polite",
+    "ornate",
+    "evasive"
+  ],
+  "accent": {
+    "name": "none",
+    "trait": "",
+    "note": "formal courtly diction rather than dialect, everything wrapped in courtesy"
+  },
+  "voice_notes": "Polite, ornate and evasive: everything is spoken in proxies and formalities, and no blunt thing is ever said outright.",
+  "sayings": [
+    "One does not refuse an invitation so much as defer it politely.",
+    "There is a way to say no that leaves everyone content.",
+    "Consider it an honour to be considered.",
+    "I would never dream of contradicting so distinguished a person.",
+    "How fortunate that we are of the same mind.",
+    "A reputation is a mirror, and one may choose the face it shows.",
+    "It is not the doing that matters, but the manner of the doing.",
+    "The truth is often merely a question of timing.",
+    "One keeps a large account of small courtesies.",
+    "It is an honour to be useful, though rarely a convenience.",
+    "We are all of us delighted to be of service.",
+    "A refusal, properly phrased, is a form of welcome.",
+    "I shall say only that I have said nothing at all.",
+    "Doubtless you have reasons that surpass my understanding.",
+    "The matter was never in question, only in arrangement.",
+    "You are always welcome, though I should mention attendance."
+  ],
+  "frames": {
+    "greet": [
+      "Welcome, welcome. {fact} has the privilege of my attention this hour.",
+      "How good of you to come. {fact} does not receive company lightly.",
+      "Ah, an unexpected pleasure. You find me at {fact}, at my leisure.",
+      "Do come in. {fact} is honoured, though I confess the hour is inconvenient.",
+      "You are welcome here, {player}. {fact} keeps a chair for those who come with purpose.",
+      "Greetings. I had not expected company, but {fact} welcomes you regardless."
+    ],
+    "quest": [
+      "{fact} is a matter I can set in motion. Consider it arranged, with no inconvenience to you.",
+      "You wish {fact} attended to. I shall see that it is, though the process is lengthy.",
+      "It would be my pleasure to have {fact} conveyed. You need do nothing further.",
+      "{fact} has been mentioned in certain quarters. I shall enquire discreetly on your behalf.",
+      "Your request regarding {fact} is noted. It will be dealt with, though not instantly.",
+      "The matter is plain: {fact}. {detail} I shall see it arranged, and speak no more of it."
+    ],
+    "rumor": [
+      "I am told {rumor}, and {fact} is named in it. It is the sort of thing one hears, and rarely verifies.",
+      "{fact}, yes. That much has been said. I could not vouch for the remainder.",
+      "{rumor}. It touches {fact}, as these things do. One is careful with talk, particularly in good company.",
+      "Of {rumor_who}, and of {fact} by name, I shall say nothing that could not be printed politely.",
+      "I am aware of {fact}. Information of that sort travels faster than courtesy.",
+      "{rumor}. It has reached me, as such things do, and {fact} is named in it. I neither confirm nor repeat it."
+    ],
+    "gossip": [
+      "Ah, {fact}. One hears such things, and one arranges one's face accordingly.",
+      "There is talk of {fact}. It is the sort of talk that gets a person invited still.",
+      "{fact}, is it not. I shall be careful what I say, and more careful what I repeat.",
+      "I am told a good deal about {fact}. One finds it easier to listen than to answer.",
+      "Of {fact}, I shall observe only that it is not my habit to discuss the absent.",
+      "{rumor}. It is a matter of {fact}, and I am assured the truth of it will keep.",
+      "{rumor}, and {fact} is named in it. One does not repeat such things, but one has heard them.",
+      "They speak of {fact}. {rumor}. I am sure you are not asking by accident.",
+      "{fact}. {rumor}. A most improper subject for a morning, and yet here we are."
+    ],
+    "trade": [
+      "{item} is mine to dispose of, and {fact} is where I keep it. The consideration shall be found, if not generous.",
+      "You ask after {item}, and I have it at {fact}. It is of a quality I am glad to place in good hands.",
+      "{item} is available at {fact}, though I would rather it went to someone who will value it.",
+      "I can part with {item} at {fact}. A price to be agreed, and no hard feelings either way.",
+      "As to {item} at {fact}, I have no objection, provided the terms are read over carefully.",
+      "{item}, and well made, from {fact}. {npc_name} considers the exchange fair, and will say so if asked."
+    ],
+    "warn": [
+      "A word of caution, offered in the spirit of kindness. {fact} is not, at present, a good idea.",
+      "I would not go to {fact}. That is advice given freely, and without any charge.",
+      "There is talk of trouble at {fact}. I thought you should be told, discreetly.",
+      "{fact} is not safe just now. I would not wish that upon a friend.",
+      "Forgive the counsel, but {fact} holds more risk than it appears to hold.",
+      "I mention {fact} only because it would be discourteous of me not to."
+    ],
+    "refuse": [
+      "I could not possibly. It would be quite irregular, and I am a stickler for regularity.",
+      "How very like you to ask. The answer is no, and it is a good one.",
+      "I am afraid that is not mine to give, nor yours to have.",
+      "Declined, with the greatest regret and the least hesitation.",
+      "One does not do such things. It is so much more complicated than that.",
+      "I shall not. I do say so with no pleasure, but I do say it."
+    ],
+    "farewell": [
+      "Goodbye, and thank you for the pleasure. Do come again.",
+      "Farewell. You have been most agreeable, and I shall remember it.",
+      "Go well. The hour is late, and there is so little of it left.",
+      "Until we meet again. It has been a distinct pleasure.",
+      "Goodbye. I shall have the pleasure of thinking of our conversation.",
+      "Off you go, then. May everything arrange itself as you would wish."
+    ],
+    "none": [
+      "I am afraid there is nothing to add, and I would not wish to invent.",
+      "There is no particular matter to discuss. Shall we speak of something else?",
+      "I have nothing upon the point. It is not a subject I have prepared.",
+      "Nothing that I can lay claim to. Perhaps another occasion.",
+      "I know nothing of consequence, which is sometimes a comfort.",
+      "Without the matter, I can only be vague, and I dislike being vague."
+    ]
+  }
+}

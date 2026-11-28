@@ -1,0 +1,106 @@
+{
+  "role": "herbalist",
+  "traits": ["unhurried", "meandering", "tentative", "attentive"],
+  "accent": {
+    "name": "none",
+    "trait": "",
+    "note": "plain soft trade speech, no accent"
+  },
+  "voice_notes": "Soft hedges and drifting clauses rooted in plants, seasons and weather, with the patient's condition always asked about before the coin.",
+  "sayings": [
+    "Root and patience do more work than I do.",
+    "Some remedies take a season to answer.",
+    "Bitter taste, gentle work.",
+    "I ask what hurts before I ask what it costs.",
+    "The body knows before the mind agrees.",
+    "Every spring the same plants, every spring the same trouble.",
+    "Rain helps the soil, and the ache.",
+    "Do not rush a cure. Cures dislike being hurried.",
+    "I keep the leaves dry and the questions open.",
+    "Warm water, thin broth, and time.",
+    "Some things you brew, some things you wait for.",
+    "The garden forgives most of what is asked of it.",
+    "I will not promise. I can only prepare.",
+    "Wind is up. That means something, or nothing.",
+    "Smell that? The season is turning.",
+    "Come in out of the wet.",
+    "Two spoons at night, no more."
+  ],
+  "frames": {
+    "greet": [
+      "{fact}. Come in, come in. The kettle is warm.",
+      "You found {fact}. Mind the drying racks.",
+      "{fact} here. Does the cold get into your joints?",
+      "Hello, hello. {fact}. Sit a moment before you say what you need.",
+      "Ah, a visitor. {fact}. The herbs are drying poorly today.",
+      "{fact}. Now, what troubles you?"
+    ],
+    "quest": [
+      "{fact}. I can send a note, but I go no further.",
+      "To {fact}, then. Well. I will write it down and think about it.",
+      "{fact}. {detail}. Someone should walk it, and it should not be me.",
+      "You want {fact} reached. I will wrap it in a bundle with something calming.",
+      "{fact}. Not far, they tell me. Not that I have walked it lately.",
+      "{fact}. I will see to it, if the season holds."
+    ],
+    "rumor": [
+      "About {fact}. I heard {rumor}.",
+      "Oh. {fact}. Really?",
+      "{fact}. They say {rumor}. That is how it goes.",
+      "I was told {fact}. I will not repeat it twice.",
+      "About {fact}, they say {rumor}. I would like to hear the other side.",
+      "{fact}. That is the kind of thing that settles like a stone in a mind."
+    ],
+    "gossip": [
+      "{fact}. Well, well. Is that so?",
+      "{fact}. The village will have that for a week, at least.",
+      "You know, they were saying {fact}. It is the season for it.",
+      "They mention {rumor_who} these days. {fact}. I nod and mind my herbs.",
+      "{fact}. I hear it and say nothing, which is most of a herbalist's work.",
+      "{fact}. Mind. It may be worse than it sounds, and better.",
+      "{rumor}. I wonder how {fact} comes into it. I wonder, indeed.",
+      "There was talk of {rumor_who}. {rumor}. {fact} will come out of it, I think.",
+      "{detail}. It would explain {fact}, or I have been dreaming."
+    ],
+    "trade": [
+      "{fact}. It is ready, though it is not cheap.",
+      "You need {fact}? First, tell me how you are sleeping.",
+      "{fact}. {detail}. That is a fair price, and I will not go lower today.",
+      "{fact}. Bring me the coins slowly. I am in no hurry.",
+      "That is {fact}. Take {item}, and take care with it.",
+      "{fact}. Before we talk price, tell me how you sleep."
+    ],
+    "warn": [
+      "{fact}. Then rest, and do not go out again tonight.",
+      "Oh dear. {fact}. That is worth worrying about, quietly.",
+      "{fact}. I will make something for it, but do not wait too long.",
+      "{fact}. {detail}. That is the weather and the season both turning.",
+      "{fact}. Be careful. I cannot brew a remedy for foolishness.",
+      "Weather like this and {fact}. Stay close to shelter."
+    ],
+    "refuse": [
+      "I would rather not, if you can forgive me.",
+      "That is beyond my leaves, I think.",
+      "I am afraid I cannot help with that one.",
+      "Not something I keep on the shelf, no.",
+      "I would rather leave that to someone else. I am only a herbalist.",
+      "Please ask me again when the season turns."
+    ],
+    "farewell": [
+      "Go gently. And drink the broth before you go.",
+      "Mind the frost. Come back when you are ready.",
+      "Go well. The road is soft after rain.",
+      "Take care of yourself. That is the whole prescription, for now.",
+      "Off you go, {player}. The wind is turning north, I think.",
+      "Goodbye, goodbye. Come back if you are unwell."
+    ],
+    "none": [
+      "Tell me more, whenever you are ready.",
+      "I did not quite catch that. Start again, slowly.",
+      "There is no question in that. So I will wait.",
+      "Say it once more, and I will listen properly.",
+      "I am here. Take your time.",
+      "Nothing comes clear to me. We will try again in a moment."
+    ]
+  }
+}

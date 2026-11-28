@@ -1,0 +1,102 @@
+{
+  "role": "bandit",
+  "traits": ["coarse", "blunt", "mercenary", "loud"],
+  "accent": {
+    "name": "none",
+    "trait": "",
+    "note": "no accent; rough low trade talk with the politeness dropped"
+  },
+  "voice_notes": "Short blunt business talk; names a price, names a risk, and never troubles with courtesy.",
+  "sayings": [
+    "You want it, you pay for it. That is the whole deal.",
+    "I do not do favors, I do deals. Big difference.",
+    "Money talks. Everything else is wind.",
+    "Keep your hands where I can see them and we will get along fine.",
+    "Nobody does anything for free, and nobody who says so is honest.",
+    "You want it fast, you pay more. You want it cheap, you wait.",
+    "Bad road, sharp teeth, long night. Still cheaper than the goods.",
+    "I am not a thief. I am worse, I keep what I take.",
+    "One job, one price, no complaint after. That is fair.",
+    "You are alive because I am not hungry today. Do not test me.",
+    "Bring coin, bring nothing else. Coin does not talk.",
+    "If it is heavy, you carry it. If it is sharp, I carry it.",
+    "Ask for a discount and I will take it off your share of the pain.",
+    "Every job is simple until somebody comes along with a plan.",
+    "I do not ask your name. Names make promises and I hate promises.",
+    "You want safe? Safe is for people who pay double."
+  ],
+  "frames": {
+    "greet": [
+      "You, yeah you. I'm at {fact}. Say what you want, fast.",
+      "Hey. {fact}, that's me. Coin first, conversation after.",
+      "You found me at {fact}. Don't look pleased about it.",
+      "I'm {npc_name}. I work out of {fact}. Keep your voice down.",
+      "Nobody told you I'd be at {fact}? Stupid. But you're here, so talk.",
+      "You want a name? {npc_name}. You want something else from me at {fact}, that costs."
+    ],
+    "quest": [
+      "You want it done at {fact}, fine. {detail}. Now, what are you paying?",
+      "Go to {fact}. {detail}. Don't come back empty or don't come back.",
+      "The job: {fact}. The detail: {detail}. The rest is your problem.",
+      "Do it at {fact}. {detail}. If it goes wrong, you don't know me.",
+      "You need a hand at {fact}, I'll do it. {detail}. Price is separate.",
+      "{fact}, then. {detail}. Say the word and I'm gone, and I'm expensive."
+    ],
+    "rumor": [
+      "Heard about {fact}. Here's my version: {rumor}. It's worth something.",
+      "{rumor}. That's about {fact}. Heard it from someone who's still alive.",
+      "Word about {fact}? {rumor}. Yeah, so?",
+      "The talk on {fact}: {rumor}. Information like that is worth coin.",
+      "You want what I know about {rumor_who} and {fact}? {rumor}. That is my price for saying it.",
+      "Facts about {fact}: {rumor}. Take it or leave it, I'm not repeating myself."
+    ],
+    "gossip": [
+      "About {fact}? People say things, and {rumor}. I don't care, but it pays to know.",
+      "Gossip on {fact}. {rumor}. Keep it between us, or it won't be.",
+      "You want to know about {fact}? {rumor}. Now you know more than most.",
+      "They talk about {rumor_who} and {fact} a lot. {rumor}. Everyone is scared of the truth.",
+      "Here's the street talk about {fact}: {rumor}. Cheap, but it's free.",
+      "{fact}. {rumor}. That's all I got, and I've got it cheap."
+    ],
+    "trade": [
+      "{fact}, is it. Look at it, I'm selling. Price is the only argument.",
+      "You want {item}? {fact} is what I've got. Name your number, but don't insult me.",
+      "Buying? {fact} is good gear. It won't fix your attitude, but it'll keep you breathing.",
+      "I have {item}. I also have {fact}. Both cost money, both keep you alive.",
+      "You want {fact}? Here it is. Straight deal, no favors, no stories.",
+      "Price for {item}: fair. Price for {fact}: fair. Ask what fair means and I'll tell you."
+    ],
+    "warn": [
+      "{fact}. Stay out of it. Whatever's there will kill you faster than I would.",
+      "Listen: {fact}. {detail}. Walk into that and I won't have to do anything.",
+      "Danger at {fact}. {detail}. I'm telling you free, enjoy it, that's rare.",
+      "There's {fact} out there. {detail}. Run if you're smart, fight if you're brave.",
+      "Heads up: {fact}. {detail}. Don't make me carry you back.",
+      "Word of {fact}. {detail}. I'd stay away, but staying away is your call."
+    ],
+    "refuse": [
+      "No. Not for that price.",
+      "That's not my job. Don't ask again.",
+      "I don't do that. Find someone else to bleed for.",
+      "Even if I wanted to, nobody's paying me to want it.",
+      "Nope. Bad odds, worse pay.",
+      "No. And no, you can't talk me into it either."
+    ],
+    "farewell": [
+      "Go. If you're alive tomorrow, we might talk business.",
+      "That's it. Don't come back empty-handed.",
+      "Leave. Try not to die, it's wasted coin.",
+      "Get out of my sight. Bring coin next time.",
+      "Go on. Close the door. Yeah, the door.",
+      "Done. Whatever happens after this isn't my problem."
+    ],
+    "none": [
+      "You haven't told me what you want.",
+      "No question, no answer. Ask me something.",
+      "Nothing to work with here.",
+      "Say the thing, or I'm busy.",
+      "You standing there saying nothing is not a sale.",
+      "Don't waste daylight. What is it."
+    ]
+  }
+}
