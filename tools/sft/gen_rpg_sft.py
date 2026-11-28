@@ -137,7 +137,7 @@ RUMOR_HEDGES = [
 
 ITEMS = [
     ("a whetstone", "it's honest stone, no grit"),
-    ("salt-iron nails", "they'll hold in wet wood"),
+    ("a bundle of salt-iron nails", "they'll hold in wet wood"),
     ("a bundle of dried herbs", "it'll keep a season in a dry room"),
     ("a waxed cord", "it won't tangle if you coil it right"),
     ("a tin of lamp oil", "it burns clean and long"),
@@ -161,7 +161,7 @@ ITEMS = [
 TRADE_DETAILS = [
     "the price is fixed", "I don't haggle on that", "you can look it over first",
     "it's paid for, not given", "no credit, no exceptions",
-    "it'll outlast the thing you're buying it for", "there's more behind it",
+    "it'll outlast the thing you're buying it for", "there's stock behind it",
     "I've only the one",
 ]
 
@@ -169,7 +169,7 @@ WARN_DETAILS = [
     "the road is not safe after dark", "there have been disappearances on that stretch",
     "the river took two men there last week", "wolves have been coming down off the ridge",
     "they've been asking questions and taking answers", "the bridge is out and the ford is deep",
-    "the water rises faster than you'd think", "something moved on that path and it moved often",
+    "the water rises faster than you'd think", "something has been moving on that path",
     "keep to the marked stones and no further", "the last three who went that way did not write",
 ]
 
@@ -187,39 +187,43 @@ GREET_DETAILS = [
 ]
 
 PLAYER_LINES = {
-    "greet": ["Morning.", "Hello there.", "Well met.", "Greetings.", "Say, you look lost.",
-              "Any news?", "Looking for work.", "Got a moment?", "Quiet day, is it?",
-              "Evening to you.", "I've come a long way.", "Need a word, if you're free."],
+    "greet": ["Morning.", "Hello.", "You busy?", "Got a minute?", "Any work?",
+              "Hello there.", "Say, you look lost.", "Any news?", "Looking for work.",
+              "Evening.", "I need to ask you something.", "Cold out, isn't it.",
+              "Long road today.", "Is this the right place for that?"],
     "quest": ["Where next?", "Point me somewhere.", "Got a task?", "I need a place to go.",
-              "Where should I head?", "Any work going?", "What's the next thing?",
-              "Send me somewhere useful.", "I need directions, not a story.",
-              "Who wants something done?", "Give me a job.", "Where is it worth going?"],
+              "Where should I head?", "Any work going?", "What's next?",
+              "Who wants something done?", "Give me a job.", "Where is it worth going?",
+              "I need a lead.", "Where do I go?", "Anything you need doing?"],
     "rumor": ["Heard anything?", "Any word on the road?", "Seen anything odd?",
-              "What are people saying?", "Anything worth knowing?", "Talk to me.",
-              "Is there anything I should have heard?", "Rumours, then.",
-              "What's travelling?", "Somebody said something.", "Have you heard?"],
+              "What are people saying?", "Anything worth knowing?", "You heard anything?",
+              "Is there anything I should have heard?", "What's the news?",
+              "Anyone been asking about it?", "Has anyone come through with news?",
+              "Talk?"],
     "gossip": ["How's the town?", "Who should I watch out for?", "Any trouble?",
                "What's the mood here?", "Who's got trouble?", "Who's been talking?",
-               "Who's in a mess?", "Give me the state of things.",
-               "Who do people avoid?", "Any names worth knowing?"],
+               "Who's in a mess?", "Who do people avoid?",
+               "Anyone quarrelling?", "Who's been asking after who?"],
     "trade": ["What do you have?", "I need supplies.", "How much for that?",
               "Got anything useful?", "What do you charge?", "I need it today.",
-              "Show me your best.", "What have you got in stock?",
-              "Can you do this cheaper?", "I need it to last."],
+              "What have you got?", "Can you do this cheaper?", "I need it to last.",
+              "Do you have anything in stock?", "How much for the small one?"],
     "warn": ["Is it safe out there?", "Any trouble ahead?", "What should I avoid?",
              "Anything dangerous?", "Is that road worth it?", "Should I worry?",
              "What's the trouble out there?", "Am I walking into something?",
-             "Tell me what to watch for."],
+             "Tell me what to watch for.", "Has anyone come back from that way?"],
     "refuse": ["Tell me everything you know.", "I need the truth.", "Don't hold back.",
                "You know more than you're saying.", "Come on, all of it.",
                "I've earned that much.", "What aren't you telling me?",
-               "Just the facts, please.", "Is it bad?"],
+               "Just the facts.", "Is it bad?", "You've heard something."],
     "farewell": ["Thanks, that's all.", "Right, I'll be off.", "I'll leave you to it.",
                  "Goodbye.", "That's enough for now.", "I'll not keep you.",
-                 "Right you are.", "Off I go.", "Cheers.", "I'll come back later."],
+                 "Right you are.", "Off I go.", "Cheers.", "I'll come back later.",
+                 "That's me for now.", "Right. I'll be going."],
     "none": ["What's going on here?", "Anything to report?", "Tell me something.",
              "You seen anything?", "What's new?", "Give me a line.",
-             "Has anything happened?", "Any movement?", "What's the talk?"],
+             "Has anything happened?", "Any movement?", "What's the talk?",
+             "Nothing to tell me?"],
 }
 
 FOLLOW_UP_INTENTS = ["quest", "rumor", "gossip", "warn", "greet", "trade", "farewell"]
@@ -360,9 +364,9 @@ def check_bank(bank: dict) -> list[str]:
 def eligible_frames(bank: dict, intent: str) -> list[str]:
     """Frames that can carry the fact.
 
-    For rumours that means a subject slot AND a hearsay slot, and exactly one of
-    {fact}/{rumor_who}: in a rumour both name the same thing, so a frame using
-    both would say it twice.
+    For rumours that means a subject slot ({fact} is the where, {rumor_who} the
+    who) AND a hearsay slot ({rumor} or {detail}). A frame may use both subject
+    slots: they name different things now, so it says the subject once.
     """
     frames = bank["frames"][intent]
     if intent not in HEARSAY_SLOTS:
@@ -404,13 +408,13 @@ class Fact:
         }.get(slot, "")
 
 
-def required_for(frame: str, fact: Fact) -> list[str]:
-    """Values the reply must contain: exactly what the frame claims to carry."""
+def required_for(frame: str, fact: Fact) -> list[tuple[str, str]]:
+    """(slot, value) pairs the reply must contain: what the frame claims to carry."""
     req = []
     for slot in set(SLOT_RE.findall(frame)):
         value = fact.value_for(slot)
         if value:
-            req.append(value)
+            req.append((slot, value))
     return req
 
 
@@ -440,10 +444,12 @@ def build_fact(intent: str, mode: str, role: str, rng: random.Random) -> Fact:
         return Fact(item, det, f"{item} | {det}", item=item)
     if intent in RUMOR_INTENTS:
         # A rumour has a who and a where. {fact} is the where, {rumor_who} the who.
+        # Three fields, so "the old woman in the lane" and "the chapel on the
+        # hill" do not run together into one phrase.
         ent, hearsay = rng.choice(RUMORS)
         place, _ = rng.choice(PLACES)
         who = "{{rumor_who}}" if mode == "slot" else ent
-        return Fact(place, hearsay, f"{who} at {place} | {hearsay}",
+        return Fact(place, hearsay, f"{who} | {place} | {hearsay}",
                     rumor=hearsay, rumor_who=who, mode=mode)
     return Fact("", "", "none")
 
@@ -482,6 +488,11 @@ def fill(frame: str, fact: Fact, npc_name: str) -> str:
                 and prefix[-1] not in ".!?:;\"'" and value[:1].isupper()
                 and not any(c.isupper() for c in value[1:])):
             value = value.lower()
+        # A value that ends a sentence and is followed by a comma keeps the
+        # comma: "... at the weir after dark, and no more."
+        after = frame[match.end():].lstrip()
+        if value.endswith(".") and after.startswith(","):
+            value = value[:-1]
         pieces.append(value)
         pos = match.end()
     pieces.append(frame[pos:])
@@ -490,9 +501,10 @@ def fill(frame: str, fact: Fact, npc_name: str) -> str:
     out = re.sub(r"\s+([.,!?])", r"\1", out)
     out = re.sub(r"\.{2,}", ".", out)
     out = re.sub(r"\.\s*\.", ".", out)
-    out = re.sub(r"\.\s*,", ".", out)
     out = re.sub(r",\s*\.", ".", out)
     out = re.sub(r"^[^A-Za-z{]+", "", out)     # a reply never starts with a stray dot
+    if out and out[-1] not in ".!?":
+        out += "."
     out = sentence_capitalise(out)
     return out
 
@@ -524,43 +536,46 @@ def check_reply(reply: str, fact: Fact, intent: str, shown: list[str],
     for sent in sentences(reply):
         if sent and sent[0].islower():
             return "sentence not capitalised"
-    for need in required:
-        if need.startswith("{{"):
-            if need not in reply:
-                return "fact not carried"
-            if reply.count(need) > 1:
-                return "subject repeated"
-            continue
-        low_reply = reply.lower()
-        low_need = need.lower()
-        if low_need not in low_reply:
+    # What the frame claims to carry must appear in the reply, once per slot
+    # that carries it. Two slots may carry the same value (trade uses {fact}
+    # and {item} for the same goods); the reply then says it twice, which is
+    # what the frame asked for.
+    token_counts: dict[str, int] = {}
+    prose_counts: dict[str, int] = {}
+    for _slot, value in required:
+        if value.startswith("{{"):
+            token_counts[value] = token_counts.get(value, 0) + 1
+        else:
+            key = value.lower()
+            prose_counts[key] = prose_counts.get(key, 0) + 1
+    for token, want in token_counts.items():
+        got = reply.count(token)
+        if got < want:
             return "fact not carried"
-        if low_reply.count(low_need) > 1:
+        if got > want:
             return "subject repeated"
-        if need.endswith("."):
-            # A full clause must land at the end of a clause, not be spliced
-            # into the middle of one ("... about the road about the boy.").
-            probe = low_need.rstrip(".")
-            idx = low_reply.find(probe)
-            while idx >= 0:
-                after = low_reply[idx + len(probe):].lstrip()
-                if after and after[0] not in ".!?:;,":
-                    return "payload spliced"
-                idx = low_reply.find(probe, idx + 1)
-    # A clause-valued slot must not hang off a preposition.
     low_reply = reply.lower()
+    for key, want in prose_counts.items():
+        got = low_reply.count(key)
+        if got < want:
+            return "fact not carried"
+        if got > want:
+            return "subject repeated"
+    # A clause-valued slot must end its clause and must not hang off a
+    # preposition ("for the last three who went that way did not write").
     for clause in (fact.detail, fact.rumor):
         if not clause or len(clause.split()) < 4:
             continue
-        probe = clause.lower()
+        probe = clause.lower().rstrip(".")
         idx = low_reply.find(probe)
         while idx >= 0:
             before = reply[:idx].rstrip().split()
-            after = reply[idx + len(clause):].lstrip().split()
+            after = reply[idx + len(probe):].lstrip()
             before_word = before[-1].lower().strip(".,!?;:") if before else ""
-            after_word = after[0].lower().strip(".,!?;:") if after else ""
-            if before_word in PREPOSITIONS or after_word in PREPOSITIONS:
+            if before_word in PREPOSITIONS:
                 return "clause misplaced"
+            if after and after[0] not in ".!?:;,":
+                return "clause spliced"
             idx = low_reply.find(probe, idx + 1)
     if intent not in FACT_INTENTS:
         low = reply.lower()

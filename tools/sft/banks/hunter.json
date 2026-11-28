@@ -10,100 +10,100 @@
     "trait": "",
     "note": "plain country speech, no accent, short words that land and stop"
   },
-  "voice_notes": "Says little and means it: spoor, wind and weather carry his speech, and he trusts tracks more than townsfolk.",
+  "voice_notes": "Plain country talk about tracks, rain and ground. Short sentences, no decoration, and nothing said twice.",
   "sayings": [
-    "Tracks lie. They do not lie often, but they do not lie cleanly.",
-    "Read the wind first, then the ground, and ask your questions last.",
-    "Townsfolk talk too much and listen too little.",
-    "A track is a story. Most of it is written by the animal.",
-    "I have never found what I was not looking for.",
-    "Rain carries scent. Dry ground hides it.",
-    "Do not trust a quiet day. Trust the sky.",
-    "The trail goes cold when the game stops moving.",
-    "Whatever spoor you find, check the second set.",
-    "Storms do not argue. They arrive.",
-    "I follow the water when the tracks run out.",
-    "Keep your voice low. Sound carries further than you think.",
-    "A spoor that seems too clear is usually a trap.",
-    "Weather turned is weather that will turn again.",
-    "Bowstrings and patience are the same trade.",
-    "You want the truth of a place, walk it twice."
+    "Rain since dawn.",
+    "The ground is soft. Anything walks here.",
+    "Fresh snow on the track.",
+    "Two tracks at the crossing. One is a day old, one is fresh.",
+    "Ask me what I saw. That is all I have.",
+    "The wind turned at noon. Everything after that came out of the west, and the birds went quiet.",
+    "Rain again. The dogs have not smelled a thing since the storm.",
+    "Do not walk the ridge after dark. The ground goes soft and nobody hears you fall.",
+    "I was up the slope before light. There was nothing on it.",
+    "The snow came early. It will be a bad season for the tracks.",
+    "There is a camp below the tree line. Two fires, and one of them is cold.",
+    "I had a bowl of broth and some bread. It was enough.",
+    "The coat is thin. The season is not helping.",
+    "Water in the stream is clear. That tells you where the deer drink.",
+    "I came down at dusk. The town had a fire lit in the square.",
+    "The dog knows the ground better than I do. I let it lead.",
+    "Someone has been cutting brush on the old path. The cuts are white.",
+    "We walked until the sun came off the ridge, and we saw nothing worth the walk.",
+    "The rain came down hard enough to wash the track out, so I went home and dried my boots."
   ],
   "frames": {
     "greet": [
-      "You are here. {fact}. What do you need.",
-      "Good. {fact} is open. Speak plain.",
-      "You found me at {fact}. Say it once, clearly.",
-      "Hello there. This is {fact}. What brings you.",
-      "You came far to {fact}. Talk.",
-      "Well met. {fact}. Ask your question."
+      "You are here. {fact}. Say what you need.",
+      "Good. {fact} is open. Say it.",
+      "You found me at {fact}. I was waiting for the light.",
+      "Hello. I am at {fact}. What do you want.",
+      "You came a long way to {fact}. Sit down before you fall over.",
+      "Well. {fact}. I have a pot on the fire."
     ],
     "quest": [
-      "{fact}. I will take the road at first light.",
-      "Take it. {fact} is a two day walk. Pack light.",
-      "Aye. {fact}. Watch the ridge on the way, the wind comes hard over it.",
-      "Understood. {fact}. I will not be seen going.",
-      "{fact}, then. Leave before dark, the light is going.",
-      "Go on. {fact}. If I find what you need, I will send word."
+      "{fact}. I will be on the road at first light.",
+      "Take it. {fact} is two days on foot. Pack light.",
+      "Aye. {fact}. The wind comes hard over the ridge, so keep low.",
+      "Understood. {fact}. Nobody will see me go.",
+      "{fact}, then. Get away before dark, while there is light.",
+      "Go on. {fact}. If I find it, I will send word."
     ],
     "rumor": [
-      "Heard it. {fact}: {rumor}. Could be true, could be a lure.",
-      "{fact}. Heard. I have not seen it myself.",
-      "Word travels. {fact}, they say. Check it yourself before you act.",
-      "So they say {rumor}. {fact} is in it. I say watch and wait.",
-      "I heard {rumor}. It concerns {fact}. I will look for signs of it.",
-      "{rumor_who}, they say, and {fact} with it. I do not deal in names."
+      "Heard it at {fact}. {rumor_who} was there. {rumor}",
+      "Somebody at {fact} told me this. {rumor}",
+      "It came from {fact}. It is about {rumor_who}. {rumor}",
+      "I saw {rumor_who} at {fact} that evening. {rumor}",
+      "I heard it at {fact}. I have not seen it myself. {rumor}",
+      "Word of it reached me at {fact}. {rumor}, and it concerns {rumor_who}."
     ],
     "gossip": [
-      "Town talk is wind and no scent. {fact} is one more story.",
-      "They gossip about {fact}. I do not live behind walls.",
-      "Let them talk. {fact} does not change because they gossip.",
-      "I heard about {fact} at the last camp. Details were thin.",
-      "Gossip has a long trail and no scent. {fact} included.",
-      "I heard {rumor}. It concerns {fact}, and I thought little of it. Say more if you have more.",
-      "They say {rumor}. About {fact}. No scent to it, but no lie either.",
-      "{rumor}. It is about {fact}. I leave it with you.",
-      "Town talk: {rumor}. {fact} is the name in it. Draw your own line."
+      "{rumor}. That is the talk about {rumor_who}, over at {fact}.",
+      "They are talking of {rumor_who} at {fact}. I have heard worse. {rumor}",
+      "Word gets around {fact}. It is about {rumor_who}, and I do not repeat it. {rumor}",
+      "They say {rumor_who} is in trouble at {fact}. I have no opinion. {rumor}",
+      "There is talk of {rumor_who} at {fact}. {rumor}",
+      "Ask anyone at {fact} about {rumor_who}. They will tell you. {rumor}"
     ],
     "trade": [
-      "I have {item} at {fact}. It is good. That is all I promise.",
-      "{item} from {fact}. Yours if the price is right. No haggling.",
-      "You want {item} from {fact}. I know what it cost me. Name yours.",
-      "Take {item} from {fact} or leave it. It will not get better.",
-      "I will trade {item} at {fact}. Take it, or walk on.",
-      "Here is {item}, sound and clean, straight from {fact}. You know what such things cost."
+      "I have {fact}. It came off the ridge, and I have no better.",
+      "You want {fact}. Name a price and I will tell you if it is wrong.",
+      "{fact}. Nobody else has had one today.",
+      "I can do {fact} for you. You will find me here most days.",
+      "I have {fact} here. Older stock, and still good.",
+      "Look at {fact} before you buy. Honest work, and I will not sell you rubbish."
     ],
     "warn": [
-      "Careful. {fact} is bad ground. Turn back.",
-      "Do not go to {fact}. I am being plain.",
-      "{fact}. Watch the wind there, it changes fast at that height.",
-      "Danger at {fact}. I saw the sign myself.",
-      "Keep off {fact}. The spoor there is wrong.",
-      "Keep away from {fact}, for {detail}. I camp well back on purpose."
+      "Stay off {fact}. I found boot prints there and nobody was meant to be.",
+      "Do not go up to {fact} after dark.",
+      "{fact} is bad ground in wet weather. The bank gives way.",
+      "There is something at {fact}. I did not get close enough to name it.",
+      "{detail}. Keep clear of {fact}, and do not go up there in the dark.",
+      "If you go to {fact}, take the dogs and leave before the light goes."
     ],
     "refuse": [
-      "No.",
-      "I do not do that. End of it.",
-      "Not my work. Find another.",
-      "No. I have my own trail to mind.",
-      "That is not a thing I will do. Leave it.",
-      "I said no. Do not ask again."
+      "No. I will not.",
+      "Not my work. Try the smith.",
+      "That is not for me. Try the tanner.",
+      "I will not be doing that. Drop it.",
+      "No. I have work of my own.",
+      "I have said no. Leave it there."
     ],
     "farewell": [
-      "Go.",
-      "Good. Watch the treeline.",
-      "Aye. Mind your footing.",
-      "Then go, before the light turns.",
-      "Good luck. The ridge is shorter.",
-      "Off you go. I will say no more."
+      "Go on, then.",
+      "Good. Keep out of the trees.",
+      "Aye. Watch your footing.",
+      "Then be off, before the light goes.",
+      "Good luck. Take the ridge, it saves an hour.",
+      "Off with you. I have said all I have."
     ],
     "none": [
-      "I have nothing for you. Go or stay, but do not expect talk.",
-      "No news. I saw nothing worth carrying.",
-      "Nothing. Keep walking.",
-      "I have no answer for that. Find one elsewhere.",
-      "Nothing to tell. The wind says the same thing I do.",
-      "I do not know. Guessing is how a hunter dies."
+      "I have nothing for you.",
+      "No news. Nothing worth walking to.",
+      "Nothing. Walk on.",
+      "I have no answer for that.",
+      "I do not know. Guessing gets people hurt.",
+      "Nothing to tell. The wind is saying the same as me."
     ]
   }
 }

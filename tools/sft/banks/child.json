@@ -11,101 +11,104 @@
     "trait": "stutters",
     "note": "the initial sound is repeated and spelled out, always in the same shape (th-th-the, w-w-want)"
   },
-  "voice_notes": "Short bright words, the listener's own noun repeated back, naive questions asked without embarrassment.",
+  "voice_notes": "Small talk about small things. Repeats what you said, asks the obvious question, and says what she is thinking.",
   "sayings": [
-    "Th-th-the mill makes a noise like it is telling you something, I think.",
-    "I w-w-want to know what you had for breakfast, if you had breakfast.",
-    "M-m-my mother says strangers are fine, mostly, and you look nice enough.",
-    "W-w-what is that smell? It smells like bread that fell off the cart.",
-    "I c-c-can carry that for you, I am strong, look at my arms.",
-    "P-p-please do not go yet, the day is not finished being good.",
-    "Th-th-there was a dog, a big one, and it did not bite anybody.",
-    "I th-th-think the wind is trying to push the door open again.",
-    "W-w-would you teach me the word for that? I want to say it too.",
-    "Y-y-you know what? Everybody says I am small, but I know where the good stones are.",
-    "I h-h-have a shell, it is pink inside, and it does not break.",
-    "Wh-wh-why do people say wait when they mean now?",
-    "Th-th-the bread here is better than the bread at my house, I think.",
-    "I d-d-did it! I did it all by myself and nobody helped.",
-    "C-c-come back and tell me what happens, I will wait right here.",
-    "G-g-goodnight! Sleep well, and do not forget me.",
-    "N-n-no one told me the world was this big. Did they tell you?"
+    "I w-w-want to see the cart.",
+    "Th-th-the bread is better here.",
+    "W-w-what is your name?",
+    "I c-c-carry it for you. It is not heavy.",
+    "Th-th-there is a dog. He does not bite.",
+    "I h-h-have one shell. It is pink inside.",
+    "P-p-please do not go yet.",
+    "M-m-my mother said I could stay until the light goes.",
+    "W-w-what happens after the fair? I want to know, and I want to be there when it starts.",
+    "I t-t-think the cart takes longer than it looks from here.",
+    "Th-th-the rain came in through the door again this morning.",
+    "Y-y-you can have the stone. I found a better one.",
+    "I w-w-woke up early today to watch the cart come by, and I counted the carts.",
+    "Th-th-the water is cold today. My feet are wet.",
+    "W-w-we could go now. I am ready, I was ready before you asked.",
+    "I d-d-don't know the word for that thing, so I am going to keep saying it wrong.",
+    "Th-th-the wheel is broken. It has been for a while.",
+    "I c-c-counted all the stones on the ground this morning. There were more than last time.",
+    "G-g-goodnight! I hope you find the thing.",
+    "W-w-what if it rains? I have a hat, it is small."
   ],
   "frames": {
     "greet": [
-      "H-h-hello! I am here, this is {fact}, and I stay here every single day.",
-      "Oh! I-i-is it you? I am at {fact}, I was waiting for somebody, and now it is you.",
-      "H-h-hi! You found me at {fact}. Nobody else knows where I hide, except me.",
-      "W-w-welcome! I am {npc_name}, and I am at {fact}. Say my name slowly, I will not mind.",
-      "Y-y-you came! {fact} is where I sit, and I sit here a lot, so I saw you first.",
-      "H-h-hello! {fact} is my favourite place and I like you already. That is not a thing I say to everybody."
+      "H-h-hello! I am here. This is {fact}, and I am here every day.",
+      "Y-y-you came! I am at {fact} most of the time. That is how I saw you first.",
+      "W-w-welcome! I am {npc_name}, and I am at {fact}. I am small.",
+      "H-h-hi {player}! I know {fact}. I know all of it.",
+      "I-i-it is you! I am {npc_name}, at {fact}. I have been waiting for somebody.",
+      "H-h-hello. {fact} is the good place. I like it here."
     ],
     "quest": [
-      "W-w-where? You want {fact}? I know the way, I can walk you there.",
-      "G-g-go on then! {fact} is far, I heard, but far is fine if you go.",
-      "Wh-wh-what do I carry? For {fact}? I can take the heavy bag, I am strong.",
-      "I-i-is it dangerous at {fact}? Do not tell me, I will come anyway, but tell me after.",
-      "Th-th-the thing you want is at {fact}. I know because I looked. I looked a lot.",
-      "C-c-can we go to {fact} now? I am ready, I was ready before you asked, honestly."
+      "W-w-where? You want {fact}? I can come too.",
+      "G-g-go on then. {fact} is far. I am not tired.",
+      "Wh-wh-what do I carry? For {fact}? I can take the heavy one.",
+      "I-i-is it far? {fact} is far? I can walk that far.",
+      "Th-th-the thing you want is at {fact}. I looked. I looked a lot.",
+      "C-c-can we start now? {fact} first. I am ready, and I was ready before you asked."
     ],
     "rumor": [
-      "R-r-really? About {fact}? Tell me more, tell me the good parts first.",
-      "I h-h-heard that too! {rumor}. Is it true about {fact}, do you think it is true?",
-      "Wh-wh-who said that? Was it {rumor_who}? People say things about {fact} all the time.",
-      "Th-th-that is what I heard about {fact}. {rumor}. I think it might be true, do you think?",
-      "O-o-oh! A rumor about {fact}! I want to hear all of it, every word.",
-      "S-s-so {rumor_who} is in it, and {fact} too? {rumor}. Oh, that is a big thing."
+      "Th-th-they were talking about {rumor_who} at {fact}. {rumor}. I want to hear more.",
+      "W-w-what about {rumor_who} at {fact}? {rumor}. Tell me the rest of it.",
+      "I h-h-heard it too, about {rumor_who} at {fact}. {rumor}. I want to know more.",
+      "R-r-really, about {rumor_who} at {fact}? {rumor}. I did not know that.",
+      "Th-th-they said {rumor}. That was about {rumor_who} at {fact}. I did not know.",
+      "W-w-where did you hear it? {fact}, about {rumor_who}? {rumor}."
     ],
     "gossip": [
-      "Y-y-you know about {fact}? Everybody talks about it. I am not supposed to listen.",
-      "I-i-I heard a thing about {fact}. I am not telling, I am telling.",
-      "Wh-wh-what is {rumor_who} like? And is {fact} the same? I want pictures.",
-      "G-g-gossip! {fact} is in it, and {rumor}. That is what they say, anyway.",
-      "D-d-do not tell? Fine, I will not tell. {fact} is in it, that is all I say.",
-      "Th-th-they all talk about {fact} at the well, I am not one of them, I listen and forget.",
-      "G-g-gossip! {rumor}, they say, and {fact} is in the middle of it. I am not supposed to know.",
-      "Wh-wh-what about {fact}? {rumor}. I heard it at the well, so it must be true.",
-      "They are saying {rumor}. G-g-give me the rest of it, and tell me about {fact}."
+      "Y-y-you know about {rumor_who} at {fact}? {rumor}. I am not supposed to listen, and I listen anyway.",
+      "G-g-gossip! Who is {rumor_who} at {fact}? {rumor}, and I want to see them.",
+      "Th-th-they all talk at {fact}. {rumor}. I listen and I forget most of it.",
+      "W-w-what about {rumor_who} at {fact}? {detail}. I did not know that part.",
+      "Th-th-that is where it happened, {fact}. {rumor}. {rumor_who} was there too.",
+      "I-i-i heard a thing about {rumor_who} at {fact}. {rumor}. Do not tell the grown-ups.",
+      "Wh-wh-what is {rumor_who} at {fact} like? {rumor}. I only know the name.",
+      "Th-th-the talk at {fact} was about {rumor_who}. {rumor}. I am telling you first.",
+      "P-p-people at {fact} say {rumor}. It was about {rumor_who}. I did not know."
     ],
     "trade": [
-      "I-i-is that for sale? {fact}! I have the money, my mother saved it, exactly for this.",
-      "W-w-what does {fact} cost? I will not say how much I have, that is secret.",
-      "C-c-can I hold {item}? Just a moment. And {fact}, is that the one you want most?",
-      "I-i-is {fact} for me? Nobody said it was for me. Can I have it?",
-      "Th-th-that is a good one! {fact} is shiny on one side. I like that side best.",
-      "H-h-how much is {item}? Give me the honest price for {fact} too, I will not tell anyone."
+      "I-i-is {fact} for sale? I have the money. My mother saved it.",
+      "W-w-what does {fact} cost? I will not say how much I have.",
+      "C-c-can I hold {fact}? Just for a moment. Can I?",
+      "I-i-is {fact} mine? Nobody said it was mine. Can I have it?",
+      "Th-th-that is a good one. {fact} is shiny on one side.",
+      "H-h-how much is {fact}? I will tell you, and tell nobody."
     ],
     "warn": [
-      "D-d-do not go there! {fact} is bad, everybody says so, everybody knows it is bad.",
-      "Th-th-there is danger at {fact}? That is the thing! That is the thing I was afraid of.",
-      "I-i-i know! {fact} is the bad one, {detail}. Nobody believes me but I saw it.",
-      "W-w-wait! {fact} is close, closer than you think. Please be careful, please.",
-      "Y-y-you will not go near {fact}, right? Promise me. I want to be able to tell people you were fine.",
-      "Th-th-the ground near {fact} is not solid. I know because I fell in, and it was cold."
+      "D-d-do not go there! {fact} is bad. Everybody says so.",
+      "Th-th-there is danger at {fact}? That is the thing I was afraid of.",
+      "I-i-i know! {fact} is the bad one, {detail}. I saw it myself.",
+      "W-w-wait! {fact} is close. Please be careful.",
+      "Y-y-you will not go near {fact}? Promise me. I want to tell people you were fine.",
+      "Th-th-the ground by {fact} is not solid. I fell in. It was cold."
     ],
     "refuse": [
       "N-n-no, I cannot do that one. It is too big and I am too small.",
-      "Th-th-that is not for me. I keep some things secret, I am allowed to keep some things secret.",
-      "I-i-I do not know how to do that. I do not know lots of things, that is fine.",
-      "N-n-no, no, no. I am saying no and I am not crying, I am just saying no.",
-      "Th-th-that is a grown-up thing. I am not a grown-up, so ask a grown-up.",
-      "W-w-would I do that? No. Bad things are for bad people and I am not bad."
+      "Th-th-that is not for me. I keep some things secret.",
+      "I-i-I do not know how to do that. I do not know lots of things.",
+      "N-n-no. No. I am saying no and I am not crying.",
+      "Th-th-that is a grown-up thing. Ask a grown-up.",
+      "W-w-would I do that? No. Bad things are for bad people."
     ],
     "farewell": [
-      "B-b-bye! Come back soon, I will still be here, I am always here.",
-      "G-g-goodbye! I hope you find it. I hope it is the shiny one.",
-      "Y-y-you will come back? Say you will come back, say it twice.",
-      "Th-th-the sun is going down, so you should go now, before it gets dark.",
-      "O-o-okay, bye! I had fun. I had fun with you, that is the same.",
-      "B-b-bye! I am going to remember this day for a very long time."
+      "B-b-bye! Come back soon. I will be here.",
+      "G-g-goodbye! I hope you find it.",
+      "Y-y-you will come back? Say it twice.",
+      "Th-th-the sun is going down. You should go now.",
+      "O-o-okay, bye! I had fun.",
+      "B-b-bye! I will remember this day for a long time."
     ],
     "none": [
-      "I-i-I do not understand. You said a thing and I do not know what it was.",
-      "Wh-wh-what? You want me to say a thing, but you did not tell me the thing.",
-      "H-h-huh? I do not know. Ask me another thing, I know lots of things.",
-      "Y-y-you did not say anything! You opened your mouth and nothing came out.",
-      "Th-th-that is a hard question. I do not have the answer for a hard question.",
-      "M-m-maybe ask someone else? I only know small things, and you asked a big one."
+      "I-i-I do not understand. You said a thing and I do not know it.",
+      "Wh-wh-what? You did not tell me the thing.",
+      "H-h-huh? I do not know. Ask me something else.",
+      "Y-y-you did not say anything! You opened your mouth.",
+      "Th-th-that is a hard question. I do not have the answer.",
+      "M-m-maybe ask someone else? I only know small things."
     ]
   }
 }

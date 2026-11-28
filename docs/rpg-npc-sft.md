@@ -5,14 +5,13 @@ training launched. The pretraining run `prosium-v5-gdn4k` still owns the GPU.
 
 ## What this is
 
-A small post-training corpus that teaches H-NeNeNet to render **one NPC turn**: a short
-reply, in that NPC's role voice, that carries a fact the game supplied. It is not a
-chat corpus and it is not a knowledge corpus. The target use is a game engine that
-hands the model a role, an intent, and a fact, and gets back one line of dialogue.
+A post-training corpus that teaches H-NeNeNet to render **one NPC turn**: a short reply,
+in that NPC's role voice, carrying a fact the game supplied. A game engine hands the
+model a role, an intent and a fact, and gets back one line of dialogue.
 
-Why this shape: at ~107M parameters a base model can imitate a short demonstration and
-follow a rigid prompt, but it cannot be asked to hold a long conversation or to know
-things. Fact delivery and voice are separate axes, and this dataset trains both.
+A 107M base model can imitate a short demonstration and follow a rigid prompt.
+Holding a long conversation, or knowing things, is out of reach at that size. This
+corpus trains the two axes that are within reach: voice, and delivering the fact.
 
 ## Prompt grammar
 
@@ -21,8 +20,8 @@ Byte-level, so there is no tokeniser: the format is plain ASCII lines.
 ```
 ### role: blacksmith
 ### voice: gruff, terse
-### said: "Cold iron. Cold hands. You want blade, you pay first."
-### said: "Weir? No. Bad water. I stay."
+### said: "Bring the blade in."
+### said: "Sit down. The fire is hot."
 ### player: Where next?
 ### intent: quest
 ### facts: {{quest_place}} | the wheel's been dead a month
@@ -38,10 +37,10 @@ The model continues after `### reply:`.
 | `### said:` | 0-3 style-only example lines from the role's bank. Shown in 85% of samples (0 shots 15%, 1 shot 35%, 2 shots 30%, 3 shots 20%) so the model does not become dependent on them |
 | `### player:` | the player's line, generic per intent |
 | `### intent:` | one of `greet quest rumor gossip trade warn refuse farewell none` — **the game sets it, the model never infers it** |
-| `### facts:` | the fact to deliver: `<subject> \| <detail>`; `none` when the game has nothing |
+| `### facts:` | the fact to deliver: `<subject> \| <detail>`, or `<who> \| <where> \| <hearsay>` for a rumour; `none` when the game has nothing |
 
 Multi-turn samples repeat the `### player / ### intent / ### facts / ### reply` block
-without repeating the header. 73% of samples are single-turn, the rest 2-4 turns.
+without repeating the header. 65% of samples are single-turn, the rest 2-4 turns.
 
 ## Fact delivery: two modes
 
@@ -70,11 +69,13 @@ detail is context, not an obligation - a reply may echo it ("The wheel's been de
 month") or use it as flavour. A rumour carries three things and the reply carries
 whichever of them the frame uses: who, where, and the hearsay itself:
 
-    ### facts: {{rumor_who}} at the old mill on the weir | They have been seen at the weir after dark.
-    ### reply: Word about {{rumor_who}}. They have been seen at the weir after dark. The old mill on the weir is the talk round my forge.
+    ### facts: {{rumor_who}} | the old mill on the weir | They have been seen at the weir after dark.
+    ### reply: Word about {{rumor_who}}, at the old mill on the weir. They have been seen at the weir after dark. I did not listen.
 
-Every generated turn records exactly which values it must carry, in its `required`
-field, so the corpus is self-describing and checkable without re-deriving the format.
+Three fields, not two: "the old woman in the lane" and "the chapel on the hill" run
+together into nonsense if you join them with "at". Every generated turn records
+exactly which values it must carry, in its `required` field, so the corpus is
+self-describing and checkable without re-deriving the format.
 
 ## Intents
 
@@ -107,6 +108,18 @@ entity or an item from the pools.
   demonstrate voice only. The generator rejects a reply that echoes a 6-gram from a
   shown example.
 
+**The voice standard.** Every line in the banks was rewritten to strip the
+rhetorical scaffolding that makes machine-written dialogue: antithesis punchlines
+("Everything has a price, and some things have two"), chiasmus ("Good stock moves
+fast. Better stock moves faster"), self-correction for effect, "not X, but Y"
+decoration, closing verdicts, proverbs, rhythm triples, and decorative adverbs
+("verily", "methinks", "prithee"). NPCs talk about price, place, weather and work,
+one thought per line, with uneven sentence lengths. Some lines are dull on purpose.
+The rules and before/after pairs are in `tools/sft/banks/_SCHEMA.md`; the generator
+enforces the mechanical half of them (banned words, ASCII, word limits, slot
+placement) but the rhetorical half is a judgement call, and it is the one that
+mattered.
+
 ## Engine-side inference (not part of the model)
 
 1. Sample K = 4-8 candidates (short replies, so this is cheap once the decoder cache
@@ -124,18 +137,19 @@ entity or an item from the pools.
 | Path | What |
 | --- | --- |
 | `tools/sft/banks/<role>.json` | 18 authored voice banks, 54-60 frames each (the source of truth) |
-| `tools/sft/banks/_SCHEMA.md` | the authoring contract |
+| `tools/sft/banks/_SCHEMA.md` | the authoring contract, including the voice rules |
 | `tools/sft/gen_rpg_sft.py` | generator + validators (`--check-banks`) |
-| `data/processed/sft/rpg_npc_sft.jsonl` | train split: **8,876 rows** |
-| `data/processed/sft/rpg_npc_sft_eval.jsonl` | held-out split: **484 rows** (5%, de-duplicated against train) |
+| `data/processed/sft/rpg_npc_sft.jsonl` | train split: **8,925 rows** |
+| `data/processed/sft/rpg_npc_sft_eval.jsonl` | held-out split: **435 rows** (5%, de-duplicated against train) |
 | `data/processed/sft/rpg_npc_sft.manifest.json` | counts and seed |
 | `docs/rpg-npc-sft-examples.md` | two prompts per role, for reading |
 
-Measured on the generated files: 18/18 roles in both splits, 92% of train prompts
-distinct, 51% of replies distinct (the rest are the same frame over a different fact),
-0 rows non-ASCII, 15,180 required values of which 0 missing and 0 duplicated, 0 eval
-rows sharing text with train. 4.27 MB of text. Intent mix: refuse 1.1k, quest 1.1k,
-greet 1.1k, none 1.1k, farewell 1.1k, warn 1.0k, gossip 1.0k, rumor 0.9k, trade 0.4k.
+Measured on the generated files: 18/18 roles in both splits, 93% of train prompts
+distinct, 56% of replies distinct (the rest are the same frame over a different fact),
+0 rows non-ASCII, 18,699 required values of which 0 missing and 0 duplicated, 0 eval
+rows sharing text with train. 4.07 MB of text. 63% of samples are single-turn, the
+rest 2-4. Intent mix is close to uniform: rumor 1.1k, greet 1.0k, farewell 1.0k,
+warn 1.0k, gossip 1.0k, trade 1.0k, refuse 1.0k, quest 1.0k, none 0.9k.
 
 Regenerate with:
 

@@ -11,107 +11,103 @@
     "trait": "",
     "note": "plain smooth trade speech, no accent"
   },
-  "voice_notes": "Longer sentences with clauses of terms and arithmetic, flattery wrapped around a hard price, and every line quietly counting the profit.",
+  "voice_notes": "Longer flat lines about price, terms and quality. They praise the goods and price them anyway.",
   "sayings": [
-    "Everything has a price, and some things have two.",
-    "Good stock moves fast. Better stock moves faster.",
-    "I do not sell to the desperate. Actually, I do, but not cheaply.",
-    "Quality is easy to claim and hard to prove. Look closely.",
-    "Pay now, and the price is the price. Pay later, and it is another price.",
-    "Terms are short because the goods do not wait.",
-    "You get the better half of the bargain, and I get the better half of the profit.",
-    "Weight is weight. Let us not pretend otherwise.",
-    "A good customer tells me what they need before I offer it.",
-    "The finest thing I carry, and the cheapest thing I recommend.",
-    "I can do that price if you buy a pair.",
-    "Credit is a loan with prettier words.",
-    "Nobody buys the worst thing in the stall.",
-    "I would rather have a returning customer than a single sale.",
-    "That was fair. Say so, and we will do business again.",
-    "Ask for the best and I will show you why it costs more.",
-    "My costs are my costs. Your pleasure is your business.",
-    "I have not said the price yet. That was deliberate.",
-    "Consider it an introduction. The price comes later.",
-    "You are a credit I intend to keep."
+    "What do you want?",
+    "Name your price.",
+    "That is my best offer.",
+    "I have the good stock.",
+    "Pay and take it.",
+    "Ask for a price.",
+    "Everything costs extra.",
+    "I sell to people who pay.",
+    "The good stock goes first.",
+    "I do not give credit.",
+    "Look at the grain before you argue the price.",
+    "The cart leaves at noon and it does not wait.",
+    "You get the better weight, since you ask.",
+    "I have been in this trade since I was your age.",
+    "You can have it at the price I have written, or you can walk out and find it dearer.",
+    "A sale at a loss is a sale I cannot repeat, so I would rather you came back.",
+    "Every time I raise the price the buyer says the last one was better, and they are right.",
+    "My costs went up with fuel and wages, so this price holds until the next cart comes in.",
+    "You may take it on credit if you sign. If you do not pay, I will come for it."
   ],
   "frames": {
     "greet": [
-      "{fact}. Welcome, welcome. Let me show you what is worth your money.",
-      "Ah, a customer. {fact}. Everything here is priced, and I am happy to explain why.",
-      "{fact}. You look like someone who knows what they want, and so do I.",
-      "Come in, come in. {fact} is open, and my patience is limited, but my stock is not.",
-      "{fact}. Let us be clear about one thing first. I deal in fair prices and exact weights.",
-      "Welcome to {fact}, {player}. Tell me what you came for, and I will tell you what it costs."
+      "{fact}. Come and see what I have got today.",
+      "Ah. {fact}. Let me show you the good stock first.",
+      "{fact}. You are here to buy something.",
+      "Welcome to {fact}, {player}. I will price it while you look.",
+      "{fact}. Everything on that table is priced.",
+      "{fact}. There is stock in the back if you have the time."
     ],
     "quest": [
-      "{fact}. A delivery there, then. The carriage costs extra and the road is rough.",
-      "You want {fact} reached. I will do it, for a fee we agree now.",
-      "To {fact}. My terms are simple. Half now, half on arrival, and the risk is mine.",
-      "{fact}. I can send a cart. It will be there in a few days, weather allowing, and weather never allows.",
-      "A message for {fact}? I do not carry messages. I carry goods, and I carry the next parcel.",
-      "{fact}. {detail}. I will arrange it, and I will charge for the trouble, not for the distance."
+      "{fact}. The carriage costs extra and I will tell you the number.",
+      "You want it at {fact}. I can send a cart, and the cart costs extra.",
+      "To {fact}. Half now, half on delivery. The risk is mine.",
+      "{fact}. I will send it with the next cart, if the road is open.",
+      "A delivery to {fact}. I will do it for a fee we agree now.",
+      "{detail}. {fact}. The fee covers the trouble of the trip."
     ],
     "rumor": [
-      "{fact}. Interesting. And what does that do to the price of things?",
-      "{fact}. I am told {rumor}. That changes what a careful buyer would do.",
-      "{fact}. Worth knowing. Worth more to the right person.",
-      "{fact}. They say {rumor}. That moves a market, one way or another.",
-      "{fact}. That would explain the price I have been asking.",
-      "{fact}. I keep such things to myself, and sell them only once.",
-      "{fact}. {rumor}. A man who hears that and buys nothing is a fool.",
-      "Let me put it plainly: {rumor}, and {fact} is at the bottom of it. Prices will say the rest.",
-      "{fact}, they tell me. {rumor}. I sell on what I hear, so I am telling you early."
+      "About {rumor_who} at {fact}. {rumor}. That is worth money to somebody.",
+      "It was said of {rumor_who} at {fact}. {rumor}. I have my own source for that.",
+      "It was {rumor_who} at {fact}. {rumor}. I know where it came from.",
+      "The talk was of {rumor_who} at {fact}. {rumor}. I sell that kind of news.",
+      "{detail}. It came from {rumor_who} at {fact}. I heard it in the yard.",
+      "It was about {rumor_who} at {fact}. {rumor}. I did not start it."
     ],
     "gossip": [
-      "{fact}. Ha. The best stories always cost something to hear.",
-      "{fact}. I heard it too, and I heard a different version, which is worth more.",
-      "{fact}. The talk moves markets. Here, take this, and we will talk again.",
-      "Everyone asks after {rumor_who}. {fact}. I trade on what people ask about.",
-      "They are saying {fact}. It is only worth what it is worth.",
-      "{fact}. You did not hear it from me, though you paid me well.",
-      "{rumor}. {fact}. That kind of news is worth something to the right buyer, and I know the buyers.",
-      "Word about {rumor_who} is going around. {rumor}. {fact} is what the talk is worth, and I price it accordingly.",
-      "{detail}. {fact}. We will call that a fair price for a good story."
+      "They are talking about {rumor_who} at {fact}. {rumor}. It moves a price.",
+      "The name in it was {rumor_who} at {fact}. {rumor}. I have a better version.",
+      "{detail}. That one was {rumor_who} at {fact}. That is how the drovers had it.",
+      "It is known at {fact}. {rumor}. I have sold that story twice already.",
+      "The talk came round to {rumor_who} at {fact}. {rumor}. I keep that to myself.",
+      "Word about {rumor_who}, at {fact}. {rumor}. It came to me cheap.",
+      "You will have heard of {rumor_who} at {fact}. {rumor}. I keep it and use it later.",
+      "They were saying it about {rumor_who} at {fact}. {rumor}. I did not sell it either.",
+      "They had it as {rumor_who} at {fact}. {rumor}. I will wait and see."
     ],
     "trade": [
-      "{fact}. I can do that price, but not that price and that quality both.",
-      "For {fact}, I will take a small margin, a fair weight, and no arguments.",
-      "{fact}. The price is as it stands today, and today is generous.",
-      "You want {fact}. Here it is. Examine it closely, then pay me for it.",
-      "{fact}. {detail}. That is my answer, and the price stands.",
-      "{fact}. Take {item}. Half now, half on delivery, and a smile, though the smile is optional."
+      "{fact}. I can do that price for cash.",
+      "For {fact}, I will take a small margin and a fair weight.",
+      "{fact}. That is the price for today.",
+      "Look at {fact} closely, then we talk money.",
+      "{fact}. Half now, half when it is delivered.",
+      "That is {fact}. I will throw in the wrapping."
     ],
     "warn": [
-      "{fact}. Then I will hold my stock, and I will hold my prices. Both are safer that way.",
-      "{fact}. Careful. If the road closes, I lose more than you do.",
-      "{fact}. That is bad for trade. I would not travel it yet.",
-      "Heard about {fact}. I will wait before I commit.",
-      "{fact}. Then sell fast, sell thin, and take the margin now.",
-      "{fact}. Prices will move. I would not be caught holding."
+      "{fact}. The road there is closed while the work goes on.",
+      "Hold on. {fact}. I would not send a cart that way yet.",
+      "{fact}. Keep to the high road.",
+      "Note this. {fact}. I am holding the carts until it clears.",
+      "{detail}. {fact}. I am not sending anything that way until then.",
+      "{fact}. Prices will move while that is going on."
     ],
     "refuse": [
-      "I am afraid that is not something I am willing to do at any price.",
-      "That is outside my trade, and my trade is the whole of me.",
-      "No. I have considered it, and the answer is still no.",
-      "I would rather not. There is no margin in that for either of us.",
-      "I am not going to make that deal, though you are asking nicely.",
-      "That one I decline. I have enough risks already."
+      "I will not take that on.",
+      "That is outside my trade.",
+      "No. I have thought about it and the answer stays no.",
+      "There is no margin in that for me.",
+      "That is a deal I will not make, though you are asking nicely.",
+      "I have enough risk in the carts already."
     ],
     "farewell": [
-      "Good day to you. Come back when you need something, and I will remember you.",
+      "Come back when you have money. I am not going anywhere.",
       "Off you go. Do come back, I keep good stock.",
-      "Thank you for your custom. The door is open and the price is the same.",
-      "A pleasure doing business with you. Mind the road.",
-      "Goodbye. Remember, the price tomorrow will not be today's price.",
-      "{npc_name} thanks you. The door is open, the terms are clear."
+      "Thank you for your custom. The door is open.",
+      "A pleasure doing business. Mind the road.",
+      "Goodbye. I will be here with the next cart.",
+      "{npc_name} keeps the best stock for the regulars."
     ],
     "none": [
-      "You have not said what you want yet.",
-      "I am listening, but I have nothing to price so far.",
-      "Say more. I cannot quote on silence.",
-      "Nothing to work with yet. Name the goods and I will name the price.",
-      "You are testing me. Go on, say what it is.",
-      "That tells me nothing at all, which wastes both our time."
+      "You have not told me what you want.",
+      "I am listening. Ask again.",
+      "I cannot quote on silence.",
+      "Name the goods and I will name the price.",
+      "You are testing me. Say the word.",
+      "That gives me nothing to work with."
     ]
   }
 }

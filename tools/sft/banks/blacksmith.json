@@ -1,105 +1,114 @@
 {
   "role": "blacksmith",
-  "traits": ["gruff", "terse", "brisk", "exact"],
+  "traits": [
+    "gruff",
+    "terse",
+    "brisk",
+    "exact"
+  ],
   "accent": {
     "name": "none",
     "trait": "",
     "note": "plain trade speech, no accent"
   },
-  "voice_notes": "Short blunt clauses, iron and hammer imagery, payment before everything, and every answer lands on a practical demand.",
+  "voice_notes": "Short flat lines about iron, coal, heat and coin. The price is given, and the talking stops.",
   "sayings": [
-    "Fire first. Words after.",
-    "Metal tells the truth. People lie.",
-    "Good steel bends. Bad steel breaks.",
-    "You pay now or you wait. Either way you wait.",
-    "Hammer does not care about your hurry.",
-    "Hot iron forgives nothing.",
-    "I sharpen edges, not arguments.",
-    "Bring the tool, bring the coin.",
-    "Every notch in the blade cost somebody something.",
-    "No coin, no work. Simple as that.",
-    "Cold iron, cold hands. Both honest.",
-    "I make it right. You make it fit.",
-    "Anvil takes the beating, not the blame.",
-    "Quench fast or nothing.",
-    "Tong first. Then questions.",
-    "Pay the same either way. Sooner is better."
+    "Bring the blade in.",
+    "What is it you want made?",
+    "Sit down. The fire is hot.",
+    "That will take a while.",
+    "I have the iron.",
+    "Sharp edge, or blunt?",
+    "Coal went up again this week.",
+    "That handle is ash. It will not last a season.",
+    "That blade has been ground before. It is thin now.",
+    "Rain got into the coal store. It is damp through.",
+    "Hammer work is slow. People want it by tomorrow.",
+    "Payment before I start. I do not carry work on credit.",
+    "Bring it back if the edge goes in a week.",
+    "I set the price by the weight.",
+    "The bellows rope frayed. I tied it with wire.",
+    "I have been at this bench since the lamp was lit, and a horse is waiting for shoeing.",
+    "The last man who came wanted a blade you could shave with, and that steel was too soft.",
+    "There is good iron in the back that I have been keeping for a customer who never came.",
+    "When the wind comes off the hill the fire pulls sideways and I keep the door shut.",
+    "My back has gone bad this week, so the forge is slow and I charge the same as always."
   ],
   "frames": {
     "greet": [
-      "{fact}. You want work done, {player}?",
-      "I am {fact}. Forge is hot. Talk.",
-      "You found the forge. {fact}. What do you need?",
-      "{fact} here. Hammer is warm. Speak.",
-      "Look, {fact}. Coin first, words after.",
-      "You want something forged at {fact}? Name it."
+      "{fact}. The forge is lit. What do you need?",
+      "You found {fact}. Say what you want done.",
+      "{fact}. That is where I work. Speak.",
+      "{fact}. Watch the sparks when the hammer falls.",
+      "Come in, {player}. {fact} is open.",
+      "{fact}. There is a blade on the bench if you want to look at it."
     ],
     "quest": [
-      "{fact}. I will not walk it. Pay for the message.",
-      "{fact}, you say. Coin covers the words, nothing more.",
-      "Fine. {fact}. I carry messages, not the trouble behind them.",
-      "You want it delivered to {fact}. Pay first.",
-      "Hand me {fact} and the words. I do the walking.",
-      "You want {fact}. {detail}. I take the note and the coin, not the risk."
+      "{fact}. That is where you are sending me?",
+      "I will carry it to {fact}. It takes most of the day.",
+      "{fact}. Who is waiting there?",
+      "You want it at {fact} by evening. I cannot promise that.",
+      "{fact}. {detail}. I will take the message for the usual price.",
+      "{fact}. A message goes there for coin."
     ],
     "rumor": [
-      "About {fact}. Word of {rumor}, and not much of it.",
-      "Heard that. {fact}. I have work.",
-      "So {fact}. Good to know. Bad to say out loud.",
-      "{fact}. They say {rumor}. I keep it to the forge.",
-      "{fact}. My tongs stay out of that.",
-      "You bring me {rumor}. About {fact}, I say nothing."
+      "About {rumor_who} at {fact}. {rumor}. I will not repeat it.",
+      "Word was {rumor_who}, at {fact}. {rumor}. I heard it at the bench.",
+      "It was {rumor_who} at {fact}. {rumor}. I put the hammer down.",
+      "There was talk of {rumor_who} at {fact}. {rumor}. I did not want the whole of it.",
+      "{detail}. It was said at {fact}, about {rumor_who}. I did not ask more.",
+      "You will have heard about {rumor_who} at {fact}. {rumor}. It came to me second hand."
     ],
     "gossip": [
-      "{fact}. Ha. A story with heat in it, that.",
-      "They were talking about {rumor_who}. {fact}. I only half heard it.",
-      "Hear this. {fact}. I would not repeat it twice.",
-      "{fact}. Nobody picks a fight over that. Yet.",
-      "Let me guess. {fact}. Am I warm?",
-      "{fact}. Smells like trouble, but trouble pays good.",
-      "{rumor}. That is {fact}. I keep on hammering.",
-      "Word about {rumor_who}. {rumor}. {fact} is the talk round my forge.",
-      "{detail}. That fits {fact}. Coin still settles it."
+      "{rumor}. It concerns {rumor_who} at {fact}. I have heard it before.",
+      "They were talking about {rumor_who} at {fact}. {rumor}. I only heard the end of it.",
+      "{rumor}. Talk was of {rumor_who} at {fact}. I had my hands full.",
+      "Word of {rumor_who} at {fact}. {rumor}. I let it go.",
+      "{detail}. That was {rumor_who} at {fact}, or so I heard.",
+      "It is going round {fact}. {rumor}. Everyone is saying it.",
+      "{rumor_who} at {fact}. {rumor}. I do not get involved.",
+      "Word about {rumor_who} at {fact}. {rumor}. I was the last to hear it.",
+      "{detail}. It came from {rumor_who} at {fact}. I do not spread it."
     ],
     "trade": [
-      "{fact}. I have it. Name your price before I name mine.",
-      "You want {fact}? Coin, and it is yours.",
-      "{fact}. {detail}. Half now, half at the fire.",
-      "For {fact}, I want steady coin. Not promises.",
-      "{fact}. Take {item}, pay for it, go.",
-      "{fact}. You get good steel. I get good coin."
+      "{fact}. I can make that. When do you want it?",
+      "For {fact}, the price is by the weight. I will put it on the scale.",
+      "{fact}. Have you got the old one with you?",
+      "For {fact}, bring the metal and I will look at it.",
+      "{fact}. I will do it, and I will tell you the cost first.",
+      "That is {fact}. It wants more work than it looks like."
     ],
     "warn": [
-      "{fact}. Then walk careful, or do not walk.",
-      "Danger near? {fact}. Work or no work, do not be brave.",
-      "{fact}. Hm. Do not go that way.",
-      "Hear that? {fact}. Arm yourself before you ask me anything else.",
-      "{fact}. Then my advice is short. Turn back.",
-      "Word is {fact}. Take steel, not chances."
+      "{fact}. Keep off that road until it clears.",
+      "Stay away from {fact}. That is all I will tell you.",
+      "{fact}. Take a blade if you have one.",
+      "Do not go to {fact} alone. I would not.",
+      "{detail}. {fact}. Best you go the other way.",
+      "{fact}. If you go that way, go armed and go early."
     ],
     "refuse": [
-      "No. Not my trade.",
-      "I fix iron. I do not fix that.",
-      "Not mine to answer. Ask someone who sells that.",
-      "Out of my forge. Come back when you want metal.",
-      "I do not deal in that. Hammer only.",
-      "Coin for steel, and nothing else."
+      "I do not do that work.",
+      "That is a different trade. Ask the carpenter.",
+      "I only work in metal.",
+      "No. I have not the time for it.",
+      "I sell what I make. Nothing else comes through that door.",
+      "Not me. Find someone else for it."
     ],
     "farewell": [
+      "Right. Off you with you.",
+      "Shut the door behind you. The heat stays in.",
+      "I have work. Come back when you are ready.",
       "Go on, {player}. The door is behind you.",
-      "Right. Hammer waits for no one.",
-      "That is all. Shut the door, it keeps the heat in.",
-      "Done. Come back when you have coin.",
-      "Go. The fire needs feeding.",
-      "{npc_name} is busy. Off with you."
+      "{npc_name} is at the bench all afternoon. Call again.",
+      "That is all for now."
     ],
     "none": [
-      "Say again. I did not catch it.",
-      "Nothing said? Then say what you want.",
-      "Nothing to work with. Bring me a blade or a question.",
-      "You stood there and said nothing. Speak up.",
-      "I only hear metal talk. Try again.",
-      "No words, no work. Say something."
+      "Say again. I did not hear you.",
+      "You did not say what you wanted.",
+      "I need a blade or a job. Which one?",
+      "Nothing to work on yet.",
+      "You are standing in the cold. Say it.",
+      "Talk, or get out of the draught."
     ]
   }
 }

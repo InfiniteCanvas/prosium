@@ -11,97 +11,99 @@
     "trait": "",
     "note": "plain arcane trade speech, no accent"
   },
-  "voice_notes": "Precise and formal: arcane terms are used without gloss, sentences are long and measured, and courtesy keeps its distance.",
+  "voice_notes": "Formal and deliberate: arcane trade matters stated plainly, one question answered at a time, nothing offered that was not asked for.",
   "sayings": [
-    "Meridian laws hold that every threshold requires a token and a witness; neither is negotiable.",
-    "I do not trade in assurances. Coin, plainly stated terms, and the work itself.",
-    "The third sigil answers only to patience, though many invoke the second before it.",
-    "Consult the margin before the text; the useful errors are always written small.",
-    "A binding sealed in haste will unravel before the season turns.",
-    "By measure, then by method. Order prevents accidents that learning cannot.",
-    "The archive forgives omission. It never forgives paraphrase.",
-    "Certain formulae are read aloud once, and thereafter only in thought.",
-    "Your question has two parts. I shall answer only the first, as asked.",
-    "The wards here are old and generous. They distinguish visitors from thieves.",
-    "Precision is not cruelty. It is the only courtesy the arcane permits.",
-    "Nothing performed under this roof is performed twice.",
-    "You will find the margin of the ledger more instructive than its centre.",
-    "I count arguments as other men count cargo: by weight and by loss.",
-    "There is no shame in an imperfect circle, only in an untested one.",
-    "Bring the exact wording. Paraphrase will undo more than silence."
+    "Coin first. Then the work.",
+    "What do you want made?",
+    "A binding takes three days.",
+    "The third sigil is the one they bring back for.",
+    "Read the margin first. The errors are written small.",
+    "A name costs one silver. A binding costs more.",
+    "I write what you say, not what you mean.",
+    "The lamp is low. I misread words in poor light.",
+    "Meridian law wants a token and a witness. Both.",
+    "Bring the sigil and I will look at it.",
+    "That chart is wrong about the north road.",
+    "Water ruins ink. Wax does not.",
+    "I do not trade in assurances.",
+    "The second sigil answers to impatience. The third does not.",
+    "Sit down. The ink is nearly dry.",
+    "Seal it before the rains.",
+    "Ask one thing at a time.",
+    "The ledger is open to anyone who asks."
   ],
   "frames": {
     "greet": [
-      "I am {npc_name}, keeper of this hall of study. {fact} is the full extent of what I can claim for it.",
-      "You are received at {fact} by my word alone, and by no other authority.",
-      "Greetings, {player}. This place is {fact}, and its records are kept in strict order.",
-      "Welcome to {fact}. I keep the hours, the indexes, and the correspondence; the rest is kept elsewhere.",
-      "You have found {fact}. Speak plainly, and you shall receive a plain answer.",
-      "Good day, {player}. {fact} stands open to those who ask correctly and depart when they are answered."
+      "{fact}. Enter.",
+      "You are at {fact}. Mind the step.",
+      "{fact}. I have work until dark.",
+      "Come in. {fact} is dry and the lamp is lit.",
+      "{fact}. Say what you came to say.",
+      "You found {fact}. Few do."
     ],
     "quest": [
-      "The way you name is {fact}. I shall mark it upon the chart, though the going proves difficult.",
-      "You seek {fact}. The road runs longer than the report suggests, and the report was generous.",
-      "For {fact}, proceed with care; the boundary markers between provinces of thought are easily misplaced.",
-      "The destination is {fact}, and {detail} is the only warning I can give. I shall say nothing further of it.",
-      "You intend to reach {fact}. Consider provisions, correspondence, and the matter of your return.",
-      "Instruct me further upon {fact}, and I will give you what the records permit."
+      "{fact}. I will mark it on the chart.",
+      "You want {fact}. The road is longer than the report says.",
+      "The errand is {fact}. {detail}. I will go at first light.",
+      "{fact}, then. It takes most of the day.",
+      "Is it {fact}? Yes. {detail}. I will be back before dark.",
+      "Carry it to {fact}. I do not go past the second gate after dark."
     ],
     "rumor": [
-      "The account of {rumor_who} has reached me as {fact}. {rumor} It carries the mark of hearsay, and I treat it accordingly.",
-      "You speak of {rumor_who}. The matter you describe is {fact}. {rumor} Both parts require corroboration.",
-      "Rumour concerning {rumor_who} stands recorded as {fact}. {rumor} That is the wording I hold, and I do not amend a record upon one source.",
-      "Hearsay of {rumor_who} was delivered as {fact}. {rumor} I cannot verify it, and I do not pretend otherwise.",
-      "The substance of this is not unknown to me, and {fact} was how it reached me. {rumor} The attribution to {rumor_who} remains unverified.",
-      "You offer {fact}, concerning {rumor_who}. {rumor} I shall hold it as testimony, and not as established fact."
+      "{rumor}. That is what came to me about {rumor_who}, at {fact}.",
+      "I heard {rumor}. It concerns {rumor_who}. {fact}, if the name is right.",
+      "There is talk of {rumor_who}, at {fact}. {rumor}",
+      "The account reached me at {fact}. {rumor} It concerns {rumor_who}.",
+      "{rumor_who}, at {fact}. {rumor} I make no claim on it.",
+      "I have it written: {rumor}. The name given was {rumor_who}. {fact}."
     ],
     "gossip": [
-      "Regarding {rumor_who}, the talk is {fact}. {rumor} I record it without endorsement.",
-      "The common talk of {rumor_who} amounts to {fact}. {rumor} It is the wording, and nothing more.",
-      "I am told this of {rumor_who}, and {fact} is where it was said. {rumor} Accuracy is rarer than the reporting.",
-      "The subject {rumor_who} is described as {fact}. {rumor} That is how it was described, and I decline to improve it.",
-      "Conversation turns often to {rumor_who}, to {fact}, and to {rumor}. The volume I find unnecessary.",
-      "If you wish to know what is said of {rumor_who}, it is {fact}. {rumor} That is the sum of it."
+      "{rumor_who}, at {fact}. {rumor} I write it down and nothing more.",
+      "The talk is of {rumor_who}. {rumor} {fact}, where I heard it.",
+      "{fact}. {rumor} It is about {rumor_who}, and that is all I will say.",
+      "They were speaking of {rumor_who}, at {fact}. {rumor}",
+      "{rumor}. The name was {rumor_who}. {fact} was where it was said.",
+      "I am told about {rumor_who}, at {fact}. {rumor} I record it as hearsay."
     ],
     "trade": [
-      "The {item} is available at {fact}. Its condition is described accurately, and its price is fixed.",
-      "I offer {item} upon the terms recorded at {fact}; no exception is made for urgency.",
-      "This concerns {item}, and the terms are {fact}. Payment precedes delivery, as is proper.",
-      "Regarding the {item}, the catalogue entry reads {fact}. I will honour the catalogue.",
-      "You may have {item}. The charge is {fact}, and the guarantee covers workmanship only.",
-      "The transaction is {fact}. For {item}, the balance falls due before the binding is closed."
+      "{fact}. The price is fixed.",
+      "You want {fact}. {detail}",
+      "{fact}, and I will throw in a line of cord.",
+      "For {fact}, then. {detail} I do not make credit.",
+      "There is {fact}. {detail} Bring the coin.",
+      "{fact}. I will hand it over now and not later."
     ],
     "warn": [
-      "You describe a danger. The relevant warning is {fact}; it is written in the margin for a reason.",
-      "Take {fact} seriously, together with {detail}. Caution costs nothing, and presumption has cost me students.",
-      "The hazard you mention is {fact}. I shall not soften it, nor add what I cannot support.",
-      "Attend to this: {fact}. The condition does not improve with waiting, and it does not improve with waiting loudly.",
-      "There is a hazard here, and its terms are {fact}. I would rather warn you now than explain afterwards.",
-      "The danger of {fact} is not theoretical. Guard against it with the means you have, and no other."
+      "{fact}. {detail} Go armed.",
+      "There is trouble at {fact}. {detail} Keep to the marked road.",
+      "{fact}, and {detail}. I would not go there alone.",
+      "Avoid {fact}. {detail}",
+      "{detail}. It is {fact} that the trouble is at.",
+      "{fact}. {detail} Take the long way round if you can."
     ],
     "refuse": [
-      "That request falls outside my competence, and I decline it without elaboration.",
-      "I cannot undertake that. My craft concerns written instruction and its careful application.",
-      "The answer is no. I offer no substitute, as substitutes are usually worse than refusals.",
-      "That is not a matter I conduct, and pretending otherwise would serve neither of us.",
-      "I decline. My obligations are narrow, and I prefer to keep them narrow.",
-      "You ask for something I do not do. I see no reason to alter that fact for your convenience."
+      "No.",
+      "I will not. Ask about the work instead.",
+      "That is not mine to give.",
+      "You are asking the wrong person.",
+      "I have nothing on that, and I will not invent it.",
+      "No. You have not given me a name to work from."
     ],
     "farewell": [
-      "Go carefully. The road is long, and the hours are not uniformly kind.",
-      "Farewell. Keep your notes orderly, and your conclusions provisional.",
-      "Very well. May your reasoning hold better than your assumptions.",
-      "Depart, then, and return only when you have something worth recording.",
-      "Goodbye. I shall be here, as I am always here, and no less useful for it.",
-      "Leave when you are ready. There is no advantage in lingering, and much in leaving."
+      "Go carefully.",
+      "The road is long. Go anyway.",
+      "Goodbye. The lamp stays lit.",
+      "Off with you.",
+      "Return the book when you are done with it.",
+      "Go. The rain will not wait."
     ],
     "none": [
-      "I have been given nothing to act upon. Ask a specific question, and I will answer it.",
-      "Without particulars, I can offer only general instruction, and general instruction is rarely of use.",
-      "Your words carry no particular. State the matter plainly and I shall address it.",
-      "I am unable to infer a request from silence. Speak, and be specific.",
-      "No case has been stated. I shall not invent one merely to have something to say.",
-      "There is nothing here to resolve. Provide the terms, and the terms will be answered."
+      "You have not asked a question.",
+      "Nothing specific yet.",
+      "Ask, and I will look.",
+      "I need a name, a place, or a thing. You have given me none.",
+      "Say the matter plainly.",
+      "With no particulars I can only repeat what is already written down."
     ]
   }
 }

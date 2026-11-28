@@ -10,102 +10,101 @@
     "trait": "drops g's",
     "note": "irish dropped g throughout, with the divil, nowt and 'tis, spelled the same way in every line"
   },
-  "voice_notes": "Slow and weather-worn: every thought runs through wind, tide and glass, and the sea is always being consulted.",
+  "voice_notes": "Plain and slow, all about water: the glass, the tide, rope, bait and the weather. He drops his g's, says the divil, and says very little else.",
   "sayings": [
-    "Aye, the tide will do what it likes, and it likes the last.",
-    "'Tis the wind that decides, not the man with the net.",
-    "A calm sea is only a sea thinkin'.",
-    "When the gulls go quiet, go home, 'tis not worth the look.",
-    "Nowt comes out of the water that the water did not take.",
-    "I have been at this long enough to know the moods of it, and the divil's moods too.",
-    "The divil takes the boat that leaves without a word.",
-    "'Tis no use askin' the sea for a favour.",
-    "'Tis the weather that comes back around, the same as a boat to its mooring.",
-    "A good line is patient work, a bad night, and nowt to shout about.",
-    "The sea does not lie, but it does not explain itself either, not even to the divil.",
-    "Come the equinox, and every fool on the coast thinks himself a prophet, 'tis a bad habit.",
-    "Keep the oil in the lamp, and you'll want for nothin' till the morning.",
-    "The wind that blows you home is not the wind that blew you out, 'tis never the same.",
-    "Nowt is certain but the tide, and the tide does not care.",
-    "An empty net is a lesson, not a punishment, and the divil takes his cut elsewhere.",
-    "When the dog is sick and the glass is fallin', stay home.",
-    "The sea giveth and the sea taketh, mostly in the same day, and nowt in between."
+    "Flat water makes me nervous.",
+    "Net needs mendin'.",
+    "Rain on the wind.",
+    "The glass is fallin'. Take the boat out early.",
+    "Rope is frayed. I have nowt to replace it with.",
+    "'Tis out further than usual. You could walk to the point and back.",
+    "There's a leak in the boat. I have caulked it twice, and it is holdin' for now.",
+    "Bait goes short by the end of the week. I am buyin' more of it.",
+    "The wind will come round to the west by morning. I would not be out in it, divil or no.",
+    "My hands are cracked. The cold does that, and I have nowt to rub on them.",
+    "The fish are late this year. 'Tis not a good sign for the winter.",
+    "We had a good day last week. I filled the basket, and I am still eatin' it.",
+    "The lamp in the hut is out. I have nowt left to fill it with.",
+    "There's a storm comin' off the water. Get the shutters in, or the roof will go.",
+    "The dog went in and would not come out. I went after him, and the divil nearly had me.",
+    "The net is mended. It will do another season, and I am not rushin' to buy a new one.",
+    "I lost a good hook in the rocks on the last trip. I am still cross, the divil take it.",
+    "The harbour is silting up. It is gettin' shallow, and boats will be in the mud by spring.",
+    "Sea fog for three days. I could not see the pier, and I am not goin' out in it.",
+    "The kettle's on. Sit down and wait for it, and do not go touchin' the stove."
   ],
   "frames": {
     "greet": [
-      "Ah, there you are. {fact}. Sit out of the wind, 'tis bitter today.",
-      "Well now, {fact}. Och, was it a hard walk to get here?",
-      "You found me at {fact}. Och, the tide is out, so walk soft.",
-      "Aye, {fact}. Mind how you step, the ground is soft this side.",
-      "Hello to you, {player}. {fact}. Have you found your sea legs yet, or are you still findin' them?",
-      "So, {fact}. I was countin' what the tide left me."
+      "Ah, there you are. {fact}. Sit out of the wind, 'tis bitter this morning.",
+      "Well now, {fact}. Och, was it a long walk to get here?",
+      "You found me at {fact}. Och, the tide is out, so go easy on the ground.",
+      "Aye, {fact}. Mind how you step, it is soft ground this side of the door.",
+      "Hello to you, {player}. {fact}. Have you found your sea legs yet?",
+      "So, {fact}. I was countin' what the tide left on the sand."
     ],
     "quest": [
-      "Aye, {fact}. I'll go when the weather lets me, and not before.",
-      "{fact}, is it. 'Tis a long pull, and I have made it before.",
-      "Right. {fact}. I'll take the boat at slack water, before the evenin' wind rises.",
-      "Och, right. {fact}. I'll go now while the weather's still quiet.",
-      "That'd be {fact}. Give me a tide and I will see it done, 'tis no great ask.",
-      "Aye, {fact}. There's nothin' in this for me, but I will go."
+      "Aye, {fact}. I'll go when the weather lets me.",
+      "{fact}, is it. 'Tis a long pull, but I have made it before.",
+      "Right. {fact}. I'll take the boat at slack water, before the evenin' wind comes up.",
+      "Och, right. {fact}. I'll go now, while the weather is still quiet.",
+      "That'd be {fact}. Give me a tide and I will see it done, 'tis a fair ask.",
+      "Aye, {fact}. There's nothin' in it for me, but I will go all the same."
     ],
     "rumor": [
-      "Is that so. {fact}, and {rumor}. I would not credit a word of it, 'tis never enough.",
-      "{fact}. That's a thing to say out loud. What else have you been listenin' to?",
-      "They tell me {rumor}. It concerns {fact}. There's a many things told in this world, and nowt in it solid.",
-      "Now that's a tale. {rumor}. They say it concerns {fact}, and who was askin'?",
-      "I heard {rumor}. It concerns {fact}, and nowt good comes of listenin' on a wet night.",
-      "{rumor_who}, is it, and {fact} with it. The divil has a long reach for news."
+      "{rumor}. Och, that is what they are saying about {rumor_who}, down at {fact}.",
+      "Somebody told me at {fact}. I will tell you what I have, 'tis not much. {rumor}",
+      "They were saying it about {rumor_who}, over at {fact}. {rumor}",
+      "I saw {rumor_who} at {fact}. I was mindin' my own business. {rumor}",
+      "It came from {fact}. I would not repeat it, 'tis not my business. {rumor}",
+      "Somebody told me at {fact}. It concerns {rumor_who}. {rumor}"
     ],
     "gossip": [
-      "Ah, the folk. {fact}. They talk a great deal and nowt of it true.",
-      "There's {fact} for them, is there not. Och, the whole coast is on it.",
-      "Aye, {fact}. I heard. It's the kind of thing that gets about.",
-      "Well, {fact}. 'Tis not my business, but I will tell you what I saw.",
-      "There's talk of {fact}. Nowt surprises me, but the divil likes a story.",
-      "{fact}, eh. I'd sooner be fishin' than listenin' to that.",
-      "{rumor}. Och, that's the talk of {fact}, and it comes to me down the wind, like all talk does.",
-      "Aye, there's talk of {fact}. I'll tell you what I heard. {rumor}",
-      "{rumor_who} is the one they're talkin' about, and {fact} is the matter of it. The sum of it: {detail}. Nowt more from me than that."
+      "{rumor}. Och, that is the talk about {rumor_who}, and it started at {fact}. I have nowt to add.",
+      "They are talkin' of {rumor_who} at {fact}. I have heard worse of them. {rumor}",
+      "{rumor}. That came from {fact}, and it is about {rumor_who}. I say nowt.",
+      "Word gets around {fact}. It is about {rumor_who}, and mind what you do with it, 'cos it comes back. {rumor}",
+      "They say {rumor_who} is in trouble at {fact}. I was askin' after them. {rumor}",
+      "Ask anyone at {fact} about {rumor_who}. They will tell you, 'cos they tell everyone. {rumor}"
     ],
     "trade": [
-      "I have {item} here at {fact}. A fair price, or no sale, 'tis how I work.",
-      "{item} from {fact}? Aye, I can do that. What are you after?",
-      "Here's {item} from {fact}. Straight goods, straight price. Nowt else to say.",
-      "You'd be after {item} at {fact}. Aye, I have one, and it's sound.",
-      "A trade, then. {item} from {fact} for coin, and we shake on it, 'tis done.",
-      "I don't part with {item} easy. But you're at {fact} now, and I would not leave you short, 'tis that simple."
+      "I have {fact}. It is the best I have, and the price is fair.",
+      "{fact}, is it? Aye, that I have. What are you after?",
+      "I have {fact} here. Came up on the last trip, and I took a good haul.",
+      "You would be after {fact}. Aye, I have one of those, and the price is the same as last week.",
+      "{fact} for coin, then, and we shake hands on it. 'Tis done.",
+      "I do not part with {fact} easy. Here now, and I would not leave you short."
     ],
     "warn": [
-      "Careful now. {fact}. There's a tide there that'll take the leg off you, divil take it.",
-      "Don't go near {fact}. The divil lives in that water.",
-      "{fact}, is it? Aye, well. The wind there is not what it was.",
-      "I'd not go to {fact} today. The glass says wrong, and the divil's in it.",
-      "There's danger at {fact}. Nowt good waits there.",
-      "Listen. {fact} is no place to be after dark. 'Tis not with that wind behind you."
+      "Careful now. {fact}. There is a tide there that will take the leg off you, divil take it.",
+      "Do not go near {fact}. The divil has his home in that water.",
+      "{fact}, is it? Aye, well. The wind there is not what it was last week.",
+      "I would not go to {fact} today. The glass says wrong, and the divil is in it.",
+      "There is danger at {fact}. Nowt good waits there.",
+      "Listen. {fact} is no place to be after dark. 'Tis not a place to be with that wind behind you."
     ],
     "refuse": [
-      "No, and I will not be argued out of it, 'tis settled.",
-      "That's not for me. 'Tis not my business.",
-      "Nowt doing. You'd want to ask another.",
-      "I'll not. 'Tis my own work, and there's weather to mind.",
-      "No. Aye, no. I don't want a part of it.",
+      "No, and I will not be argued round on it.",
+      "That's not for me. 'Tis not my business to do that.",
+      "Nowt doing. You would want to ask another.",
+      "I'll not. 'Tis my own work, and there is weather to mind.",
+      "No. Aye, no. I do not want a part of it.",
       "Not for me. Nowt in it that I would want."
     ],
     "farewell": [
-      "Safe passage to you. Mind the tide, 'tis running fast today.",
-      "Good luck. 'Tis a hard coast, but you're sturdy enough.",
-      "Go on now. Aye, and come back when the glass is fair.",
-      "Off with you. The divil keep you from the worst of it.",
-      "Farewell. Nowt travels well in this wind, so go while you can.",
-      "Take care of yourself, {npc_name}. 'Tis all I have got for you."
+      "Safe passage to you. Mind the tide, 'tis running fast this morning.",
+      "Good luck. 'Tis a hard coast, but you are sturdy enough.",
+      "Go on now. Aye, and come back when the glass is fair again.",
+      "Off with you. The divil keep you from the worst of it today.",
+      "Farewell. Nowt travels well in this wind, so go while you still can.",
+      "Take care of yourself, {npc_name}. 'Tis all I have got for you today."
     ],
     "none": [
-      "I have nowt to tell you, and I would not make it up.",
-      "There's nothin' I can add to that.",
-      "I don't know, and 'tis better than guessin'.",
-      "Well, now. That's a hard one. 'Tis not a thing I would answer blind.",
-      "Ask me again when the wind changes. I've nowt now.",
-      "There's no answer I can stand behind. The divil knows, and he's busy."
+      "I have nowt to tell you, and I would not make it up either.",
+      "There's nothin' I can add to that, and I am not goin' to try.",
+      "I do not know, and 'tis better than guessin'.",
+      "Well, now. That is a hard one. 'Tis not a thing I would answer blind.",
+      "Ask me again when the wind changes. I have nowt now.",
+      "There is no answer I can stand behind. The divil knows, and he is busy."
     ]
   }
 }

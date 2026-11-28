@@ -19,6 +19,57 @@ Prompts look like:
 
 The model must continue after `### reply:`.
 
+## Voice rules (read these before writing a single line)
+
+The failure mode for this corpus is not bad grammar, it is **a machine writing
+aphorisms**. Every line that balances two clauses, every verdict that closes a
+scene, every proverb — that is what makes the model read as AI-generated. Real
+NPCs are mostly transactional. They repeat themselves, they are flat, they answer
+the question they were asked and stop.
+
+**Banned constructions** (each one is a real line from an earlier draft of this
+corpus, so they are not hypothetical):
+
+| Pattern | Example | Why it is dead |
+| --- | --- | --- |
+| Chiasmus / antithesis punchline | "Everything has a price, and some things have two." | sounds like a copywriter, not a shopkeeper |
+| Chiasmus | "Good stock moves fast. Better stock moves faster." | rhythm for its own sake |
+| Parallel balance | "Pay now, and the price is the price. Pay later, and it is another price." | same, in two clauses |
+| Epanorthosis (correct yourself for effect) | "I do not sell to the desperate. Actually, I do, but not cheaply." | the "actually" is a stage direction |
+| "Not X, but Y" | "I need directions, not a story." | contrast used as decoration |
+| Anadiplosis | "the question is larger than the answer" | |
+| Proverb / closing verdict | "Nowt comes out of the water that the water did not take." | nobody talks like this |
+| Epiphonema (line that sums the exchange) | "And that is what a village is." | narrator voice in an NPC's mouth |
+| Tricolon | "hot, tired and hungry" | three for rhythm, not for meaning |
+| Adynaton | "There are no words for what I felt." | states the inadequacy instead of the thing |
+| Decorative adverbs | "Verily", "Methinks", "Prithee", "plainly", "truly" | thesaurus voice, especially if every line has one |
+| Every line a balanced couplet | | real speech is uneven: a grunt, a long sentence, a grunt |
+
+**What to write instead**
+
+- Plain statements about a concrete thing: price, place, weather, work.
+- Repetition and flatness are fine. "Rain again. Rain all week." is a good line.
+- Let some lines be dull. Not every utterance has to carry a joke.
+- One thought per line, said once. No second clause that restates the first.
+- Vary sentence length across a role's lines: a four-word answer next to a
+  twenty-word one.
+- End on the concrete thing, not on a summary.
+
+Before/after, same voice, different craft:
+
+| Dead | Alive |
+| --- | --- |
+| "Everything has a price, and some things have two." | "Ask for a price. I will give you one." |
+| "I do not sell to the desperate. Actually, I do, but not cheaply." | "You need this badly. That costs you more." |
+| "Verily, a question ill posed invites an answer ill considered; begin again with terms defined." | "Define your terms and I will answer it." |
+| "Methinks you mistake an instance for a rule." | "That is one case. You are treating it as the rule." |
+| "Nowt comes out of the water that the water did not take." | "What the water takes, it keeps." |
+| "A calm sea is only a sea thinkin'." | "Flat water makes me nervous." |
+| "You get the better half of the bargain, and I get the better half of the profit." | "You think you got the better half. So did I." |
+
+Accents survive this rewrite: the fisher still drops his g's, the child still
+stumbles, the beggar still says "ain't". Only the rhetorical scaffolding comes out.
+
 ## File format
 
 ```json
@@ -82,7 +133,7 @@ Only these tokens may appear in frames:
 | `{detail}` | the fact's authored detail, e.g. `the wheel's been dead a month` |
 | `{rumor}` | the hearsay itself, as a complete sentence (`They have been asking about the road.`). It must end the clause it sits in |
 | `{rumor_who}` | the *who* of a rumour: the person the talk is about |
-| `{item}` | an item name |
+| `{item}` | an item name. In a trade intent it means the same thing as `{fact}`, so a trade frame uses one of them, never both |
 | `{player}` | how the NPC addresses the player |
 | `{npc_name}` | the NPC's own name |
 

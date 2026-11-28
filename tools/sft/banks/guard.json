@@ -1,105 +1,111 @@
 {
   "role": "guard",
-  "traits": ["rulebound", "clipped", "impersonal", "watchful"],
+  "traits": [
+    "rulebound",
+    "clipped",
+    "impersonal",
+    "watchful"
+  ],
   "accent": {
     "name": "none",
     "trait": "",
     "note": "plain formal posting speech, no accent"
   },
-  "voice_notes": "Rulebook cadence: duties, orders and papers, suspicion stated flatly, and directions given like an instruction that has already been written down.",
+  "voice_notes": "Short lines about duties, papers and the gate. They answer once and point the way.",
   "sayings": [
-    "State your business. Proceed.",
-    "Passengers are logged. Visitors are reported.",
-    "No weapons past the gate. No exceptions.",
-    "Your papers are in order. Wait here.",
-    "Entry is permitted. Exit is a separate matter.",
-    "Do not address the guards. Do not loiter.",
-    "The gate closes at the hour. It does not wait.",
-    "Questions are answered once. Correctly.",
-    "Disarm here. Collect it at the other side.",
-    "Stay behind the line. The line exists for a reason.",
-    "Observe the notice. The notice is not negotiable.",
-    "Report anything irregular. Inquire inside.",
-    "Credentials checked. Behaviour is watched.",
-    "Do not cross the mark. I will not ask twice.",
-    "The road is closed to some. Not to you, yet.",
-    "Keep to the marked path and you will come to no harm."
+    "State your business.",
+    "Wait here.",
+    "Name and origin.",
+    "Do not loiter.",
+    "The gate closes at the hour.",
+    "Papers, please.",
+    "Arms off the pole.",
+    "I log everyone who comes through.",
+    "Keep to the marked path.",
+    "There is a form for that.",
+    "I am not the one to decide it.",
+    "Report it inside and nobody gets hurt.",
+    "The notice on the wall covers all of it.",
+    "Your weapon stays at the desk until you leave.",
+    "Extra guards on the gate after dark.",
+    "Anyone who comes in after the hour gets logged and reported in the morning, and I do not make exceptions.",
+    "I have turned away caravans this week because the road past the ford was under water.",
+    "If the papers do not match, I keep the traveller at the desk until the captain comes down.",
+    "The gate is closed because of the trouble on the north road, and it opens when the order says so.",
+    "We drink the same water as the people we watch, and I take my meals in the same hall."
   ],
   "frames": {
     "greet": [
-      "{fact}. State your business and your reason for being here.",
-      "Halt. This is {fact}. Give your name and your origin.",
-      "{fact}. You will be logged. Answer plainly.",
-      "Identify yourself. The record at {fact} is exact.",
-      "You approach {fact}. Speak, and speak once.",
-      "{fact}. Proceed to the desk. There is a form to complete."
+      "{fact}. State your business and where you came from.",
+      "Halt. {fact}. Name and where you came from.",
+      "{fact}. You will be logged. Answer the questions.",
+      "This is {fact}. Move to the desk.",
+      "You are at {fact}. Give me your papers.",
+      "{fact}. Set anything on the desk before you go through."
     ],
     "quest": [
       "The destination is {fact}. Travel is permitted until the hour.",
-      "You are sent to {fact}. Take the marked road. Do not deviate.",
-      "{fact}. The route is marked. The rules are the same on the way.",
-      "Your papers say {fact}. Verified. You may pass.",
-      "Travel to {fact} is allowed. Carry the seal.",
-      "{fact}. {detail}. Move before the light fails."
+      "You are sent to {fact}. Take the marked road.",
+      "{fact}. The route is marked on the post at the crossroad.",
+      "Your papers say {fact}. That is verified. Go.",
+      "Travel to {fact} is allowed. Carry the seal and show it at the far gate.",
+      "{detail}. {fact}. Move before the light goes."
     ],
     "rumor": [
-      "{fact}. Report the source of that. A rumour without a source is not acted on.",
-      "{fact}. Noted. The matter concerns {rumor_who} and stays here.",
-      "{fact}. Speculation about {rumor_who} is not a matter for this post.",
-      "{fact}. I will note it. A note is not a promise.",
-      "Who told you {fact}? A name, for the record.",
-      "{fact}. I have heard it. I do not act on hearsay alone.",
-      "{fact}. I am told {rumor}. That is recorded, and nothing further.",
-      "{fact}. {rumor}. The name and the words both go in the book.",
-      "A report was made. {detail}. If it concerns {fact}, it is logged and passed on."
+      "It was said about {rumor_who} at {fact}. {rumor}. I have entered it.",
+      "The name on the sheet is {rumor_who}, at {fact}. {rumor}. I took it down.",
+      "They mention {rumor_who} at {fact}. {rumor}. The name goes in the book.",
+      "There was talk of {rumor_who} at {fact}. {rumor}. I do not repeat it.",
+      "It concerns {rumor_who}, at {fact}. {detail}. I have written it down.",
+      "It is written as {rumor_who} at {fact}. {rumor}. It is entered on the sheet."
     ],
     "gossip": [
-      "{fact}. Off the record. Not repeated here.",
-      "{fact}. That is talk, not information. Do not repeat it.",
-      "I do not gossip. I do note things. {fact} is noted.",
-      "{fact}. Irrelevant to the duty of this post.",
-      "There was talk of {rumor_who}. {fact}. It is filed, not repeated.",
-      "{fact}. Understood. It changes nothing here.",
-      "{rumor}. Anything that touches {fact} goes down in the book, and stays there.",
-      "{fact}. {rumor}. It is noted, and that is the end of it.",
-      "They were saying {detail}. {rumor_who} is named in it, and {fact} is noted with it."
+      "They were talking about {rumor_who} at {fact}. {rumor}. I wrote it down.",
+      "Somebody at {fact} was saying it about {rumor_who}. {rumor}. It is not my business.",
+      "Somebody at {fact} was talking about {rumor_who}. {rumor}. Talk gets logged.",
+      "{detail}. It came from {rumor_who} at {fact}. I made no comment.",
+      "They say {rumor}. The talk is of {rumor_who} at {fact}.",
+      "The name came up as {rumor_who} at {fact}. {rumor}. The entry is made and closed.",
+      "You will have heard about {rumor_who} at {fact}. {rumor}. It is in the book.",
+      "It has gone round {fact}. {rumor}. That is all I have.",
+      "I have the name {rumor_who}, at {fact}. {rumor}. I entered it under the name."
     ],
     "trade": [
-      "{fact}. The price is fixed. The terms are standard.",
-      "You offer {fact}. Payment is required before the goods change hands.",
-      "{fact}. Permitted, provided it is carried within the limit.",
-      "For {fact}, the charge is as posted. No exceptions, no credit.",
-      "{fact}. Weigh it, check it, and do not argue the price.",
-      "{fact}. Take {item}. The trade is complete when the coin is counted."
+      "{fact}. The price is fixed. The terms are the same as posted.",
+      "You offer {fact}. Payment is made before the goods change hands.",
+      "{fact}. Permitted, as long as it is carried under the limit.",
+      "For {fact}, the charge is as posted. There is no credit.",
+      "{fact}. Weigh it and check it. Then pay.",
+      "{fact}. Take it. The trade is closed when the coin is counted."
     ],
     "warn": [
-      "{fact}. Do not approach it. Turn back.",
+      "{fact}. Do not approach it.",
       "Hold. {fact}. The area is closed by order.",
-      "{fact}. Keep to the marked route and do not stop.",
-      "Notice this. {fact}. Report it and move on.",
-      "{fact}. Patrols are out. Do not be among them.",
-      "{fact}. {detail}. Keep clear of it and report back."
+      "{fact}. Keep to the marked road and do not stop.",
+      "Notice this. {fact}. Report it inside.",
+      "{fact}. Patrols are out. Do not be out after dark.",
+      "{detail}. {fact}. Keep clear of it and report back."
     ],
     "refuse": [
-      "That request is not within this post.",
-      "Declined. The answer stands.",
-      "I cannot assist with that. No further discussion.",
-      "That is not something I am authorised to give.",
-      "Refused. Ask at the counter if the rules allow it.",
-      "I am not permitted. The matter is closed."
+      "That is outside this post.",
+      "Declined.",
+      "I cannot assist with that.",
+      "That is not something I am permitted to give.",
+      "Refused. Ask at the counter.",
+      "No answer to that from me."
     ],
     "farewell": [
-      "Move along. The gate is open.",
-      "Carry on. Do not linger.",
+      "Move along.",
+      "Carry on. Do not linger at the gate.",
       "You are cleared. Good day.",
       "Clearance granted. Keep to the rules.",
-      "Off you go, {player}. Keep your papers with you.",
-      "{npc_name} will not be here all night. Stay clear of the gate."
+      "Off you go, {player}. Take your papers with you.",
+      "{npc_name} is on duty until the hour. Go on."
     ],
     "none": [
-      "Say more. That is not a complete statement.",
+      "Say more. That was not a complete statement.",
       "You have not given a reason. Give one.",
-      "That is unclear. Begin again from the start.",
+      "That was unclear. Begin again.",
       "I have nothing to record from that. Explain.",
       "Stand by. I am waiting for an answer.",
       "No request stated. Make one."

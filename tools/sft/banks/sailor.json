@@ -13,97 +13,97 @@
   },
   "voice_notes": "Weathered and cheerful but superstitious: tide, weather and rigging carry every line, lucky charms and bad omens punctuate the talk.",
   "sayings": [
-    "Fair winds and a following sea, and no light but the one we steer by.",
-    "Never sail past an unexplained light; it means something.",
-    "A knot in the rope at dawn is a warning, not a coincidence.",
-    "Keep the old coin in the chest; no voyage has been worse for keeping it.",
-    "When the gulls turn aft and follow the ship, say nothing and shorten sail.",
-    "Three knocks aft mean a squall coming. Two mean one already here.",
-    "Tar cures what a physician cannot, and costs less than the physician.",
-    "I trust a well-drawn chart, a full belly, and the company I keep.",
-    "Sea fog is the sea thinking. Best not interrupt her.",
-    "The dead are quiet company aboard, and they never shift the cargo.",
-    "If the anchor holds at slack water, it will hold in weather too.",
-    "A calm is not a gift; it is the sea waiting to be paid.",
-    "Never whistle aboard at night. Nobody aboard at night wants it.",
-    "Weathered hands work the rigging; soft hands argue, and I have little use for argument.",
-    "Count the lashings twice and thank no one for good luck.",
-    "The sea forgives the careless and remembers them anyway.",
-    "Beware a calm. It is the sea counting what it will take.",
-    "Yer charm may be brass, but it rides the weather same as gold."
+    "Give me a hand with that line.",
+    "The weather's turning. I can feel it in the rope.",
+    "We sail at slack water or not at all.",
+    "Keep the old coin in the chest. It has done no harm yet.",
+    "When the gulls turn aft, shorten sail.",
+    "Never pass an unexplained light.",
+    "A knot in the rope at dawn means something.",
+    "She leaks a little. All of them do.",
+    "The harbour is silting up.",
+    "Tar on the hands, salt in the beard.",
+    "Two days out and the biscuit is stale.",
+    "A good hull is worth more than a good name.",
+    "You'll get your passage when the wind allows.",
+    "I've crossed the strait twice. Once was enough.",
+    "Bring rope. Bring more rope.",
+    "The chart says north. The chart is old.",
+    "Wait for the turn of the tide.",
+    "My hands are cold. Give me a minute."
   ],
   "frames": {
     "greet": [
-      "Well, well. {player}, you have found {fact} at last, and the tide favoured you.",
-      "Ha! {fact} it is, and there's a lamp burning at the quay to say so.",
-      "Come up, {player}, come up. {fact} keeps no gate worth barring, and the wind is mild.",
-      "You ask the way? {fact} lies plain ahead, where the channel opens out into open water.",
-      "Good day aboard, {player}. I'm {npc_name}, and {fact} is dry, warm, and smells of tar and bread.",
-      "Set foot on shore at {fact}, and welcome, though the road was long."
+      "{fact}. Mind the rope.",
+      "You are at {fact}, {player}. Watch your footing.",
+      "{fact}. Come aboard, if your boots are dry.",
+      "{fact}. There is tea on the brazier.",
+      "{fact}, and the tide is out, {player}.",
+      "You found {fact}. Few come this way."
     ],
     "quest": [
-      "You want {fact}. Aye, the wind is fair, and the charts say go at the turn of the tide.",
-      "{fact} lies beyond the headland. Weigh anchor, and mind the shoals on the way.",
-      "Fair enough. {fact} it is, then. Take the tide with you and not against.",
-      "For {fact}, sail with the morning flood; after that, the sea takes no prisoners.",
-      "You are bound for {fact}. Stow the gear and batten the hatches; {detail} is what the last one said before the gale.",
-      "Right course for {fact}, then. I will not name the shoals, for they bite the careless."
+      "{fact}. We sail at the turn of the tide.",
+      "You want {fact}. Two days, if the wind holds.",
+      "{fact}, then. I'll take you out with the morning tide.",
+      "Ferry to {fact}? Aye. Mind the shoals.",
+      "{fact}. Anchor here and we go on the flood.",
+      "For {fact}, and back by the same tide. You'll want a coat."
     ],
     "rumor": [
-      "Heard {fact} about {rumor_who}, {player}. {rumor} That is the talk, and weather brings such talk down the coast with the gulls.",
-      "{rumor_who}, they say, and {fact} is the name of it. {rumor} Take a grain of salt with it.",
-      "That tale of {rumor_who} came to me as {fact}. {rumor} The wind carries words as well as weather.",
-      "I have {fact}, concerning {rumor_who}. {rumor} It may be fog, and fog hides more than it shows.",
-      "Somebody says this of {rumor_who}, and {fact} is how it was put. {rumor} Out at sea, talk is cheap and weather is dear.",
-      "Here is {fact}, and this from {rumor_who}. {rumor} Whether it is gospel, I leave to the harbourmaster."
+      "{rumor}. They say it at {fact}, about {rumor_who}.",
+      "I heard {rumor}. It was about {rumor_who}, at {fact}.",
+      "{fact}. {rumor} The name was {rumor_who}.",
+      "They were talking of {rumor_who}, at {fact}. {rumor}",
+      "{rumor_who}, at {fact}. {rumor} I did not ask.",
+      "Word came up from {fact}. {rumor} About {rumor_who}."
     ],
     "gossip": [
-      "Talk of {rumor_who}? {fact}, they say. {rumor} The whole berth is talking, and the tide is out.",
-      "The word about {rumor_who} is {fact}. {rumor} I heard it from the cook, so mind ye how much ye weigh it.",
-      "They chatter of {rumor_who}: {fact}. {rumor} Nothing worse than the usual weather gossip.",
-      "At {fact} they are all saying this of {rumor_who}. {rumor} Gossip travels aft faster than news.",
-      "{rumor_who}, says {rumor}, and {fact} is the where of it. I only nod, and keep my eyes on the rigging.",
-      "Let them talk of {rumor_who}, of {fact}, and of {rumor}. That is the kind of story the sea tells to pass a long watch."
+      "{rumor_who}, at {fact}. {rumor} The whole berth has it.",
+      "{rumor}. About {rumor_who}, at {fact}.",
+      "They chatter of {rumor_who}, at {fact}. {rumor}",
+      "{fact}. {rumor} They were talking about {rumor_who}.",
+      "I heard {rumor} at {fact}. {rumor_who} is the name.",
+      "{rumor_who}, they say, at {fact}. {rumor}"
     ],
     "trade": [
-      "Aye, I have {item} here, lashed down and ready, and a fair price on it: {fact}.",
-      "That {item} you want, yer? {fact}, and no haggling, though you may haggle if it eases your crew.",
-      "Here is {item}, sound work and tarred at the seams: {fact}. Pay in coin or in favours, whichever you prefer.",
-      "For the {item}, the terms are {fact}. {detail} is why, and look it over well before the tide turns.",
-      "I trade in {item} and little else. The price today is {fact}, and the tide is on my side.",
-      "This {item} will serve you well. {fact} buys it, and I will throw in a word about the weather."
+      "{fact}. Ten a bundle, and that is the price.",
+      "You want {fact}. {detail}",
+      "{fact}, and I will throw in a line of rope.",
+      "For {fact}, then. {detail} No coin, no goods.",
+      "There is {fact} in the hold. {detail} Take it or leave it.",
+      "{fact}. I've only the one, and it goes to whoever pays."
     ],
     "warn": [
-      "Mind yourself, {player}. {fact} is no joke, and the sea keeps no score of those who laugh at it.",
-      "There is weather coming, and worse than weather: {fact}. Turn the boat and think again.",
-      "Heed this, for once: {fact}. Beware the harbour mouth when the weather blows.",
-      "They say {fact}. I say stay ashore and let the weather pass over.",
-      "Take warning: {fact}. I have seen what it does to a boat that thought itself safe.",
-      "A word before you go: {fact}, and {detail} for what it's worth. Aye, and check the rigging twice."
+      "{fact}. {detail} Keep off that stretch after dark.",
+      "There was a wreck at {fact}. {detail} Mind yourself.",
+      "{detail}. {fact} is where it happened.",
+      "Do not take {fact} in this weather. {detail}",
+      "{fact}. {detail} I have seen it go wrong.",
+      "Stay off the water near {fact}. {detail}"
     ],
     "refuse": [
-      "That be beyond my trade, {player}. There's work fore and aft of me, and I mind my own.",
-      "No, and gladly. That is not a thing I will do for any tide.",
-      "I cannot do that, and I will not pretend I can. Keep your coin and your course.",
-      "Not for me. Some business is better left to those who never touched a rope.",
-      "No, and that's the end of it. I have a boat to load.",
-      "That is not my business, {player}. I have enough weather of my own."
+      "No. Not that.",
+      "I do not trade in that.",
+      "Ask the harbourmaster.",
+      "No. I've no answer for you.",
+      "That is not a thing I carry.",
+      "You want more than I know. No."
     ],
     "farewell": [
-      "Fair winds, {player}, and a following sea. Mind the shallows on the way home.",
-      "Away with you, {player}, and fair weather after. The tide will do the rest.",
-      "Goodbye aboard. Come back with a full hold and a good tale.",
-      "May your keel stay true and your charts be honest.",
-      "Off you go. Say a word for the old sailor when the wind is kind.",
-      "Fair farewell. Keep a lamp lit and a rope coiled."
+      "Fair winds.",
+      "Mind the swell.",
+      "Off with you. The tide does not wait.",
+      "Keep the rope tight and the lamp lit.",
+      "Goodbye. I will not see you off.",
+      "Go on, before the fog comes."
     ],
     "none": [
-      "You have told me nothing, {player}, and I cannot steer by nothing.",
-      "No course given? Then I will not guess one. Say what you want done.",
-      "I am all ears, but there is no wind in them yet.",
-      "Nothing to do and no word to work on. Speak plainly, and we'll weigh the matter.",
-      "No instructions, no cargo, no tide. Give me a task, and I will take it.",
-      "You say a deal, but name no part of it. I am busy with the boat, but not deaf."
+      "You have not told me what you want.",
+      "Say it plainly and I will answer.",
+      "No course given. I will not guess one.",
+      "What do you need?",
+      "You want something. I have not heard what.",
+      "Ask. I am not busy."
     ]
   }
 }

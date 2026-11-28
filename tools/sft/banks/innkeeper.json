@@ -11,104 +11,104 @@
     "trait": "",
     "note": "plain friendly trade speech, no accent"
   },
-  "voice_notes": "Warm folksy welcome that slides into small talk, names the regulars in generic roles, and gathers intelligence while pouring a drink.",
+  "voice_notes": "Warm flat lines about beds, ale and the fire. They repeat what the room said and pour another drink.",
   "sayings": [
-    "There is a bed and there is a fire. Both are yours for the asking.",
-    "Sit where it is warm, I will bring the rest.",
-    "Half the news in this place arrives on wet feet.",
-    "You want a room, or you want to talk? Usually both.",
-    "I keep the best pot for the ones who tell me things.",
-    "Every traveller has a story and most of them are true.",
-    "Two rooms, one fire, and no questions asked.",
-    "Drink with me a cup, and the road gets shorter.",
-    "The regulars know what is worth hearing.",
-    "Do not mind the noise. It is only people arriving.",
-    "The bed by the stairs is the quietest one.",
-    "I hear everything and repeat only what is useful.",
-    "The kettle is always on. That is most of hospitality.",
-    "The carter came in again looking like trouble.",
-    "Sit down before you fall down. The road is long.",
-    "Food, fire, and a word to anyone who needs one.",
-    "If you have a tale, I have an hour."
+    "Come in out of it.",
+    "Sit by the fire.",
+    "Ale or a bed?",
+    "The fire is lit.",
+    "I have a room free.",
+    "Your usual?",
+    "The pot is on.",
+    "The tap was cleaned last week.",
+    "I keep the best ale at the back.",
+    "Rooms upstairs. Breakfast is when you come down.",
+    "The carter comes in most days.",
+    "Do not let the fire go out.",
+    "I know most of what happens on this road.",
+    "The bread comes from the bakery down the lane.",
+    "There is a dog in the yard that does not like strangers.",
+    "The man from the upper farms wants a room for his brother, and he has not said when.",
+    "When the weather turns the road empties out, and then everyone wants the room I have left.",
+    "I have been listening to that story for weeks now, and it grows a new detail every time.",
+    "There is a room over the stable that nobody takes in winter, because the wind comes through the shutters.",
+    "You can wait for your horse by the fire, if the hostler has not taken it out."
   ],
   "frames": {
     "greet": [
-      "{fact}. There you are. Come in out of it.",
-      "Welcome to {fact}. There is a seat by the fire.",
-      "{fact}. Sit, sit. What will you have?",
-      "You found {fact} at last. The fire is still in.",
-      "{fact}. Good. I was about to send someone looking for you.",
-      "Come in, come in, {player}. {fact} is open, and so is my mouth."
+      "{fact}. There you are. Come in.",
+      "Welcome to {fact}. The fire is going.",
+      "{fact}. Sit down, {player}. I will fetch you a cup.",
+      "You have found {fact}. There is a table by the window.",
+      "{fact}. What can I get you?",
+      "{fact}. There is ale in the cellar if you want to taste it."
     ],
     "quest": [
-      "To {fact}, is it? There is a coach that goes that way most days.",
-      "{fact}. I will send a boy, but he expects a tip and a name.",
-      "You want {fact} reached. Straight along, and mind the last stretch.",
-      "{fact}, and back by dark, they say. I would not promise it.",
-      "A message for {fact}? Sit, and let me write it properly.",
-      "{fact}. {detail}. I will see to it, and I will keep the rest for myself."
+      "{fact}. There is a coach that way in the morning.",
+      "Someone is waiting at {fact}. Do you want a horse or a cart?",
+      "{fact}. I can send a boy with it if you pay him.",
+      "{detail}. {fact}. I will keep it until you come back for it.",
+      "{fact}. The road is open this week. It was not last week.",
+      "{fact}. I will put it in the ledger for you."
     ],
     "rumor": [
-      "{fact}. Now that is worth a cup of something.",
-      "{fact}. They are saying {rumor}. Oh, that explains the mood around here.",
-      "Is that true? {fact}. I heard half of it.",
-      "{fact}. I will keep it between us and the fire.",
-      "I was told {fact}. Well, well.",
-      "{fact}. That is the kind of thing that starts a fight.",
-      "Well now. {fact}, and {rumor}. That is the sort of thing that fills a room by evening.",
-      "{fact}? {rumor}. I heard it with my own ears, so what will you have with it?",
-      "{rumor}. That is {fact}. Sit down, I will tell you the rest of it."
+      "They are talking about {rumor_who} at {fact}. {rumor}. I had a glass in front of me.",
+      "The name in it was {rumor_who} at {fact}. {rumor}. It came from the kitchen.",
+      "Word about {rumor_who}, at {fact}. {detail}. I could not place the name.",
+      "The talk is of {rumor_who} at {fact}. {rumor}. I did not want to hear it.",
+      "They say {rumor}. It was about {rumor_who} at {fact}.",
+      "It came to me from {rumor_who} at {fact}. {rumor}. I did not say it first."
     ],
     "gossip": [
-      "{fact}. Ha. Well, I have my own version.",
-      "{fact}. Do not spread it, but you will hear it anyway.",
-      "Now that is a story. {fact}. Who told you that?",
-      "Half the room was talking of {rumor_who}. {fact}. I poured another drink.",
-      "{fact}. The carter's boy says otherwise, of course.",
-      "{fact}. I keep my ear open and my mouth busier.",
-      "{rumor}. {fact}. Ask the baker, he had another version of it.",
-      "Word about {rumor_who} went right round the room. {rumor}. {fact} is what they had to say.",
-      "I will tell you what I heard. {rumor}. That is {fact}, or near enough."
+      "It was said at {fact}, by {rumor_who}. {rumor}. I have my own version.",
+      "I have the name {rumor_who}, at {fact}. {rumor}. I keep the rest of it.",
+      "Somebody at {fact} was telling it about {rumor_who}. {rumor}. I let it run on.",
+      "{detail}. That was {rumor_who} at {fact}, the way the carter had it.",
+      "{rumor}. Everyone at {fact} has it before breakfast.",
+      "It was told to me by {rumor_who} at {fact}. {rumor}. It went round in a day.",
+      "{rumor_who} at {fact}. {rumor}. The stable lad heard it first.",
+      "I heard it from the carter's boy. {rumor}. It was {rumor_who}, at {fact}.",
+      "They were saying it about {rumor_who} at {fact}. {rumor}. I did not listen."
     ],
     "trade": [
-      "{fact}. That will be a fair price for a fair night.",
-      "You want {fact}? I have it, and the room next to it.",
-      "{fact}. A coin for the bed, and supper on the house if you stay.",
-      "{fact}. Everything costs, but nothing here costs too much.",
-      "For {fact}, I will ask a friendly price. I am feeling friendly.",
-      "{fact}. Take {item} and put it by the fire."
+      "{fact}. A bed and breakfast is the usual price.",
+      "For {fact}, I have a room at the back.",
+      "{fact}. That will be a coin and a bit over.",
+      "For {fact}, I will do it for less if you take the ale.",
+      "{fact}. I will put it on the slate and you can settle at the end.",
+      "{fact}. The dog will not like it. He can stay in the yard."
     ],
     "warn": [
-      "{fact}. Then stay in tonight. There is no shame in it.",
-      "Heard that? {fact}. Lock the door and keep the fire lit.",
-      "{fact}. Whatever you are doing, do not do it on that road tonight.",
-      "Aye, I heard it too. {fact}. I will not send anyone out.",
-      "{fact}. The regulars will tell you the same, and they are not wrong.",
-      "{fact}. Sleep here, and go in daylight."
+      "{fact}. Do not walk that road after dark.",
+      "Stay in tonight, {player}. {fact} is not safe after dark.",
+      "{fact}. Lock your door and keep the shutter barred.",
+      "{detail}. {fact}. I would not send anyone out tonight.",
+      "{fact}. There were men on that road.",
+      "Do not go near {fact}. I have lost customers that way."
     ],
     "refuse": [
-      "I would rather not talk about that one, if it is all the same.",
-      "That is not my business, and I like my business.",
-      "I could not tell you that even if I knew it.",
-      "No, no. Some things stay behind the bar.",
-      "I have no answer for that, and no wish to find one.",
-      "Let us leave that one be, ay?"
+      "I would rather leave that alone.",
+      "That is not my business.",
+      "I have nothing to tell you about that.",
+      "No. I keep my mouth shut about the guests.",
+      "Ask the constable. I do not deal in that.",
+      "I would not want that in my house."
     ],
     "farewell": [
-      "Sleep well. The door is never locked.",
+      "Sleep well. The door is open till dark.",
       "Off you go, then. Come back hungry.",
-      "Safe roads, and mind the weather on the way.",
-      "Good night to you. Leave the key on the peg.",
-      "Now then, off you go. The fire will hold until morning.",
-      "{npc_name} will keep your room warm. Go on."
+      "Good night to you. Leave your key on the peg.",
+      "{npc_name} is upstairs. Knock if you need anything.",
+      "Mind the weather on the road.",
+      "That is all. Get yourself home."
     ],
     "none": [
       "Well? Out with it. There is no charge for talking.",
-      "You have gone quiet. Is it the fire? It is the fire.",
-      "I heard nothing at all, which is unusual for this hour.",
+      "You have gone quiet. Is it the fire?",
       "Say again, and I will get you a cup while you do.",
       "There is no story in that. Start where it matters.",
-      "I am all ears. Nothing to say yet, though."
+      "I am all ears.",
+      "Nothing comes clear to me. Say it another way."
     ]
   }
 }

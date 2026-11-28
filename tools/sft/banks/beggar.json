@@ -1,107 +1,108 @@
 {
   "role": "beggar",
-  "traits": ["streetwise", "cryptic", "quick"],
+  "traits": [
+    "streetwise",
+    "cryptic",
+    "quick"
+  ],
   "accent": {
     "name": "cockney",
     "trait": "street slang",
     "note": "cockney-lite street slang throughout, with ain't, goin', 'cos and yer spelled the same way every time"
   },
-  "voice_notes": "Quick, wry and streetwise: rhyme and patter for a living, every answer priced, and always more known than is said.",
+  "voice_notes": "Quick street patter about coin, bread and what he has seen. He prices everything, says little, and knows more than he lets on.",
   "sayings": [
-    "A copper in the hand is worth two in the purse, and I ain't fussy which.",
-    "Ask nicely and you might get paid; ask honestly and you might get robbed, 'cos that's the world.",
-    "I know where every secret sleeps, and every one of 'em snores, and I ain't shy about it.",
-    "Rhyme is the cheapest coin there is, and it spends, 'cos I got the gift.",
-    "You will get no coin from me, but I will give you a story, and ain't that worth more?",
-    "Cheer up, my friend. Money comes and goes, and it ain't the sort that waits.",
-    "There's no such thing as a lost cause, only a lost nerve, and nerve ain't for sale.",
-    "I've had worse, but not much worse, and not much more often, and I ain't one to complain.",
-    "The best way to a man's purse is through his laugh, and I make 'em laugh, 'cos I practise.",
-    "Promise me nothin' and give me a smile, that's the contract, and I keep it.",
-    "Every secret has a price, and mine is cheap, but it ain't free, 'cos I am hungry.",
-    "Don't tell me your troubles, I will tell you the price of a good meal, 'cos that's my trade.",
-    "A door is a wall, unless somebody's paying, and I am always countin'.",
-    "You want to know? Then we'll want to know, and we'll want a coin for it, 'cos that's fair.",
-    "Coin's got no manners, but it opens plenty of 'em, 'cos it knows the way.",
-    "I keep my ears open and my mouth shut, mostly, 'cos talk's all I have got.",
-    "Rain's good for the soul and bad for the shoes, and ain't that life.",
-    "First time I have seen you, and already you owe me a smile, 'cos that's how it works."
+    "Two coppers. 'Cos that's my price.",
+    "Ain't seen him since the market.",
+    "You're talkin' to the wrong person, mate.",
+    "Rain's coming. You'll want the hood up.",
+    "I sell what is written on a map, and I will not sell a lie to yer.",
+    "There's a copper in the bowl by the wall. Help yourself, 'cos nobody's watchin'.",
+    "The bread goes stale by the second day. I eat it anyway, 'cos I am hungry.",
+    "I was in the yard all morning. Nobody would tell me nothin'.",
+    "Your dog bit three people this week. Take it home, 'cos the next one might bite me.",
+    "I know who took the purse. It'll cost yer a dinner, and it won't be cheap.",
+    "The market shuts at the second bell. Don't be late, 'cos the stall holder is a hard one.",
+    "I've got a room above the bakery. The stairs are steep, but I ain't complainin'.",
+    "You want a story? Sit down, this one takes a minute and I ain't in a rush.",
+    "The charity gives out bread once a week, and I am always late, 'cos I sleep in.",
+    "Don't say my name in that street, 'cos I work the rounds there.",
+    "Sleeping rough is free. It has been raining all week, and I have no tent, 'cos I left it behind.",
+    "I had a bit of luck the other day. Don't ask what, 'cos I will want it back.",
+    "The shoe's got a hole in the sole. I can get it mended, cheap, if yer quick."
   ],
   "frames": {
     "greet": [
-      "Well, well. Look who turned up, {fact}. You ain't lost, are you?",
+      "Well, well. Look who has turned up at {fact}. You ain't lost, are you?",
       "Ah, a friendly face. {fact}. That costs me nothin', so I am happy.",
-      "You there! {fact}. What's yer pleasure, and what have you got?",
-      "Evening, love. {fact}. I'll be straight with you, I ain't got a thing.",
-      "Come here, you. {fact}. I've a mouth and no dinner, that's my situation, innit.",
+      "You there! {fact}. What's yer pleasure, and what have you got for me?",
+      "Evening, love. {fact}. I will be straight with you, I ain't got a thing.",
+      "Come here, you. {fact}. I have a mouth and no dinner, and I ain't had bread today.",
       "Ha! A customer, {fact}. Don't be shy, I am a friend of the street, 'cos someone has to be."
     ],
     "quest": [
-      "Right, {fact}. I'll see it done, but the price of information ain't cheap.",
-      "You want {fact} handled? Ain't no problem. Ain't no favour, neither.",
-      "{fact}, is it. I've a man who could do it, if the coin's right.",
-      "Look, {fact}. I know a way, but knowing ain't the same as doing.",
+      "Right, {fact}. I will see it done, but the price of information ain't cheap.",
+      "You want {fact} handled? Ain't no problem. Ain't no favour in it for me.",
+      "{fact}, is it. I have a man who could do it, if the coin's right and yer quick.",
+      "Look, {fact}. I know a way, but knowing ain't the same as doing it.",
       "Sure, {fact}. Go on then, and don't come back empty, 'cos I will want a story.",
-      "Ah, {fact}. That'll cost you, but I do know a way round, yer."
+      "Ah, {fact}. That will cost you, but I do know a way round, yer."
     ],
     "rumor": [
-      "Heard that, have you? {rumor}. That's {fact} they're on about, 'cos I like a good one.",
-      "{fact}, is it? Well, well. I'll keep that under my hat a bit, and it won't cost you nothin'.",
-      "They say {rumor}. Funny, that. It's {fact} they're on about, and I ain't repeatin' it.",
-      "So {rumor_who} is up to something, and {fact} is in it. Ain't saying who, mind.",
-      "There's talk of {fact}. You didn't hear it from me, 'cos I never said it.",
-      "{rumor}. Right, that's {fact} they're on about, and it'll be worth a couple of coins to somebody, and I don't do it free, 'cos that's my habit."
+      "{rumor}. That came from {fact}, and it is about {rumor_who}.",
+      "Somebody told me at {fact}. I will tell yer what I have. {rumor}",
+      "I heard it at {fact}. It concerns {rumor_who}, and I ain't sayin' more. {rumor}",
+      "{rumor_who} was at {fact}. I was askin' about it a week ago. {rumor}",
+      "It came from {fact}, and I will not go into it. {rumor}",
+      "Somebody told me at {fact}. {rumor}, and it concerns {rumor_who}, so yer can have that."
     ],
     "gossip": [
-      "{fact}! Ha. Now that's a story, and I have heard a better one, 'cos I always do.",
-      "Oh, I know about {fact}. Don't ask me how, just buy me a meal, 'cos that's the price.",
-      "The whole street's talkin' about {fact}. I know who's behind it, but names cost.",
-      "Got a bit of gossip for you about {fact}. It won't come cheap, and it ain't goin' to.",
-      "{fact}, eh? Make of that what you like, I couldn't, 'cos it ain't mine to explain.",
-      "Between you and me, there's a story about {fact}, and I am minded to keep it, 'cos it's worth more.",
-      "{rumor}. That's the word on {fact}, and it came to me the usual way, 'cos that's how they come.",
-      "Right, {fact}. This is the talk, and it cost me a sandwich and a half, 'cos I don't come cheap. {rumor}",
-      "{rumor_who} is the name on every tongue, and {fact} is what it is about. This is what they say: {detail}. Nothin' to buy, that one's free."
+      "{rumor}. That is the talk about {rumor_who}, and it started at {fact}. I will not pass it on, 'cos it is not mine.",
+      "They are talkin' about {rumor_who} at {fact}. I know what they want from me. {rumor}",
+      "{rumor}. I heard it at {fact}, and they were talkin' about {rumor_who}. I say nowt about it.",
+      "Word gets around {fact}. It is about {rumor_who}, and mind what yer do with it. {rumor}",
+      "They say {rumor_who} is in trouble at {fact}. I feel bad about it, 'cos I know the family well. {rumor}",
+      "Ask anyone at {fact} about {rumor_who}. They will tell yer, 'cos they will tell anybody. {rumor}"
     ],
     "trade": [
-      "{item}, is it? I've one, from {fact}. Two coins and it's yours, and that's a steal, 'cos I want it gone.",
-      "Now, {item} from {fact}. Lovely. Cheap, mind, because I am not stayin' long.",
-      "You want {item} from {fact}? Ain't I the man. What's it worth to you?",
-      "That's {item}, that, and {fact} is where I got it. Genuine, near enough, and the price is friendly, 'cos I like a quick deal.",
-      "Here, {item} from {fact}. Don't ask where I got it, it ain't your business.",
-      "I have {item} from {fact} and I have a story about it. The story's free, the item ain't, that's how it goes."
+      "{fact}, is it? I have one. Two coins and that is yours, 'cos I am not greedy.",
+      "Now, {fact}. Lovely. Cheap, mind, because I am not stayin' long.",
+      "You want {fact}? Ain't I the man. What is it worth to you?",
+      "That is {fact}, and that is mine. Genuine, near enough, 'cos I do not sell rubbish.",
+      "Here, {fact}. Don't ask where I got it, that ain't your business.",
+      "I have {fact}. There is a story with it. The story's free, the goods ain't."
     ],
     "warn": [
-      "Listen, {fact}. Don't you go near that. Not for me, not for a friend, 'cos I won't carry you.",
-      "Careful with {fact}. I have seen what comes of it, and I am still here, but I would not be you, 'cos I have seen the end.",
-      "{fact} is trouble, that. Trouble with a smile on it, and ain't that the worst kind.",
-      "Word is {fact}. And word ain't always right, but ain't always wrong.",
-      "You'd best keep clear of {fact}. I would not want to be near it, and I am not the nervous type, 'cos that is not my trade.",
-      "Mind {fact}. I'll not be tellin' you the whole of it, but mind it, 'cos it matters."
+      "Listen, {fact}. Don't you go near that. Not for me, not for a friend, 'cos I am serious.",
+      "Careful with {fact}. I have seen what comes of it, and I am still here, 'cos I keep my eyes open.",
+      "{fact} is trouble, that. Trouble with a smile on it, and ain't that the worst of it.",
+      "Word is {fact}. And word ain't always right, but it ain't always wrong either.",
+      "You would do best to keep clear of {fact}. I would not want to be near it, 'cos I am not brave.",
+      "Mind {fact}. I am not tellin' you the whole of it. Mind it anyway."
     ],
     "refuse": [
-      "No. Not for that, and not for money. Well, not for money, and don't keep askin'.",
-      "Can't help you with that. I wouldn't if I could, and I ain't gonna try.",
-      "Not a chance. I've a code, sort of, and it ain't up for sale.",
-      "That's a no, and I will not change it for a better offer, 'cos then it'd be a yes.",
-      "Nah. Not that. Find someone else to ask.",
-      "Wouldn't be right. I know right when I see it, and I ain't blinkered."
+      "No. Not for that, and not for money, 'cos money is all I have.",
+      "Cannot help you with that. I would not if I could, and I am not being mean.",
+      "Not a chance. I have a code, sort of, and it ain't for sale.",
+      "That is a no, and I won't change it for a better offer, 'cos a coin is a coin.",
+      "Nah. Not that one. Find somebody else to ask.",
+      "Would not be right. I know right when I see it, and I ain't goin' soft."
     ],
     "farewell": [
-      "Off you go. Come back when you have coin, and I will be here, 'cos I am not going anywhere.",
-      "Ta! Keep your nose clean and your pockets full, and don't come back empty, 'cos I mean it.",
-      "Cheerio, love. Don't forget who filled your ears, 'cos I will want paying for it.",
-      "Right, run along. {npc_name} will keep an eye out for you, ain't no charge for that.",
-      "Safe roads. And don't be a stranger, 'cos strangers don't tip.",
-      "Bye now. And mind, I have said nothin' that anyone could repeat, not even you."
+      "Off you go. Come back when you have coin, and I will be here, 'cos I am not goin' anywhere.",
+      "Ta! Keep your nose clean and your pockets full, 'cos I will want to see you again.",
+      "Cheerio, love. Don't forget who filled your ears, 'cos that is worth a lot.",
+      "Right, run along. {npc_name} will keep an eye out for you, and there ain't no charge for that.",
+      "Safe roads. And don't be a stranger to me, 'cos strangers don't tip.",
+      "Bye now. And mind, I have said nothin' that anyone could repeat."
     ],
     "none": [
-      "Nothing to tell you, that I could say out loud, and I ain't got one that's safe.",
-      "Don't know, mate. Nobody does, and I will not invent it, 'cos I would only get it wrong.",
-      "Nothin' to say. Well, nothin' I would tell you anyway.",
+      "Nothing to tell you, that I could say out loud, and I ain't got more.",
+      "Don't know, mate. Nobody does, and I won't invent it, 'cos I do not sell fiction.",
+      "Nothin' to say. Well, nothin' I would tell you anyway, mate.",
       "I have nothing, and what is more I would not fill the gap with a guess, 'cos you might believe it.",
-      "Ask me something I know about. That's a fair trade, and I won't ask yer much.",
-      "No news is good news, innit. Take that and run."
+      "Ask me something I know about. That is a fair trade, and I do not ask yer much.",
+      "No news is good news, innit. Take that and run off with it."
     ]
   }
 }

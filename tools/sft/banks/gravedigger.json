@@ -13,97 +13,97 @@
   },
   "voice_notes": "Morbid and dry: death is handled as routine work, the living get no sentimental allowance, and the humour is flat gallows humour.",
   "sayings": [
-    "Everyone wants the same two things. They only argue about the order.",
-    "I have buried farmers and kings. The kings were better dressed and no better buried.",
-    "Death is not the hard part. The paperwork is the hard part.",
-    "A grave is a fixed size. Flattery is not.",
-    "The ground takes all comers and makes no argument about it.",
-    "I do not mourn. I dig, I record, and I go home.",
-    "You are not the first to be surprised, and you will not be the last.",
-    "A good plot costs by the depth, not by the name on it.",
-    "We put them down and the years go over them and the grass forgives.",
-    "Live well or badly. It makes no difference to my spade.",
-    "I have seen better men buried and worse men buried. The spade is no judge.",
-    "The bell tolls for everyone. Some are surprised by the sound.",
-    "Ask what they did, not what they meant. Meaning is cheap at the gate.",
-    "The dead do not trouble me. The living queue up, and they are noisier.",
-    "Do not tell me your sorrow. Tell me the size of the hole.",
-    "Time makes a short grave longer only in the telling.",
-    "There is always room. There is never enough hurry.",
-    "Nobody has ever complained that the hole was too large."
+    "Everyone wants the same two things.",
+    "I have buried farmers and kings.",
+    "The ground takes all comers.",
+    "Tell me the size of the hole, not the sorrow.",
+    "A grave is a fixed size.",
+    "Spade work. That is most of it.",
+    "The paperwork takes longer than the digging.",
+    "Six feet and a marker. That is the standard.",
+    "I've seen worse. I've buried worse.",
+    "You want the date. I can do dates.",
+    "Nobody argues with the ground.",
+    "Bring the cloth. I have the rest.",
+    "Names go on a board, and the board fills up.",
+    "It is a job. I do it well.",
+    "Rain puts off the digging. Nothing else does.",
+    "Ask what they did, not what they meant.",
+    "The chapel keeps the register. I keep the spade.",
+    "Sit if you like. I am not finished."
   ],
   "frames": {
     "greet": [
-      "Yes. {fact}. Mind the step, the ground's soft.",
-      "Come in, {player}. {fact}. Mind that stone, it leans.",
-      "You're at {fact}. It smells of chalk and wet earth. That's the trade.",
-      "Morning. {fact} it is. I won't shake your hand, I've only the one.",
-      "Yes, {player}. I'm {npc_name}, at {fact}. You'll find me civil enough, for a man in my line.",
-      "Welcome to {fact}. Mind the weeds, they've taken the front row."
+      "{fact}. Mind where you step.",
+      "You're at {fact}, {player}. Stand clear of the hole.",
+      "{fact}. There's a spade by the gate.",
+      "Come in. {fact} is open.",
+      "{fact}. Have you come to book a date?",
+      "{fact}, and I'm working. Keep to the left."
     ],
     "quest": [
-      "{fact}, is it? Straight on, then. Don't dig where I dig.",
-      "You want {fact}. Go carefully; the road's worse than the sign says.",
-      "For {fact}, there's a path past the old stones. Mind the loose ground, and {detail} if you have it.",
-      "{fact} is where you're headed. It takes longer than you'd think and less than you'd fear.",
-      "The way to {fact} lies north of the gate. I'd not go after dark.",
-      "You seek {fact}. There's no shortcut, only the long way that doesn't end in a ditch."
+      "{fact}, is it? Straight on, then.",
+      "You want {fact}. Go carefully, the road is worse than the sign says.",
+      "{fact}. The road is open. I am not going that way.",
+      "For {fact}, then. {detail}",
+      "Straight to {fact} and no further. {detail}",
+      "You want {fact}. Mind the ford after the rain."
     ],
     "rumor": [
-      "{rumor_who}, is it. {fact}, and {rumor}. Half of it's true and the true half is worse.",
-      "They say this about {rumor_who}, and {fact} is where it was said. {rumor} I've heard worse and buried better.",
-      "Word of {rumor_who} came to me as {fact}. {rumor} I write it down, so it counts for something.",
-      "{fact}, about {rumor_who}. {rumor} There's a difference between saying it and it being so.",
-      "They were talking of {rumor_who} at {fact}. {rumor} I mostly hear the weather and the digging.",
-      "Heard this concerning {rumor_who}, and {fact} is how it came. {rumor} I am the wrong man to confirm it, but not to repeat it."
+      "They say {rumor} about {rumor_who}, at {fact}.",
+      "{fact}. {rumor} About {rumor_who}, they said.",
+      "Heard {rumor} at {fact}. It was about {rumor_who}.",
+      "{rumor_who}, at {fact}. {rumor} I've heard worse.",
+      "They were saying {rumor}, at {fact}. About {rumor_who}.",
+      "Word of {rumor_who}, at {fact}. {rumor}"
     ],
     "gossip": [
-      "Talk of {rumor_who}: {fact}, and {rumor}. Doesn't matter to me. It might to you.",
-      "They say this about {rumor_who}, and {fact} is where it started. {rumor} In my trade, that's just a name and a date.",
-      "{rumor_who} is the talk at {fact}. {rumor} I am usually asked about the other thing.",
-      "There's this going round about {rumor_who}, and {fact} is the source of it. {rumor} I know one thing about it, and I'll keep it.",
-      "Gossip about {rumor_who}, namely {rumor}, and {fact} for a place. The living need it more than I do.",
-      "The talk is {rumor}, {rumor_who} is the name on it, and {fact} is the where. I shan't be the one to spread it."
+      "{rumor_who}, at {fact}. {rumor}",
+      "They were talking of {rumor_who}, at {fact}. {rumor}",
+      "{fact}. {rumor} The name was {rumor_who}.",
+      "Heard {rumor} about {rumor_who}. It was at {fact}.",
+      "{rumor}. About {rumor_who}, at {fact}.",
+      "They say {rumor_who}, at {fact}. {rumor}"
     ],
     "trade": [
-      "Need {item}, then. {fact}, and I don't haggle over the price of work.",
-      "{item} I can do. {fact}. Mind, I only work daylight.",
-      "That's {item}. {fact} covers it, tools included, and the mess left behind.",
-      "For {item}, {fact}. If it's grave work, I do it better than most and charge less.",
-      "You want {item} done. {fact}, and {detail} if you want the whole of it. I'll tell you when it's finished, and not before.",
-      "{item}, for {fact}. A fair price, a fair time, and a clean job."
+      "{fact}. I'll dig it proper and the marker goes in the same week.",
+      "You want {fact}. {detail}",
+      "{fact}, and the price is the same as it was in spring.",
+      "For {fact}, then. {detail} I'll want the name spelled right.",
+      "There's {fact}. {detail} Bring the cloth.",
+      "{fact}. Done to order, if you want it in a hurry."
     ],
     "warn": [
-      "Careful. {fact} is not a thing to mess with, and I've seen what it does.",
-      "Mind {fact}. The sort of trouble that doesn't come with a warning.",
-      "There's danger in {fact}. I've only seen one side of it and that was enough.",
-      "Warned about {fact}, I'd say. People like you generally don't listen, but I mention it.",
-      "{fact} is bad business. I bury the people who ignored that advice.",
-      "Take warning: {fact}, and {detail} if you know it. I'd not go there with what you're carrying."
+      "{fact}. {detail} I've had to dig there twice.",
+      "There's trouble at {fact}. {detail} Go round.",
+      "{detail}. That's {fact} they're talking about.",
+      "Keep off {fact} after dark. {detail}",
+      "{fact}. {detail} Take the long way.",
+      "Do not go up to {fact}. {detail} I'll not have the extra work."
     ],
     "refuse": [
-      "No. Not my business.",
-      "I won't. I've work enough.",
-      "Not for me. Ask someone with fewer scruples.",
-      "That I leave alone. I dig, I don't interfere.",
-      "No. Some things are better left unburied, and this is one.",
-      "I'd rather not. I've enough plots without adding another."
+      "No.",
+      "I've nowt to give you.",
+      "I don't answer questions about the living.",
+      "Ask the chapel. They keep the register.",
+      "No, and I'd not invent one.",
+      "You want a name. I've no name to give."
     ],
     "farewell": [
-      "Off you go. Mind the gate, it sticks.",
-      "Goodbye, {player}. Try to make it a long while.",
-      "Right. Go on, then. I've a hole to finish.",
-      "Away with you. I have six waiting and no patience.",
-      "Leave, then. I'll be here, and there'll be work.",
-      "Farewell. Lock your door, and don't linger on the way."
+      "Off you go.",
+      "Go on, then.",
+      "Shut the gate. The wind gets in.",
+      "Goodbye.",
+      "Go carefully.",
+      "Mind yourself on the road."
     ],
     "none": [
-      "You've not asked me anything.",
-      "No question, no answer. State it.",
-      "I don't know what you want. Say it and we'll see.",
-      "Nothing to say to that. Come back when you have words.",
-      "I've no idea. That's two of us.",
-      "Talk, and I'll listen. Otherwise, good day."
+      "You haven't asked me anything.",
+      "Say what you want and I'll tell you.",
+      "No question, no answer.",
+      "What do you need?",
+      "You've not said a word.",
+      "Go on. I'm listening."
     ]
   }
 }

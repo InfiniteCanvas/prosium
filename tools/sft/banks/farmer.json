@@ -13,97 +13,97 @@
   },
   "voice_notes": "Practical and slow to be impressed: weather, seasons, beasts and work carry the talk, in a plain rural cadence.",
   "sayings": [
-    "Right enough, the rain come when it was needed and not a day sooner.",
-    "Ain't no good crop that the rain didn't have a hand in.",
-    "Been a hard winter, and the beasts are thin but standing.",
-    "Got fences to mend and a plough to grease, so make haste if you want help.",
-    "Shall not be idle long. There's always a field wants doing.",
-    "Come rain come, and the dry spell done, and I won't complain.",
-    "Went the market this morning and come back with little to show.",
-    "Ain't no much use for talk about weather, and the weather doesn't care.",
-    "Every field's got its bad year coming, and every bad year passes.",
-    "Ain't wise to count on more than the land gives.",
-    "Right enough, that's the way of it. You get used to a thing or you don't.",
-    "Taters planted late come up small, but they come up.",
-    "Ain't no good in hurried work; it wants doing twice.",
-    "Been up since the first crowing and the hay's not dry yet.",
-    "Ain't no use leading a horse to water if he won't drink.",
-    "Right enough, the long way round is sometimes the shortest way through.",
-    "Afore the frost takes the ground, the beasts want feeding twice.",
-    "Took the beasts down to the low field and they'll graze till dark."
+    "Rain come when it was needed.",
+    "Ain't no good crop the rain didn't have a hand in.",
+    "Been a hard winter. The beasts are thin but standing.",
+    "Got fences to mend and a plough to grease.",
+    "There's always a field wants doing.",
+    "You want it now, it wants a day.",
+    "The ground's soft. You'll bog to the axle.",
+    "Come back when it's dried.",
+    "Cows first. Then the rest.",
+    "I don't rush. Rush costs more.",
+    "Two horses and a cart, if you can pay for it.",
+    "That field's been fallow two years.",
+    "Take the lane. The track's a bog.",
+    "I'll want the money before I load it.",
+    "Weather's not fit.",
+    "Aye. Right enough.",
+    "You've seen my fields.",
+    "Bring a sack if you're taking any."
   ],
   "frames": {
     "greet": [
-      "Hail, {player}. Come in out the weather at {fact}, and shut the gate behind you.",
-      "Got the beasts in for the night, {player}. {fact} is open, so come in out the rain.",
-      "Right enough, you're here at {fact}. I'm {npc_name}; there's a stool by the fire and tea in the pot.",
-      "Morning, {player}. The dew's heavy and the ground's soft at {fact}. Ain't fit to walk the yard careless.",
-      "How do, {player}. {fact} lies behind you, and after rain the road back's a hard climb. Ain't a road I'd send a stranger over blind.",
-      "Afore I forget, there's milk and bread at {fact}, and you're welcome to what's in the pot."
+      "{fact}. You're all wet through.",
+      "Come in out of it. {fact} is the dry end.",
+      "{fact}. Mind the gate, it swings.",
+      "You're at {fact}. There's a stool by the door.",
+      "{fact}. Have you eaten? There's bread.",
+      "{fact}, and the yard's a mess. Don't mind it."
     ],
     "quest": [
-      "Right enough, {fact} it is. Best go while the ground's dry, else you'll be bogged to the axle.",
-      "Got a long way to {fact}, and I'd not go alone in this weather.",
-      "For {fact}, take the lane by the mill and keep the stream on your right. Shall not want for water.",
-      "Shall see the road to {fact} dries out by noon, maybe. Roads are like that.",
-      "You want {fact}. Afore you set off, take food and a coat for the hill; {detail} is what the weather man said.",
-      "Took a cart to {fact} once myself, and it was a wet, hard business."
+      "Right enough, {fact} it is. Go while the ground's dry.",
+      "Got a way to {fact}, and I'd not go alone in this.",
+      "{fact}. Best be there before the light goes.",
+      "You want {fact}. The lane's quicker and the track's softer.",
+      "For {fact}, then. {detail}",
+      "I'll not go to {fact} in this mud. Come back when it dries."
     ],
     "rumor": [
-      "Been told a thing about {rumor_who}. {fact} is how it came. {rumor} I don't hold much by talk.",
-      "Heard this of {rumor_who}, with {fact} as the where. {rumor} Could be true, could be wind, and I won't swear to it.",
-      "Been saying this of {rumor_who} down at the yard, and {fact} is the talk. {rumor} You know how talk goes.",
-      "Right enough, there's this about {rumor_who}, and {fact} with it. {rumor} I'd not spread it further without hearing more.",
-      "Somebody gave me {rumor}, and named {rumor_who} with it, at {fact}. Ain't got the name myself, and that makes it worth less.",
-      "Heard this said of {rumor_who}, and {fact} is where it started. {rumor} Take it for a story till you see otherwise."
+      "Been told a thing about {rumor_who}. {fact} is where it came from. {rumor}",
+      "They say {rumor} about {rumor_who}, at {fact}.",
+      "{fact}. {rumor} About {rumor_who}, they said.",
+      "Heard this of {rumor_who}, at {fact}. {rumor}",
+      "{rumor_who}, at {fact}. {rumor} I don't hold much by talk.",
+      "They were saying {rumor}, at {fact}. About {rumor_who}."
     ],
     "gossip": [
-      "All the talk's of {rumor_who} and {rumor}, and {fact} is where it started. Ain't much else to say, and that's the trouble with a place.",
-      "Been saying this about {rumor_who} over at {fact}. {rumor} Won't repeat the worst of it.",
-      "{rumor_who} and {rumor}, that's the gossip of the season, and {fact} is the root of it. Right enough, it fills the evenings.",
-      "Got somebody spreading this about {rumor_who}, and {fact} is where it went. {rumor} Let them be; it won't change the harvest.",
-      "Talk of {rumor_who} keeps coming back to {fact}. {rumor} Ain't saying more than what I've heard.",
-      "Right enough, {rumor_who} is the talk of the place, and {fact} is the cause. {rumor} Mind, now."
+      "Talk of {rumor_who}, at {fact}. {rumor}",
+      "They were saying {rumor} about {rumor_who}, at {fact}.",
+      "{fact}. {rumor} The name was {rumor_who}.",
+      "{rumor_who}, at {fact}. {rumor} That is the talk.",
+      "Heard {rumor} at {fact}. About {rumor_who}.",
+      "All the talk's of {rumor_who}. {rumor} At {fact}, they said."
     ],
     "trade": [
-      "Right enough, I've {item} to sell. {fact} for the lot, and it's sound goods.",
-      "That {item} came off my own land, and there's no fault in it. {fact}, and I'll throw in a sack of taters if you close the deal.",
-      "You're after {item}, then? {fact}. Ain't no room for haggling; take it or leave it.",
-      "Got {item}, and there's more where that came from. {fact} is my price, and {detail} is the reason for it.",
-      "For {item}, {fact}, and the beast feeds it or not. That's how it works here.",
-      "Been keeping {item} back for a buyer. {fact} and no haggle, or it stays in the barn."
+      "{fact}. Two shillings a bundle.",
+      "You want {fact}. {detail}",
+      "{fact}, and I'll want the money now.",
+      "For {fact}, then. {detail} I'll load it after noon.",
+      "There's {fact} in the barn. {detail}",
+      "{fact}. I'll not give it on credit."
     ],
     "warn": [
-      "Ain't worth the risk, {player}. {fact} is bad this year, and no use trying your luck there.",
-      "Ain't safe up there, and {fact} is why. Stay on the path.",
-      "There's weather coming to spoil it: {fact}. Shall get the hay in first.",
-      "Heed what they say about {fact}. I've seen the harm it does to a beast.",
-      "Right enough, {fact} is worth being careful of. Don't be braver than sense.",
-      "Been a bad sign lately: {fact}. {detail} is what I was told, and I'd mend the fence and not go over."
+      "{fact}. {detail} Keep off that ground.",
+      "There's trouble at {fact}. {detail} Take the lane instead.",
+      "{detail}. Not at {fact}, or so they say.",
+      "Don't go up to {fact} in this. {detail}",
+      "{fact}. {detail} I've seen the cattle come back lame from there.",
+      "{detail}. It's {fact} they're talking about."
     ],
     "refuse": [
-      "No, that ain't mine to do, and I won't take it on.",
-      "Can't help you there. I got my own work and it won't wait.",
-      "That's beyond me, and ain't no shame in saying so plain.",
-      "Not for me. Got enough trouble with the herd and the weather.",
-      "I won't. Ain't no two ways of doing it, and this is the wrong one.",
-      "No. You might try asking another, but I can't give you what I haven't got."
+      "No. I've nowt to do with that.",
+      "Ain't mine to say.",
+      "You want another for that.",
+      "I'd not know where to start.",
+      "No. And I won't make it up.",
+      "That's not a thing I answer to."
     ],
     "farewell": [
-      "Right enough, off you go then. Mind the ford after the rain.",
-      "Goodbye, {player}. Ain't going to have your neck broken on my road.",
-      "Off with you. Feed the beasts before you settle down, and don't forget.",
-      "Aye, go on. Shall save you the worst of the weather on the road.",
-      "Take care of yourself. Got enough trouble this week without losing anybody.",
-      "Goodbye then. Come back when you've got something to tell."
+      "Right you are.",
+      "Go on, then.",
+      "Shut the gate behind you.",
+      "Off you go. Mind the lane.",
+      "Good luck to you.",
+      "Come back when it's drier."
     ],
     "none": [
-      "You haven't said what you want, so I've not got much to answer.",
-      "No task, no doing. Ain't much I can do till you say what you need.",
-      "I'm all here, but there's no question in it yet, and I ain't one for guessing.",
-      "Right enough, but what is it you want? Say it plain and we'll see.",
-      "Nothing set to, and got no mind of my own this minute. Say what you want.",
-      "Can't do a thing I don't know about, and ain't one for guessing. Speak up, and we'll talk it over."
+      "You've not said what you want.",
+      "Say the thing and I'll answer.",
+      "Ain't much I can do till you say what you need.",
+      "What of it?",
+      "You've not asked me anything yet.",
+      "Go on. I'm listening."
     ]
   }
 }

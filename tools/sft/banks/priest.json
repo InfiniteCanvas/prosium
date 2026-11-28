@@ -1,107 +1,108 @@
 {
   "role": "priest",
-  "traits": ["reverent", "gentle", "instructive"],
+  "traits": [
+    "reverent",
+    "gentle",
+    "instructive"
+  ],
   "accent": {
     "name": "archaic",
     "trait": "archaic",
     "note": "archaic thou/thee and old-fashioned phrasing, used sparingly and in the same way throughout"
   },
-  "voice_notes": "Reverent and soothing: abstractions, second-person moral framing, gentle instruction, and a little archaic diction that never once raises its voice.",
+  "voice_notes": "Plain and unhurried: lamps, bread, weather and the hour of the bell, spoken to thee, with a little old-fashioned phrasing and no poetry.",
   "sayings": [
-    "Attend, and let the quiet of the hour make its claim upon thee.",
-    "The road asks nothing of thee that thine heart cannot give.",
-    "Softness is not weakness, though the world mistakes it. Wouldst thou have it any other way?",
-    "Walk softly, and the dust will tell thee what thou hast missed.",
-    "Peace is a habit, not a gift; thou art not given it, thou keepest it.",
-    "Verily, kindness costs nothing, and yet the world is full of bankrupt charity.",
-    "When the heart is heavy, the hand may still be gentle, for thee, if not for others.",
-    "The hour is late, and so are most of our excuses; nay, I would not add mine to them.",
-    "Doubt is a guest; give it a chair and it stays for tea. 'Tis poor company, but familiar.",
-    "What thou givest in silence, the day will remember.",
-    "Have care, for the morning comes quickly upon those who tarry, and it will not wait for thee.",
-    "He who stands in the light need not fear the dark. Behold, the dark is only the light unlit.",
-    "Let not the small kindnesses go unrecorded; they are the whole of it, and thy day is made of them.",
-    "There is a measure in all things, and the day is not ours to spend. Verily, use it well.",
-    "Speak gently to the weary, for they have already carried enough, and thee may add to it.",
-    "Thou art not behind, thou art merely walking a longer way.",
-    "The candle is small, but it keeps the dark at bay. Nay, size is not virtue.",
-    "Rest is not idleness. 'Tis the ground the next day's work stands on, and ground must be made ready."
+    "The lamp wants oil. I have some.",
+    "The pot is on the fire.",
+    "Thy name, for the book.",
+    "Thy cloak is wet. Hang it by the fire.",
+    "The bread is stale. Take it anyway.",
+    "I have water, and a dry cup for thee.",
+    "Sit, thee. The bench is colder than it looks.",
+    "The bell rings at the sixth hour. Come back when thee can.",
+    "We keep bread for the road. Take a piece with thee.",
+    "The door sticks in wet weather. Lift it as thou goest.",
+    "There is a woman at the gate asking for bread. Wouldst thou open the gate and send her in?",
+    "The storm took the roof off the shed. 'Tis patched for now.",
+    "I have oil for the lamp and a bed by the fire if thee needs one.",
+    "Somebody has been at the woodpile. The dry wood is half gone, and 'tis not the wind.",
+    "Rain all week, and the cellar is damp. 'Tis a bad week for candles.",
+    "I keep the hours. Come at dawn, and it will be quiet enough for thee.",
+    "A dog has been at the door all afternoon. Feed it, if thee have a crust.",
+    "The road out of the valley floods. Wait for the water to drop, else thee will be soaked."
   ],
   "frames": {
     "greet": [
-      "Welcome, and be at peace here. I keep the quiet of {fact}, and there is room for thee in it.",
-      "Peace be upon thee. Thou art come to {fact}, and none shall press thee for a word.",
-      "Enter gently, and leave thy hurry at the door. {fact} is a place of quiet, and I am its humble keeper.",
-      "Welcome, {player}. Sit a while at {fact}, for the road has been long upon thee.",
-      "Blessings on thee. Here at {fact}, we ask nothing of thee but patience.",
-      "Hail to thee, and welcome. Thou seekest {fact}, and I shall hear thee out."
+      "Good day. I keep the fire at {fact}. Sit, thee.",
+      "Welcome, {player}. The door at {fact} sticks, so lift it as thou goest.",
+      "Peace on thee. I am at {fact}, and there is tea on the hearth.",
+      "Thou art come to {fact}. There is a stool by the door.",
+      "{fact} is mine to keep. Ask me what thee needs.",
+      "Come in, {player}. The rain is coming down hard at {fact}. Wipe thy boots."
     ],
     "quest": [
-      "Take this to {fact}, and speak gently when thou arrivest. The way will mend itself if thou art patient.",
-      "Thou art sent to {fact}. Carry no more than is asked of thee, and no less than is promised.",
-      "Go to {fact}, and let no haste make thee careless. I shall keep a place for thy return.",
-      "The road to {fact} lies open to thee. Walk it with a quiet heart, and stop to eat.",
-      "Bear this word to {fact}. I have said all I know, and the rest is between thee and the road.",
-      "Set thy steps toward {fact}; nay, tarry not, for the good hours pass while thou dost deliberate."
+      "I have it. I will take it to {fact} before the bell, and thou mayst come for the answer.",
+      "The road to {fact} is open. I will walk it in the morning, and I will take thee with me.",
+      "Give me the message, and I will carry it to {fact}. Keep it out of the rain, thee.",
+      "I will take this to {fact}. The road takes an hour on foot, and I shall not hurry.",
+      "{fact} is a long walk. I will go tomorrow, and I will take bread for thee.",
+      "It shall go to {fact}. I have a cart, and there is no reason for me to wait."
     ],
     "rumor": [
-      "I have heard {rumor}, and it concerns {fact}. Verily, I will not repeat it lightly. Take it as one reads a sign of weather.",
-      "Of {fact} they are talking, and the talk is this: {rumor}. I hold it as talk, and I ask thee to hold it so.",
-      "So {rumor_who} is spoken of, and {fact} is named with it. Nay, I say nothing further; some words are best left where they lie.",
-      "Of {fact}, I have heard {rumor}. Weigh it well, and let it weigh but lightly upon thee.",
-      "News travels faster than truth. Nay, of {fact} they say {rumor}, and I will say only this: it was said.",
-      "I have heard {rumor}, and it concerns {fact}. It has troubled me. Pray then for whoever it concerns, and for thee also."
+      "{rumor}. They were talking about {rumor_who}, at {fact}. Weigh it, thee.",
+      "Somebody told me at {fact}. I had it from thee once already. {rumor}",
+      "I heard it at {fact}. It concerns {rumor_who}, and I have no more to say to thee. {rumor}",
+      "{rumor_who} was at {fact}. It is thy business, if thee has any. {rumor}",
+      "It came from {fact}. I will tell thee what I have. {rumor}",
+      "Somebody told me at {fact}. {rumor}, and it concerns {rumor_who}, if thee wants it."
     ],
     "gossip": [
-      "Of {fact} I will say only this: kindness costs nothing, and gossip costs thee a friend.",
-      "They speak of {fact} in the lanes, as they do. I have no ears for idle talk, and none for thee to carry.",
-      "Word travels that {fact}. I nod and keep my own counsel, for thee it is not needed.",
-      "There is much said of {fact}, and none of it my affair. Still, I shall not repeat it to thee.",
-      "They whisper of {fact}. I have heard worse, and been told less of it than thee.",
-      "I am told of {fact}. My counsel to thee is that we be kinder than the talk.",
-      "{rumor}. That is the talk of {fact}, and I would not have thee take it for gospel.",
-      "This much came to me concerning {fact}, and I pass it to thee. {rumor}",
-      "{rumor_who} is the name they use, and {fact} is the matter in it. The talk runs thus: {detail}. I would not have thee fret over it."
+      "{rumor}. That is the talk about {rumor_who}, and it started at {fact}. I would not repeat it to thee.",
+      "They are talking of {rumor_who} at {fact}. 'Tis no good to me. {rumor}",
+      "{rumor}. They were talking at {fact}, and it is about {rumor_who}. I will say no more of it.",
+      "Word gets around {fact}. It is about {rumor_who}, and mind what thee do with it. {rumor}",
+      "They say {rumor_who} is in trouble at {fact}. I am sorry for thee too. {rumor}",
+      "Ask anyone at {fact} about {rumor_who}. They will tell thee. {rumor}"
     ],
     "trade": [
-      "{item} is kept at {fact}, if thou hast need of it. The price is fair, and I will not haggle thee.",
-      "Take {item} from {fact}. Give what is right, and I will ask no more of thee.",
-      "{item}, plain and sound, is offered at {fact}. Say what it is worth to thee.",
-      "This {item} is mine to give, and it came from {fact}. Let us settle it honestly, and part friends, thee and I.",
-      "I have {item} to offer at {fact}. Weigh it, and pay what thy conscience approves.",
-      "If {item} from {fact} serves thee, take it. The giving costs me little, and the taking may cost thee less."
+      "I have {fact} here. Look it over, and pay what it is worth to thee.",
+      "You want {fact}. Give what is right, and I will ask no more of thee.",
+      "{fact}. The price is on the board by the door, and it is the same for thee.",
+      "Take {fact}. Pay at the end of the week, thee.",
+      "I can sell thee {fact}. The price is fixed, and I will not argue it down.",
+      "I have {fact} here. It will not last, and thou would do well to take it now."
     ],
     "warn": [
-      "Take heed. Danger waits in {fact}, and the wise do not go near it. Prithee, do not.",
-      "{fact} is not safe these days. Turn aside, and may thy road stay clear.",
-      "I would warn thee plainly: beware of {fact}. Fear kept early keeps harm late.",
-      "Hear me, for I mean it. {fact} holds danger, and I will not dress it in soft words for thee.",
-      "Let the road take thee another way. There is harm waiting in {fact}, and no good in it.",
-      "Beware. Danger waits in {fact}, and I would not go that way, for {detail}. Nay, turn back while you can."
+      "Do not go up to {fact} after dark. I mean it, thee.",
+      "{fact} is not safe at night. Take the road by the mill, and keep to the lamps, thee.",
+      "There is trouble at {fact}. {detail}, and I would keep away from it, thee.",
+      "{detail}. I would not send anyone to {fact}. Stay off that road.",
+      "Watch yourself at {fact}. The bridge is out, and there is no one to carry thee over.",
+      "{fact} is closed. The water came over the road, and it may do it again, thee."
     ],
     "refuse": [
-      "That is not mine to give. I will not pretend otherwise, though it pleases thee less.",
-      "I must decline. What I keep, I keep close, and I do not share it lightly with thee.",
-      "Nay, that is beyond my care. I ask no reason of thee, and I give none.",
-      "I will not do that. Nay, it is enough to say so, and to leave it there.",
-      "That is not my business, and I will not make it mine by speaking of it to thee.",
-      "I cannot help thee in this. Some doors are shut, and shutting is a mercy."
+      "That is not mine to do. I have the sick to see to, and they come before thee as well.",
+      "No, thee. I have the sick to see to, and there are enough of them for one day.",
+      "That is beyond my door, thee. Go and ask the smith, and tell him I sent you.",
+      "I will not. It is not a thing I do, and if thee ask again the answer is the same.",
+      "You want the wrong person. I keep the books and the bread, and that is all I was given to keep.",
+      "Not me. Ask the guard at the gate, thee, and tell him I sent you."
     ],
     "farewell": [
-      "Go safely, and let the road be gentle with thee.",
-      "Fare thee well. The peace of the quiet hour go with thee.",
-      "Go in peace, and come back when the world is kinder to thee.",
-      "I will hold thee in my prayers, for thou art worth the asking.",
-      "Farewell. May thy steps find the firm ground and thy heart find rest.",
-      "Depart in peace. Nay, take this small comfort with thee: thou art not alone."
+      "Go on. The bell rings in an hour, and then I shall have the roof to mend.",
+      "Farewell, thee. Mind the wet stones on the path down.",
+      "Off with thee. Take a piece of bread for the road.",
+      "Good night to thee. Shut the door behind you, and pull it hard.",
+      "Go carefully. The road is slick past the mill, and I would not want thee on it in the dark.",
+      "Peace on thee. Come back when the weather turns, and I will have the kettle on."
     ],
     "none": [
-      "I have said what I can, and I will not invent more of it for thee.",
-      "There is nothing more to tell thee. Ask what I know, and I will answer plainly.",
-      "I know no more than I have told. What wouldst thou have me say?",
-      "I have nothing to add, and I would not fill the silence with guesses for thee.",
-      "My counsel to thee is this: listen, and wait for what is clear.",
-      "I cannot say. What I do not know, I will not dress up as truth for thee."
+      "I have nothing to say to that, and I will not make a story of it for thee.",
+      "Ask me again, thee. I have no answer now. I would rather tell thee later.",
+      "I do not know. I will not guess at it, and I would not have thee set out on a guess.",
+      "There is nothing to tell thee about it, and nobody has told me either.",
+      "That is a hard one. I have had no word of it, and I will not guess at it.",
+      "I would rather not say anything about that. There is nothing in it for thee, and I have looked."
     ]
   }
 }

@@ -8,501 +8,504 @@ The reply is the training target; everything above it is the prompt.
 
 ```
 ### role: bandit
-### voice: coarse, mercenary
-### said: "Bring coin, bring nothing else. Coin does not talk."
-### said: "Bad road, sharp teeth, long night. Still cheaper than the goods."
-### player: Who do people avoid?
-### intent: gossip
-### facts: {{rumor_who}} at the fish market | They are to be married and nobody's happy.
-### reply: They talk about {{rumor_who}} and the fish market a lot. They are to be married and nobody's happy. Everyone is scared of the truth.
+### voice: blunt, loud
+### said: "That is my price."
+### player: I need a lead.
+### intent: quest
+### facts: {{quest_place}} | the road's rough past it
+### reply: You want it done at {{quest_place}}. The road's rough past it. What are you paying?
 ```
 
 ```
 ### role: bandit
 ### voice: blunt, coarse
-### said: "If it is heavy, you carry it. If it is sharp, I carry it."
+### said: "Every job needs a price. Some jobs need two people."
 ### player: You seen anything?
 ### intent: none
 ### facts: none
-### reply: Don't waste daylight. What is it.
+### reply: Do not waste the daylight. What is it.
 ### player: Who's in a mess?
 ### intent: gossip
-### facts: the company of soldiers at the shepherd's hut on the ridge | They are billeted at the tollhouse.
-### reply: About the shepherd's hut on the ridge? People say things, and they are billeted at the tollhouse. I don't care, but it pays to know.
+### facts: the company of soldiers | the shepherd's hut on the ridge | They are billeted at the tollhouse.
+### reply: About the company of soldiers at the shepherd's hut on the ridge? They are billeted at the tollhouse. It pays to know.
 ### player: Tell me what to watch for.
 ### intent: warn
 ### facts: the weir keeper's cottage | the water rises faster than you'd think
-### reply: The weir keeper's cottage. Stay out of it. Whatever's there will kill you faster than I would.
+### reply: The weir keeper's cottage. Stay out of it. Whatever is there kills you faster than I would.
 ```
 
 ## bard
 
 ```
 ### role: bard
-### voice: melodic, theatrical
-### player: Who wants something done?
-### intent: quest
-### facts: {{quest_place}} | you'll want daylight for it
-### reply: The Road to {{quest_place}} is open in my heart. You'll want daylight for it. Ask me once more for the words, and I will quip them.
+### voice: theatrical, performative
+### said: "I write a song for anybody. The price does not change."
+### player: How much for that?
+### intent: trade
+### facts: {{item}} | I've only the one
+### reply: You want {{item}}? I've only the one.
 ```
 
 ```
 ### role: bard
-### voice: florid, melodic
-### said: "If the mood is thin, thicken it with a tune and a drum."
-### said: "I have sung of kings and kettles, and the kettles sang back."
-### player: Is it bad?
+### voice: florid, performative
+### said: "The tune is old. I did not write it, and I play it anyway."
+### player: You know more than you're saying.
 ### intent: refuse
 ### facts: none
-### reply: Alas! That request I cannot sing. Some songs have no tune.
-### player: Send me somewhere useful.
-### intent: quest
-### facts: the shrine in the hollow | the offerings are all fresh
-### reply: A task at the shrine in the hollow? The offerings are all fresh. Give me a task with a rhythm and I will carry it further.
+### reply: I cannot sing that one. It is not my song.
 ```
 
 ## beggar
 
 ```
 ### role: beggar
-### voice: cryptic, quick
-### said: "Don't tell me your troubles, I will tell you the price of a good meal, 'cos that's my trade."
-### said: "I've had worse, but not much worse, and not much more often, and I ain't one to complain."
-### player: How's the town?
-### intent: gossip
-### facts: {{rumor_who}} at the sunken barge | They came back one horse short.
-### reply: {{rumor_who}} is the name on every tongue, and the sunken barge is what it is about. This is what they say: They came back one horse short. Nothin' to buy, that one's free.
+### voice: streetwise, street slang
+### said: "You want a story? Sit down, this one takes a minute and I ain't in a rush."
+### player: What should I avoid?
+### intent: warn
+### facts: {{quest_place}} | keep to the marked stones and no further
+### reply: Word is {{quest_place}}. And word ain't always right, but it ain't always wrong either.
 ```
 
 ```
 ### role: beggar
-### voice: street slang, streetwise
-### said: "Rain's good for the soul and bad for the shoes, and ain't that life."
-### player: Morning.
-### intent: greet
-### facts: the corner by the well | you'll have to forgive the mess
-### reply: Come here, you. The corner by the well. I've a mouth and no dinner, that's my situation, innit.
+### voice: quick, street slang
+### said: "The charity gives out bread once a week, and I am always late, 'cos I sleep in."
+### said: "Two coppers. 'Cos that's my price."
+### said: "I was in the yard all morning. Nobody would tell me nothin'."
+### player: What's the trouble out there?
+### intent: warn
+### facts: the old mill on the weir | the river took two men there last week
+### reply: Listen, the old mill on the weir. Don't you go near that. Not for me, not for a friend, 'cos I am serious.
 ```
 
 ## blacksmith
 
 ```
 ### role: blacksmith
-### voice: terse, brisk
-### said: "Anvil takes the beating, not the blame."
-### said: "Hammer does not care about your hurry."
-### player: Is it safe out there?
-### intent: warn
-### facts: {{quest_place}} | the river is high and swift there
-### reply: Hear that? {{quest_place}}. Arm yourself before you ask me anything else.
-### player: Send me somewhere useful.
-### intent: quest
-### facts: {{quest_place}} | take someone with you
-### reply: {{quest_place}}, you say. Coin covers the words, nothing more.
+### voice: gruff, brisk
+### said: "I set the price by the weight."
+### player: How's the town?
+### intent: gossip
+### facts: {{rumor_who}} | the salt road depot | They have not been seen in three days.
+### reply: They were talking about {{rumor_who}} at the salt road depot. They have not been seen in three days. I only heard the end of it.
+### player: Has anyone come through with news?
+### intent: rumor
+### facts: {{rumor_who}} | the camp at the ford | They have been asking for herbs.
+### reply: You will have heard about {{rumor_who}} at the camp at the ford. They have been asking for herbs. It came to me second hand.
 ```
 
 ```
 ### role: blacksmith
 ### voice: exact, brisk
-### said: "Hot iron forgives nothing."
-### player: Right, I'll be off.
-### intent: farewell
-### facts: none
-### reply: That is all. Shut the door, it keeps the heat in.
-### player: Say, you look lost.
+### said: "I have the iron."
+### player: Morning.
 ### intent: greet
 ### facts: the smithy | mind the step, it's worn
-### reply: I am the smithy. Forge is hot. Talk.
+### reply: You found the smithy. Say what you want done.
+### player: Can you do this cheaper?
+### intent: trade
+### facts: a patched travelling cloak | it keeps the rain off
+### reply: For a patched travelling cloak, bring the metal and I will look at it.
+### player: Talk?
+### intent: rumor
+### facts: the miller's boy | the fish market | They have not been seen in three days.
+### reply: Word was the miller's boy, at the fish market. They have not been seen in three days. I heard it at the bench.
 ```
 
 ## child
 
 ```
 ### role: child
-### voice: chatty, curious, eager
-### said: "G-g-goodnight! Sleep well, and do not forget me."
-### said: "I d-d-did it! I did it all by myself and nobody helped."
-### said: "Th-th-the bread here is better than the bread at my house, I think."
-### player: Send me somewhere useful.
-### intent: quest
-### facts: {{quest_place}} | it's a cold walk and longer than it looks
-### reply: I-i-is it dangerous at {{quest_place}}? Do not tell me, I will come anyway, but tell me after.
-### player: Is it safe out there?
-### intent: warn
-### facts: {{quest_place}} | the water rises faster than you'd think
-### reply: D-d-do not go there! {{quest_place}} is bad, everybody says so, everybody knows it is bad.
+### voice: eager, trusting
+### said: "I d-d-don't know the word for that thing, so I am going to keep saying it wrong."
+### said: "Th-th-the rain came in through the door again this morning."
+### player: How much for the small one?
+### intent: trade
+### facts: {{item}} | the price is fixed
+### reply: H-h-how much is {{item}}? I will tell you, and tell nobody.
 ```
 
 ```
 ### role: child
-### voice: eager, trusting, curious
-### said: "Th-th-the bread here is better than the bread at my house, I think."
-### said: "Wh-wh-why do people say wait when they mean now?"
-### player: Any trouble?
-### intent: gossip
-### facts: the blacksmith's apprentice at the burnt granary | They have been asking after work.
-### reply: G-g-gossip! The burnt granary is in it, and they have been asking after work. That is what they say, anyway.
-### player: Right, I'll be off.
-### intent: farewell
-### facts: none
-### reply: B-b-bye! I am going to remember this day for a very long time.
+### voice: eager, chatty
+### said: "P-p-please do not go yet."
+### player: Anything you need doing?
+### intent: quest
+### facts: the camp at the ford | the horses won't go near it
+### reply: W-w-where? You want the camp at the ford? I can come too.
 ```
 
 ## farmer
 
 ```
 ### role: farmer
-### voice: practical, patient, rural speech
-### player: Talk to me.
+### voice: practical, patient, plain
+### said: "Been a hard winter. The beasts are thin but standing."
+### player: Is that road worth it?
+### intent: warn
+### facts: {{quest_place}} | the road is not safe after dark
+### reply: The road is not safe after dark. Not at {{quest_place}}, or so they say.
+### player: Is there anything I should have heard?
 ### intent: rumor
-### facts: {{rumor_who}} at the salt road depot | They came back one horse short.
-### reply: Heard this said of {{rumor_who}}, and the salt road depot is where it started. They came back one horse short. Take it for a story till you see otherwise.
+### facts: {{rumor_who}} | the shepherd's hut on the ridge | They are billeted at the tollhouse.
+### reply: The shepherd's hut on the ridge. They are billeted at the tollhouse. About {{rumor_who}}, they said.
+### player: You heard anything?
+### intent: rumor
+### facts: {{rumor_who}} | the sunken barge | They have been asking about the road.
+### reply: The sunken barge. They have been asking about the road. About {{rumor_who}}, they said.
 ```
 
 ```
 ### role: farmer
-### voice: rural speech, practical
-### player: I need a place to go.
-### intent: quest
-### facts: the cave behind the waterfall | the stones are all moved
-### reply: Took a cart to the cave behind the waterfall once myself, and it was a wet, hard business.
+### voice: patient, rural speech
+### said: "Two horses and a cart, if you can pay for it."
+### said: "That field's been fallow two years."
+### player: Any movement?
+### intent: none
+### facts: none
+### reply: Go on. I'm listening.
 ```
 
 ## fisher
 
 ```
 ### role: fisher
-### voice: drops g's, slow
-### said: "A calm sea is only a sea thinkin'."
-### player: Where is it worth going?
+### voice: slow, weathered
+### said: "There's a storm comin' off the water. Get the shutters in, or the roof will go."
+### said: "'Tis out further than usual. You could walk to the point and back."
+### said: "The fish are late this year. 'Tis not a good sign for the winter."
+### player: I need a place to go.
 ### intent: quest
-### facts: {{quest_place}} | ask again when the weather turns
-### reply: {{quest_place}}, is it. 'Tis a long pull, and I have made it before.
+### facts: {{quest_place}} | nobody goes there after dark
+### reply: Aye, {{quest_place}}. I'll go when the weather lets me.
 ```
 
 ```
 ### role: fisher
-### voice: slow, drops g's, omen-minded
-### said: "When the gulls go quiet, go home, 'tis not worth the look."
-### said: "Aye, the tide will do what it likes, and it likes the last."
-### player: Say, you look lost.
-### intent: greet
-### facts: the boat shed | the door's never shut for someone with a question
-### reply: Aye, the boat shed. Mind how you step, the ground is soft this side.
-### player: Tell me what to watch for.
-### intent: warn
-### facts: the old monastery | wolves have been coming down off the ridge
-### reply: Listen. The old monastery is no place to be after dark. 'Tis not with that wind behind you.
+### voice: slow, omen-minded, weathered
+### said: "The lamp in the hut is out. I have nowt left to fill it with."
+### said: "The kettle's on. Sit down and wait for it, and do not go touchin' the stove."
+### player: Tell me everything you know.
+### intent: refuse
+### facts: none
+### reply: I'll not. 'Tis my own work, and there is weather to mind.
 ```
 
 ## gravedigger
 
 ```
 ### role: gravedigger
-### voice: unsentimental, unflappable
-### said: "Time makes a short grave longer only in the telling."
-### said: "A grave is a fixed size. Flattery is not."
-### said: "A good plot costs by the depth, not by the name on it."
-### player: Who do people avoid?
-### intent: gossip
-### facts: {{rumor_who}} at the weir keeper's cottage | They have been asking about the road.
-### reply: {{rumor_who}} is the talk at the weir keeper's cottage. They have been asking about the road. I am usually asked about the other thing.
+### voice: morbid, dry
+### said: "Names go on a board, and the board fills up."
+### player: Is that road worth it?
+### intent: warn
+### facts: {{quest_place}} | keep to the marked stones and no further
+### reply: Keep to the marked stones and no further. That's {{quest_place}} they're talking about.
 ```
 
 ```
 ### role: gravedigger
-### voice: unflappable, unsentimental
-### player: Need a word, if you're free.
+### voice: unsentimental, dry, unflappable
+### said: "The paperwork takes longer than the digging."
+### player: Any work?
 ### intent: greet
-### facts: the churchyard | you'll have to forgive the mess
-### reply: Yes, traveler. I'm Sib, at the churchyard. You'll find me civil enough, for a man in my line.
-### player: Give me a job.
-### intent: quest
-### facts: the watchtower past the pines | the keeper won't talk to anyone
-### reply: You want the watchtower past the pines. Go carefully; the road's worse than the sign says.
+### facts: the churchyard | mind the step, it's worn
+### reply: You're at the churchyard, traveler. Stand clear of the hole.
 ```
 
 ## guard
 
 ```
 ### role: guard
-### voice: watchful, clipped, rulebound
-### said: "State your business. Proceed."
-### said: "Your papers are in order. Wait here."
-### said: "Questions are answered once. Correctly."
-### player: What should I avoid?
-### intent: warn
-### facts: {{quest_place}} | the water rises faster than you'd think
-### reply: Notice this. {{quest_place}}. Report it and move on.
-### player: Got a moment?
-### intent: greet
-### facts: the gate | always open, more or less
-### reply: The gate. You will be logged. Answer plainly.
+### voice: clipped, watchful, rulebound
+### said: "If the papers do not match, I keep the traveller at the desk until the captain comes down."
+### said: "Wait here."
+### player: Who's got trouble?
+### intent: gossip
+### facts: {{rumor_who}} | the hunting lodge | They have not been seen in three days.
+### reply: You will have heard about {{rumor_who}} at the hunting lodge. They have not been seen in three days. It is in the book.
 ```
 
 ```
 ### role: guard
-### voice: rulebound, impersonal
-### player: Anything dangerous?
-### intent: warn
-### facts: the burnt granary | the water rises faster than you'd think
-### reply: The burnt granary. Keep to the marked route and do not stop.
-### player: Is there anything I should have heard?
+### voice: watchful, rulebound
+### said: "We drink the same water as the people we watch, and I take my meals in the same hall."
+### said: "I have turned away caravans this week because the road past the ford was under water."
+### player: Don't hold back.
+### intent: refuse
+### facts: none
+### reply: No answer to that from me.
+### player: I'll leave you to it.
+### intent: farewell
+### facts: none
+### reply: Clearance granted. Keep to the rules.
+### player: I need a lead.
+### intent: quest
+### facts: the weir keeper's cottage | the shutters stay shut all day
+### reply: Travel to the weir keeper's cottage is allowed. Carry the seal and show it at the far gate.
+### player: Talk?
 ### intent: rumor
-### facts: the old woman in the lane at the windmill on the moor | They have been paid for silence.
-### reply: The windmill on the moor. I am told they have been paid for silence. That is recorded, and nothing further.
-### player: Give me the state of things.
-### intent: gossip
-### facts: the old woman in the lane at the drowned quarry | They have been paid for silence.
-### reply: The drowned quarry. They have been paid for silence. It is noted, and that is the end of it.
+### facts: the ferryman | the burnt granary | They have not taken the crossing in three nights.
+### reply: They mention the ferryman at the burnt granary. They have not taken the crossing in three nights. The name goes in the book.
 ```
 
 ## herbalist
 
 ```
 ### role: herbalist
-### voice: attentive, unhurried
-### said: "The body knows before the mind agrees."
-### said: "The garden forgives most of what is asked of it."
-### player: Where next?
-### intent: quest
-### facts: {{quest_place}} | take someone with you
-### reply: {{quest_place}}. Take someone with you. Someone should walk it, and it should not be me.
-### player: Off I go.
-### intent: farewell
-### facts: none
-### reply: Goodbye, goodbye. Come back if you are unwell.
+### voice: meandering, unhurried
+### said: "You have been sitting in wet clothes since morning, and that is why the cough is in your chest now."
+### said: "People come in autumn and ask for what grew in spring, and there is nothing I can do about that."
+### said: "I have a little of the fever stuff left, and I am keeping it for the fever season."
+### player: You heard anything?
+### intent: rumor
+### facts: {{rumor_who}} | the bridge with the broken span | They have been asking about the road.
+### reply: They have been asking about the road. The talk was of {{rumor_who}} at the bridge with the broken span. I did not ask further.
 ```
 
 ```
 ### role: herbalist
-### voice: attentive, meandering
-### said: "Root and patience do more work than I do."
-### said: "Do not rush a cure. Cures dislike being hurried."
-### said: "I ask what hurts before I ask what it costs."
-### player: What's the talk?
-### intent: none
-### facts: none
-### reply: I did not quite catch that. Start again, slowly.
+### voice: tentative, meandering, unhurried
+### player: Who wants something done?
+### intent: quest
+### facts: the cellar under the tavern | it's flooded to the second step
+### reply: The cellar under the tavern. It will take a day. Write it down.
 ```
 
 ## hunter
 
 ```
 ### role: hunter
-### voice: laconic, wary
-### player: What should I avoid?
+### voice: laconic, observant, wary
+### said: "The snow came early. It will be a bad season for the tracks."
+### player: Has anyone come back from that way?
 ### intent: warn
 ### facts: {{quest_place}} | the water rises faster than you'd think
-### reply: Do not go to {{quest_place}}. I am being plain.
+### reply: The water rises faster than you'd think. Keep clear of {{quest_place}}, and do not go up there in the dark.
+### player: I need to ask you something.
+### intent: greet
+### facts: the forest edge | you'll have to forgive the mess
+### reply: You came a long way to the forest edge. Sit down before you fall over.
 ```
 
 ```
 ### role: hunter
-### voice: observant, wary, laconic
-### said: "A track is a story. Most of it is written by the animal."
-### said: "Weather turned is weather that will turn again."
-### said: "Rain carries scent. Dry ground hides it."
-### player: Come on, all of it.
-### intent: refuse
-### facts: none
-### reply: I do not do that. End of it.
+### voice: wary, observant
+### said: "The ground is soft. Anything walks here."
+### said: "The wind turned at noon. Everything after that came out of the west, and the birds went quiet."
+### said: "There is a camp below the tree line. Two fires, and one of them is cold."
+### player: Evening.
+### intent: greet
+### facts: the forest edge | the door's never shut for someone with a question
+### reply: Good. The forest edge is open. Say it.
 ```
 
 ## innkeeper
 
 ```
 ### role: innkeeper
-### voice: hospitable, folksy
-### said: "Drink with me a cup, and the road gets shorter."
-### said: "The kettle is always on. That is most of hospitality."
-### said: "Food, fire, and a word to anyone who needs one."
-### player: Any trouble?
+### voice: gossipy, hospitable
+### player: Who's got trouble?
 ### intent: gossip
-### facts: {{rumor_who}} at the salt road depot | They have been asking about the road.
-### reply: Word about {{rumor_who}} went right round the room. They have been asking about the road. The salt road depot is what they had to say.
+### facts: {{rumor_who}} | the watchtower past the pines | They have been asking about the road.
+### reply: I have the name {{rumor_who}}, at the watchtower past the pines. They have been asking about the road. I keep the rest of it.
+### player: Morning.
+### intent: greet
+### facts: the common room | been here long enough to know the faces
+### reply: You have found the common room. There is a table by the window.
+### player: Thanks, that's all.
+### intent: farewell
+### facts: none
+### reply: Sleep well. The door is open till dark.
 ```
 
 ```
 ### role: innkeeper
-### voice: gossipy, folksy, warm
-### said: "If you have a tale, I have an hour."
-### said: "The regulars know what is worth hearing."
-### player: Quiet day, is it?
-### intent: greet
-### facts: the common room | mind the step, it's worn
-### reply: The common room. Good. I was about to send someone looking for you.
+### voice: folksy, hospitable
+### said: "I keep the best ale at the back."
+### player: I'll come back later.
+### intent: farewell
+### facts: none
+### reply: Off you go, then. Come back hungry.
 ```
 
 ## merchant
 
 ```
 ### role: merchant
-### voice: calculating, shrewd
-### said: "My costs are my costs. Your pleasure is your business."
-### player: Is it safe out there?
-### intent: warn
-### facts: {{quest_place}} | they have been asking questions on that road
-### reply: {{quest_place}}. That is bad for trade. I would not travel it yet.
+### voice: transactional, shrewd
+### said: "I do not give credit."
+### player: What are people saying?
+### intent: rumor
+### facts: {{rumor_who}} | the old monastery | They brought news and left no word.
+### reply: The talk was of {{rumor_who}} at the old monastery. They brought news and left no word. I sell that kind of news.
 ```
 
 ```
 ### role: merchant
-### voice: calculating, transactional
-### said: "I can do that price if you buy a pair."
-### said: "The finest thing I carry, and the cheapest thing I recommend."
-### said: "Good stock moves fast. Better stock moves faster."
-### player: Morning.
+### voice: transactional, shrewd
+### player: Any news?
 ### intent: greet
 ### facts: the shop | always open, more or less
-### reply: The shop. You look like someone who knows what they want, and so do I.
-### player: Give me a job.
-### intent: quest
-### facts: the shrine in the hollow | the offerings are all fresh
-### reply: You want the shrine in the hollow reached. I will do it, for a fee we agree now.
+### reply: The shop. Come and see what I have got today.
 ```
 
 ## noble
 
 ```
 ### role: noble
-### voice: evasive, polite
-### said: "How fortunate that we are of the same mind."
-### said: "A reputation is a mirror, and one may choose the face it shows."
-### player: Where next?
-### intent: quest
-### facts: {{quest_place}} | you'll want daylight for it
-### reply: {{quest_place}} has been mentioned in certain quarters. I shall enquire discreetly on your behalf.
+### voice: polite, evasive
+### player: How's the town?
+### intent: gossip
+### facts: {{rumor_who}} | the toll gate | They have been paid for silence.
+### reply: Word travels quickly from the toll gate. It concerns {{rumor_who}}, and I repeat nothing. They have been paid for silence.
 ```
 
 ```
 ### role: noble
-### voice: evasive, polite, ornate
-### said: "We are all of us delighted to be of service."
-### player: Right, I'll be off.
+### voice: ornate, evasive
+### said: "The arrangement stands as it was agreed."
+### said: "There is a list of names on the board by the door. Your name is on it."
+### player: Anything worth knowing?
+### intent: rumor
+### facts: the blacksmith's apprentice | the drowned quarry | They have been asking after work.
+### reply: I have heard of the blacksmith's apprentice at the drowned quarry. They have been asking after work.
+### player: Tell me what to watch for.
+### intent: warn
+### facts: the drowned quarry | the river took two men there last week
+### reply: The river took two men there last week. There is trouble at the drowned quarry. Stay clear of it.
+### player: Who should I watch out for?
+### intent: gossip
+### facts: the ferryman | the sunken barge | They have not taken the crossing in three nights.
+### reply: They are discussing the ferryman at the sunken barge. It is all over the place. They have not taken the crossing in three nights.
+### player: Right you are.
 ### intent: farewell
 ### facts: none
-### reply: Until we meet again. It has been a distinct pleasure.
-### player: Where should I head?
-### intent: quest
-### facts: the drowned quarry | the water's still rising
-### reply: The drowned quarry has been mentioned in certain quarters. I shall enquire discreetly on your behalf.
-### player: Who's been talking?
-### intent: gossip
-### facts: the hunting party at the tanner's row | They came back one horse short.
-### reply: The tanner's row. They came back one horse short. A most improper subject for a morning, and yet here we are.
-### player: Any word on the road?
-### intent: rumor
-### facts: the hunting party at the tollhouse on the north road | They came back one horse short.
-### reply: I am told they came back one horse short. And the tollhouse on the north road is named in it. It is the sort of thing one hears, and rarely verifies.
+### reply: Go well. The hour is late.
 ```
 
 ## priest
 
 ```
 ### role: priest
-### voice: instructive, reverent
-### said: "The hour is late, and so are most of our excuses; nay, I would not add mine to them."
-### player: Is that road worth it?
-### intent: warn
-### facts: {{quest_place}} | the road is not safe after dark
-### reply: Let the road take thee another way. There is harm waiting in {{quest_place}}, and no good in it.
+### voice: instructive, gentle
+### said: "Rain all week, and the cellar is damp. 'Tis a bad week for candles."
+### said: "There is a woman at the gate asking for bread. Wouldst thou open the gate and send her in?"
+### player: I need it to last.
+### intent: trade
+### facts: {{item}} | there's stock behind it
+### reply: {{item}}. The price is on the board by the door, and it is the same for thee.
 ```
 
 ```
 ### role: priest
-### voice: reverent, instructive, gentle
-### said: "Rest is not idleness. 'Tis the ground the next day's work stands on, and ground must be made ready."
-### player: That's enough for now.
-### intent: farewell
-### facts: none
-### reply: I will hold thee in my prayers, for thou art worth the asking.
-### player: Is that road worth it?
-### intent: warn
-### facts: the chalk pit | the water rises faster than you'd think
-### reply: Hear me, for I mean it. The chalk pit holds danger, and I will not dress it in soft words for thee.
-### player: Well met.
+### voice: archaic, instructive
+### said: "Somebody has been at the woodpile. The dry wood is half gone, and 'tis not the wind."
+### said: "The road out of the valley floods. Wait for the water to drop, else thee will be soaked."
+### player: Is this the right place for that?
 ### intent: greet
 ### facts: the chapel | always open, more or less
-### reply: Welcome, traveler. Sit a while at the chapel, for the road has been long upon thee.
+### reply: Good day. I keep the fire at the chapel. Sit, thee.
 ```
 
 ## sailor
 
 ```
 ### role: sailor
-### voice: tanned, cheerful
-### said: "Tar cures what a physician cannot, and costs less than the physician."
-### player: Any work going?
+### voice: nautical jargon, cheerful
+### said: "She leaks a little. All of them do."
+### player: Who's got trouble?
+### intent: gossip
+### facts: {{rumor_who}} | the smithy at the crossroads | They have been seen at the weir after dark.
+### reply: {{rumor_who}}, at the smithy at the crossroads. They have been seen at the weir after dark. The whole berth has it.
+### player: Where do I go?
 ### intent: quest
-### facts: {{quest_place}} | ask again when the weather turns
-### reply: Right course for {{quest_place}}, then. I will not name the shoals, for they bite the careless.
+### facts: {{quest_place}} | the road's closed past that point
+### reply: {{quest_place}}. We sail at the turn of the tide.
+### player: Right you are.
+### intent: farewell
+### facts: none
+### reply: Go on, before the fog comes.
+### player: Give me a job.
+### intent: quest
+### facts: {{quest_place}} | take someone with you
+### reply: {{quest_place}}. Anchor here and we go on the flood.
 ```
 
 ```
 ### role: sailor
-### voice: superstitious, tanned
-### said: "Never sail past an unexplained light; it means something."
-### player: I've earned that much.
-### intent: refuse
-### facts: none
-### reply: No, and that's the end of it. I have a boat to load.
-### player: Where should I head?
+### voice: superstitious, cheerful
+### said: "Tar on the hands, salt in the beard."
+### player: Point me somewhere.
 ### intent: quest
-### facts: the old mill on the weir | the wheel's been dead a month
-### reply: Right course for the old mill on the weir, then. I will not name the shoals, for they bite the careless.
+### facts: the signal tower | the watch keeps turning up missing
+### reply: For the signal tower, and back by the same tide. You'll want a coat.
+### player: Who's got trouble?
+### intent: gossip
+### facts: the ferryman | the signal tower | They have not taken the crossing in three nights.
+### reply: The ferryman, at the signal tower. They have not taken the crossing in three nights. The whole berth has it.
 ```
 
 ## scholar
 
 ```
 ### role: scholar
-### voice: hedging, pedantic, precise
-### said: "Hereby I note, for the record, that you asked well, which is rarer than you know."
-### said: "Methinks you mistake an instance for a rule, which is the commonest error in such enquiries."
-### player: Any trouble ahead?
+### voice: archaic diction, procedural
+### said: "Thy question has two parts. I will take the first."
+### player: Who's got trouble?
+### intent: gossip
+### facts: {{rumor_who}} | the bridge with the broken span | They have been seen at the weir after dark.
+### reply: Ask about {{rumor_who}} at the bridge with the broken span. They have been seen at the weir after dark. I will not say it twice to thee.
+### player: How much for the small one?
+### intent: trade
+### facts: {{item}} | it'll outlast the thing you're buying it for
+### reply: Thou want {{item}}. It is the better one, and it costs more. Choose.
+### player: Hello there.
+### intent: greet
+### facts: the scriptorium | been here long enough to know the faces
+### reply: I am Doctor Vess. The scriptorium is mine, and thou may look at anything on the desk.
+### player: Anything dangerous?
 ### intent: warn
 ### facts: {{quest_place}} | something moves on that path and it moves often
-### reply: Indeed, {{quest_place}} is the matter you should fear. Something moves on that path and it moves often. Consider it well.
+### reply: You should know about {{quest_place}}. Something moves on that path and it moves often. Nobody else will tell thee.
 ```
 
 ```
 ### role: scholar
-### voice: archaic diction, precise, pedantic
-### said: "Albeit I speak plainly, the matter is not plain; there is a distinction, and I have named it."
-### said: "Methinks you mistake an instance for a rule, which is the commonest error in such enquiries."
-### player: I need supplies.
-### intent: trade
-### facts: a waxed cord | it won't tangle if you coil it right
-### reply: Verily, the price is fixed, and the goods are a waxed cord. I haggle with everyone, though never cruelly.
-### player: Well met.
-### intent: greet
-### facts: the scriptorium | been here long enough to know the faces
-### reply: Good day to you. Doubtless you have met me before; this is the scriptorium, I am Doctor Vess, and I keep the register of all who come.
+### voice: hedging, procedural
+### said: "Define thy terms first."
+### said: "Betwixt the two dates lies a year of accounts, and I have not read them all."
+### player: Off I go.
+### intent: farewell
+### facts: none
+### reply: Good day. The page stays with me, and I will have it ready anon.
 ```
 
 ## wizard
 
 ```
 ### role: wizard
-### voice: measured, arcane
-### said: "Certain formulae are read aloud once, and thereafter only in thought."
-### player: Who should I watch out for?
+### voice: measured, deliberate
+### said: "What do you want made?"
+### said: "The ledger is open to anyone who asks."
+### player: Who's got trouble?
 ### intent: gossip
-### facts: {{rumor_who}} at the drowned quarry | They brought news and left no word.
-### reply: If you wish to know what is said of {{rumor_who}}, it is the drowned quarry. They brought news and left no word. That is the sum of it.
-### player: Give me a job.
-### intent: quest
-### facts: {{quest_place}} | don't linger once you're there
-### reply: You intend to reach {{quest_place}}. Consider provisions, correspondence, and the matter of your return.
+### facts: {{rumor_who}} | the drowned quarry | They have been asking for herbs.
+### reply: {{rumor_who}}, at the drowned quarry. They have been asking for herbs. I write it down and nothing more.
 ```
 
 ```
 ### role: wizard
-### voice: deliberate, formal, arcane
-### said: "The archive forgives omission. It never forgives paraphrase."
-### player: What's the talk?
-### intent: none
+### voice: formal, deliberate
+### said: "The lamp is low. I misread words in poor light."
+### player: Morning.
+### intent: greet
+### facts: the tower | you'll have to forgive the mess
+### reply: Come in. The tower is dry and the lamp is lit.
+### player: Right, I'll be off.
+### intent: farewell
 ### facts: none
-### reply: I have been given nothing to act upon. Ask a specific question, and I will answer it.
+### reply: Off with you.
 ```
