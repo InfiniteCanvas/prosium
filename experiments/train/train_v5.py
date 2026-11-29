@@ -33,7 +33,7 @@ import torch
 
 sys.path.insert(0, str(Path(__file__).parent))
 from data_v5 import MixedCorpus                     # noqa: E402
-from hnet import load_balancing_loss  # noqa: E402
+from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
 from probes_v5 import name_split, recall_probe       # noqa: E402
 from incremental_v5 import generate_bytes, exactness_test  # noqa: E402
@@ -86,19 +86,45 @@ def build_config(args) -> HNetV5Config:
     return cfg
 
 
-def ratio_loss(model, cfg: HNetV5Config, weight: float):
-    """Reference H-Net ratio loss (paper Eq. 10): the only chunk-rate objective.
+def ratio_loss(model, cfg: HNetV5Config, weight: float, chunk_rate_weight: float = 0.0,
+               chunk_rate_stages: tuple[int, ...] = (1,)):
+    """Reference H-Net ratio loss (paper Eq. 10) plus an optional rate anchor.
 
     L = N/(N-1) * ((N-1)FG + (1-F)(1-G)), F = mean hard boundary, G = mean soft prob.
-    Minimum at F = G = 1/N. Cartesia fixes its weight at 0.03 in all experiments.
+
+    The ratio loss alone cannot hold a chunk rate, and the reason is mechanical, not
+    a guess: `b = (p > 0.5).to(dtype)` has no gradient path to `p`, so F is detached.
+    The loss can only reach the router through G, the mean soft probability. When the
+    router is unconfident (p clustered just under 0.5, as the stage-1 router was by
+    step 65k), F is a step function of G: push the mean a little and the whole
+    sequence crosses the threshold at once. Measured on the 4 KB run: keep1 sat at
+    0.107 for 55k steps, then flipped to 0.002 (n1 = 1.5) on ~33% of steps, with the
+    ratio loss *lower* in the collapsed mode (aux 0.047 vs 0.056).
+
+    `chunk_rate_loss` pins the ACHIEVED HARD rate to 1/N. Applied to b.mean() it has
+    no gradient either (b is detached), so it is applied to an STE hard rate:
+    `b_ste = b.detach() + p - p.detach()` - forward value is the hard rate, backward
+    is dp. Gradient w.r.t. p is then 2*(b_bar - target)/M per position, which is a
+    direct restoring force on the rate rather than on a proxy for it.
+
+    Stage 1 is the default target: its rate collapsed. Stage 0 sat at 0.219 against
+    a 1/4.57 = 0.2188 target, i.e. already on it, so anchoring it would change
+    nothing and would muddy the attribution.
     """
     total = 0.0
     keeps = []
+    anchors = []
     targets = (cfg.stage0_downsample_factor, cfg.stage1_downsample_factor)
-    for (p, b), n in zip(model.router_ios, targets):
+    for i, ((p, b), n) in enumerate(zip(model.router_ios, targets)):
         total = total + weight * load_balancing_loss(p, b, n)
+        anchor = 0.0
+        if chunk_rate_weight and i in chunk_rate_stages:
+            b_ste = b.detach() + p - p.detach()      # forward = hard rate, backward = dp
+            anchor = chunk_rate_loss(b_ste.mean(), 1.0 / n)
+            total = total + chunk_rate_weight * anchor
         keeps.append(float(b.float().mean().detach()))
-    return total, keeps
+        anchors.append(float(anchor.detach()) if torch.is_tensor(anchor) else float(anchor))
+    return total, keeps, anchors
 
 
 @torch.no_grad()
@@ -120,7 +146,8 @@ def save_ckpt(model, opt, out: Path, step: int, cfg: HNetV5Config, args):
     cu = out / f"ckpt_{step:07d}.pt"
     tmp = out / f".ckpt_{step:07d}.pt.tmp"
     torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step,
-                "hcfg": asdict(cfg), "arch": "hnet_v8", "args": vars(args)}, tmp)
+                "hcfg": asdict(cfg), "arch": "hnet_v8", "args": vars(args),
+                "rng": torch.get_rng_state()}, tmp)
     os.replace(tmp, cu)                      # atomic on POSIX: never a half-written ckpt
     return cu
 
@@ -182,6 +209,16 @@ def main():
                          "enabled from initialisation: it changes kernel numerics)")
     ap.add_argument("--ratio-loss-weight", type=float, default=0.03,
                     help="Cartesia H-Net ratio-loss weight (paper uses 0.03)")
+    ap.add_argument("--chunk-rate-weight", type=float, default=0.0,
+                    help="weight on the hard-rate anchor (chunk_rate_loss, target 1/N). "
+                         "0 disables it. The ratio loss alone cannot hold a chunk rate: "
+                         "the hard mask is detached from p, so the loss only reaches the "
+                         "router through the mean soft probability, and an unconfident "
+                         "router turns the rate into a step function of that mean.")
+    ap.add_argument("--chunk-rate-stages", default="1",
+                    help="comma-separated stage indices the anchor applies to. Default 1 "
+                         "(stage 1 is the one that collapsed; stage 0 sits on its target "
+                         "already, so anchoring it would muddy attribution)")
     ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
                     help="run the residual stream in bf16 instead of the reference fp32")
 
@@ -261,6 +298,7 @@ def main():
     rng = random.Random(args.seed)
     print(f"stability recipe: fixed cos<0 routing, smoothing dechunk, "
           f"ratio loss {cfg.ratio_loss_weight}, residual_fp32={cfg.residual_fp32}",
+          f"chunk-rate anchor: weight={args.chunk_rate_weight} stages={chunk_rate_stages}",
           flush=True)
     n_params = model.n_params()
     print(f"params={n_params/1e6:.1f}M | stage0 keep 1/{cfg.stage0_downsample_factor} "
@@ -277,6 +315,9 @@ def main():
         model.load_state_dict(ck["model"])
         opt.load_state_dict(ck["opt"])
         start = ck["step"] + 1
+        if ck.get("rng") is not None:
+            torch.set_rng_state(ck["rng"].cpu())
+            print(f"restored RNG state from {args.resume}", flush=True)
         print(f"resumed {args.resume} at step {start}", flush=True)
 
     (out / "config.json").write_text(json.dumps({"args": vars(args), "model": asdict(cfg)},
@@ -294,6 +335,8 @@ def main():
 
     warmup = max(10, int(steps * args.warmup_frac))
     ratio_w = cfg.ratio_loss_weight
+    chunk_rate_stages = tuple(int(x) for x in str(args.chunk_rate_stages).split(",")
+                              if str(x).strip() != "")
     use_amp = device == "cuda"
     if not getattr(model, "supports_incremental", True) and args.samples_every:
         print("samples disabled: hybrid linear mixers have no cached decoder yet",
@@ -301,7 +344,7 @@ def main():
         args.samples_every = 0
     model.train()
     t0 = last = time.time()
-    acc = acc_aux = acc_gnorm = 0.0
+    acc = acc_aux = acc_gnorm = acc_anchor = 0.0
     keeps: list[list[float]] = [[], []]
     probe_prose = b" ".join(corpus.probe_docs)[:200_000]
 
@@ -311,7 +354,7 @@ def main():
             g["lr"] = lr * g.get("_mult", 1.0)
 
         opt.zero_grad(set_to_none=True)
-        acc = acc_aux = acc_gnorm = 0.0
+        acc = acc_aux = acc_gnorm = acc_anchor = 0.0
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
@@ -319,11 +362,14 @@ def main():
                                 dtype=torch.bfloat16 if use_amp else torch.float32,
                                 enabled=use_amp):
                 logits, loss = model(x, y)
-            al, keepl = ratio_loss(model, cfg, ratio_w)
+            al, keepl, anchors = ratio_loss(model, cfg, ratio_w,
+                                            chunk_rate_weight=args.chunk_rate_weight,
+                                            chunk_rate_stages=chunk_rate_stages)
             total = loss + al
             (total / args.grad_accum).backward()
             acc += loss.item() / args.grad_accum
             acc_aux += float(al) / args.grad_accum
+            acc_anchor += float(sum(anchors)) / args.grad_accum
             for i, v in enumerate(keepl):
                 keeps[i].append(v)
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
@@ -335,7 +381,8 @@ def main():
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
             n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
             rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
-                   "aux": acc_aux, "grad_norm": acc_gnorm / args.grad_accum,
+                   "aux": acc_aux, "anchor": acc_anchor,
+                   "grad_norm": acc_gnorm / args.grad_accum,
                    "keep0": round(km[0], 3), "keep1": round(km[1], 3),
                    "inner_tokens": round(n1, 1),
                    "bytes_per_s": round(bytes_per_step * args.log_every / dt),

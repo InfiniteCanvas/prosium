@@ -459,6 +459,80 @@ the 1 KB numbers (2.406 / 2.485), so those are not directly comparable.
 eval every 1,000, checkpoint every 5,000. ETA ~3 days at ~40 KB/s. Sampling remains off
 until the GDN/GLA decoder cache exists.
 
+### 1m. Stage-1 chunk-rate collapse: diagnosis, and the anchor (2026-11-29)
+
+**Observed.** The run is healthy on bpb and on the stage-0 router, and unstable on the
+stage-1 router. At step 69,000/79,345: held-out 1.254 FineWeb / 1.298 Gutenberg bpb
+(2.428 at step 999), keep0 = 0.215-0.224 for the whole run, 40.2 KB/s, 1.7 GB allocated.
+But the stage-1 keep rate collapsed after ~step 55k and is now **bistable**:
+
+| window | median keep1 | fraction of steps with n1 < 10 |
+| --- | --- | --- |
+| 0-55k | 0.10-0.12 (n1 90-120) | 0% |
+| 55-60k | - | 6% |
+| 60-65k | - | 34% |
+| 65-70k | 0.062 | 33% |
+
+with occasional swings the other way (step 69,100: keep1 = 0.918, n1 = 770). When the
+inner sequence collapses to 1-2 tokens the whole 7:1 inner stack receives a
+one-token sequence and does no work; the eval batches never show it (eval n1 = 820-975
+at every eval), so it looks batch-dependent.
+
+**Diagnosis (measured, not inferred).** Working back from the logged aux (which is
+`0.03 * (L_stage0 + L_stage1)`) puts the collapsed state at hard rate F = 0.002 and
+mean soft probability G ~ 0.50: the router is **unconfident**, with the adjacent
+stage-0 chunk cosines sitting at ~ +0.004, and the fixed threshold at cos = 0 then
+decides every position from a four-thousandth bias. Two mechanical facts drive it:
+
+1. `b = (p > 0.5).to(dtype)` has **no gradient path to p**, so F is detached. The
+   ratio loss can only reach the router through G, the mean soft probability. With an
+   unconfident router F is a step function of G: a small push moves every position
+   across the threshold at once. That is the bistability.
+2. The ratio loss has a global minimum at the degenerate corner F -> 0, G -> 1
+   (L -> 0), and `chunk_rate_loss` in `hnet.py` already documents that "the chunk rate
+   is unconstrained and drifts (measured: keep collapsed to 0.001)". The anchor exists
+   in the codebase and **was not enabled** for this run (`train_v5.py` used only
+   `ratio_loss_weight=0.03`).
+
+Correction to an earlier reading of this: the ratio loss does not *drive* the collapse
+through a gradient on F - it cannot, F is detached - and its value is only slightly
+lower in the collapsed mode (aux 0.047 vs 0.056). The LM loss is indifferent (the same
+bpb at n1 = 1 and n1 = 150), so nothing pulls the rate back. The failure is that the
+objective cannot see the hard rate, not that it rewards collapse.
+
+**Data's role: trigger, not cause.** The training sampler draws 4 independent random
+4 KB windows per batch from a concatenated document buffer (so windows straddle
+document boundaries), while eval walks the held-out buffer sequentially. A logged
+keep1 of 0.002 is the mean over 8 grad-accum batches = 32 independent windows, all
+collapsed together; random content cannot do that at that rate. Stage 0, on the same
+corpus and the same loss, is stable at 0.219 = 1/4.57 for 69k steps.
+
+**The anchor, implemented.** `chunk_rate_loss` pins the *achieved hard rate* to 1/N.
+Applied to `b.mean()` it has no gradient either, so it is applied to an STE hard rate
+`b_ste = b.detach() + p - p.detach()` (forward = the hard rate, backward = dp). Unit
+test on the collapsed state: the anchor's gradient on p is **8.3x** the ratio loss's
+and in the same direction (both push p up, toward the 1/8 = 0.125 target); stage 0's
+gradient is unchanged, so attribution stays clean. Flags added: `--chunk-rate-weight`
+(default 0 = off, so the running run is unaffected) and `--chunk-rate-stages`
+(default `1`). Checkpoints now also carry the RNG state, so future resumes reproduce
+the data order exactly (this run's checkpoints predate that, so a resumed run will
+diverge from the original data order; the anchor-vs-control pair will still match
+each other exactly, since both resume from the same checkpoint with the same seed).
+
+**Open, and the experiment that settles it.** bpb is the same with n1 = 1 and n1 = 150,
+i.e. the inner stack contributes approximately nothing at this scale. The collapse may
+be the router reporting something true about the architecture rather than misbehaving.
+Decide by measurement, in this order:
+
+1. **Paired probe** from `ckpt_0065000`: anchor vs no-anchor, same seed, same data
+   order, ~1,000-2,000 steps each. Question: does keep1 move off 0.002 toward 0.125,
+   and what does bpb do? Stop early with SIGINT (the handler checkpoints cleanly).
+2. **Diagnostic** (forward-only, CPU, no GPU contention): per held-out document, the
+   stage-1 keep rate and the router's stage-1 cosine distribution. Bimodal across
+   documents -> content-triggered; uniformly ~0 -> model-state-triggered.
+3. If the anchor works, decide whether to redo the 65k->79,345 tail with it, or to
+   carry the collapse forward and fix it in the next configuration.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
