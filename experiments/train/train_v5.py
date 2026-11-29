@@ -63,6 +63,9 @@ def build_config(args) -> HNetV5Config:
                            stage1_downsample_factor=args.stage1_downsample,
                            ratio_loss_weight=args.ratio_loss_weight,
                            residual_fp32=args.residual_fp32,
+                           router_tie_middle=args.router_tie,
+                      inner_gate_init=args.inner_gate_init,
+                           router_tie_outer=args.router_tie_outer,
                            inner_pattern=args.inner_pattern,
                            inner_layers=args.inner_layers or 2,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
@@ -82,8 +85,44 @@ def build_config(args) -> HNetV5Config:
                       stage1_downsample_factor=args.stage1_downsample,
                       ratio_loss_weight=args.ratio_loss_weight,
                       residual_fp32=args.residual_fp32,
+                      router_tie_middle=args.router_tie,
+                      inner_gate_init=args.inner_gate_init,
+                      router_tie_outer=args.router_tie_outer,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     return cfg
+
+
+
+class _ZeroOut(torch.nn.Module):
+    """Replaces the inner net's output norm so the inner contribution is zero."""
+
+    def forward(self, t):  # noqa: D102
+        return torch.zeros_like(t)
+
+
+@torch.no_grad()
+def inner_ablation_delta(model, x) -> float:
+    """bpb with the inner stack minus bpb without it, in nats. Positive means the inner
+    stack helps. Zero or negative means the second stage is decorative."""
+    inner = model.stage0.child.child
+    orig = inner.out_norm
+    was_training = model.training
+    model.eval()
+
+    def _loss():
+        logits, _ = model(x)
+        return float(torch.nn.functional.cross_entropy(
+            logits[:, :-1].reshape(-1, 256).float(), x[:, 1:].reshape(-1)))
+
+    try:
+        full = _loss()
+        inner.out_norm = _ZeroOut()
+        abl = _loss()
+    finally:
+        inner.out_norm = orig
+        if was_training:
+            model.train()
+    return full - abl
 
 
 def ratio_loss(model, cfg: HNetV5Config, weight: float, chunk_rate_weight: float = 0.0,
@@ -209,6 +248,22 @@ def main():
                          "enabled from initialisation: it changes kernel numerics)")
     ap.add_argument("--ratio-loss-weight", type=float, default=0.03,
                     help="Cartesia H-Net ratio-loss weight (paper uses 0.03)")
+    ap.add_argument("--router-tie", action="store_true",
+                    help="tie the MIDDLE (stage-1) router's q and k projections so p is "
+                         "read off the input's own adjacent cosine. Without it the "
+                         "projections converge to mutual orthogonality and p flattens to "
+                         "a constant (measured std 0.0028 vs 0.3191 tied), which turns "
+                         "the hard boundary decision into a coin flip.")
+    ap.add_argument("--inner-gate-init", type=float, default=0.0,
+                    help="initial value of the inner loop's per-dimension gate. 0 keeps "
+                         "the loop an exact identity at start, which also scales the inner "
+                         "blocks' gradient down (measured: the gate settled at 0.02, the "
+                         "inner blocks trained 31%% against the outer stack's 72%%, and "
+                         "zeroing the inner stack moved held-out bpb by 0.04%%).")
+    ap.add_argument("--router-tie-outer", action="store_true",
+                    help="also tie the outer (stage-0) router. Off by default: stage 0's "
+                         "learned router is healthy (keep0 0.219 = 1/4.57) and tying it "
+                         "would change the stage-0 compression ratio.")
     ap.add_argument("--chunk-rate-weight", type=float, default=0.0,
                     help="weight on the hard-rate anchor (chunk_rate_loss, target 1/N). "
                          "0 disables it. The ratio loss alone cannot hold a chunk rate: "
@@ -315,7 +370,15 @@ def main():
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         model.load_state_dict(ck["model"])
-        opt.load_state_dict(ck["opt"])
+        try:
+            opt.load_state_dict(ck["opt"])
+            print(f"restored optimizer state from {args.resume}", flush=True)
+        except (KeyError, RuntimeError) as e:
+            # Surgery checkpoints (e.g. a replaced router) change the parameter set, so
+            # the saved moments no longer apply. Start the optimizer fresh; the LR
+            # schedule still continues from ck["step"].
+            print(f"optimizer state not reusable ({type(e).__name__}); starting fresh",
+                  flush=True)
         start = ck["step"] + 1
         if ck.get("rng") is not None:
             torch.set_rng_state(ck["rng"].cpu())
@@ -417,6 +480,11 @@ def main():
                 xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
                 rec["scale"] = model.scale_trace(xb)
                 rec["rep"] = model.representation_stats(xb)
+                # Is the inner stack load-bearing? Ablate it on one held-out batch and
+                # compare. Measured on the 4 KB run: -0.04% at step 60,000 (n1=110) and
+                # -0.10% at step 69,570 (n1=1) - i.e. the second stage was never carrying
+                # the loss, which is what let the stage-1 collapse go unnoticed.
+                rec["inner_ablation_bpb_delta"] = inner_ablation_delta(model, xb)
                 rec["recall"] = recall_probe(
                     model, probe_prose, device,
                     distances=tuple(int(d) for d in args.recall_distances.split(",")))
@@ -441,7 +509,36 @@ def main():
                   f"recall500={rc.get('margin', float('nan')):.3f} | "
                   f"rep s0cos={rp['stage0_cos_mean']:.2f} "
                   f"s1cos={rp['stage1_cos_mean']:.3f}±{rp['stage1_cos_std']:.3f} "
-                  f"svratio={rp['stage1_sv_ratio']:.1f} n1={rp['stage1_tokens']}", flush=True)
+                  f"svratio={rp['stage1_sv_ratio']:.1f} n1={rp['stage1_tokens']} | "
+                  f"router p0={rp['p0_mean']:.3f}±{rp['p0_std']:.3f} "
+                  f"p1={rp['p1_mean']:.3f}±{rp['p1_std']:.3f} "
+                  f"p1_at_thr={rp['p1_frac_thr']:.3f}", flush=True)
+            # ---- failure alarms, not metrics -------------------------------------
+            # A flat router probability means the hard boundary decision is noise: the
+            # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1
+            # chunks are arbitrary, so the inner stack gets nothing to work with. The
+            # first real 4 KB run carried s1cos=0.99 for ~50,000 steps and this was read
+            # as a metric rather than as an alarm; make it loud.
+            alarms = []
+            if rp["p1_std"] < 0.05:
+                alarms.append(f"stage-1 router p is flat (std {rp['p1_std']:.4f} < 0.05): "
+                              f"the hard boundary decision is noise")
+            if rp["p1_frac_thr"] > 0.5:
+                alarms.append(f"stage-1 router p has {rp['p1_frac_thr']:.0%} of positions "
+                              f"within +/-0.05 of the cut")
+            if rp["stage0_cos_mean"] > 0.9:
+                alarms.append(f"stage-0 representation collapsed (adj cos "
+                              f"{rp['stage0_cos_mean']:.3f})")
+            if rp["stage1_cos_mean"] > 0.9:
+                alarms.append(f"stage-1 representation collapsed (adj cos "
+                              f"{rp['stage1_cos_mean']:.3f})")
+            abl = rec.get("inner_ablation_bpb_delta")
+            if abl is not None and abs(abl) < 0.002:
+                alarms.append(f"inner stack contributes nothing (ablation delta "
+                              f"{abl:+.4f} nats)")
+            for a in alarms:
+                print(f"  !! ALARM step {step}: {a}", flush=True)
+            rec["alarms"] = alarms
             if "entity" in rec:
                 e = rec["entity"]
                 print(f"  ENTITY n={e['n']} split s0 word={e['word_stage0']:.2f} "

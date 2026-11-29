@@ -76,18 +76,45 @@ class Router(nn.Module):
     predicting byte i+1. The training-time `cos(q[:, :-1], k[:, 1:])` is an alignment
     shift, not lookahead - verified against `RoutingModule.step`, which compares the
     previous hidden state with the current one.
+
+    **Tied projections (`tie=True`) - why this exists.** With separate q and k the
+    projections have no training signal that depends on *which* positions are boundaries:
+    the ratio loss only sees the mean probability, and the dechunk's STE confidence weight
+    only rescales the chunk values. The projections are therefore free to drift, and they
+    did. Measured on the 4 KB run's step-60,000 checkpoint: the router's input has a
+    healthy adjacent cosine (+0.776 +/- 0.630) but the learned projections turned it into
+    +0.0068 +/- 0.0055 - q and k converged to being mutually orthogonal, with norms of
+    ~360. The router's p became a constant (mean 0.4966, std 0.0028, 100% of positions
+    within +/-0.05 of the cut), so the hard decision was a coin flip on a ~0.003 bias and
+    the keep rate was bistable between 0.002 and 0.185.
+
+    Tying q and k removes that attractor by construction: p is read off the input's own
+    adjacent cosine, so it cannot flatten out, and the projection can only learn a
+    *metric* over dimensions (emphasise the ones where adjacency matters) rather than
+    decouple the two sides of the comparison. On the same checkpoint, a tied
+    identity-initialised router gives p mean 0.1152, std 0.3191, 0% at the threshold, and
+    a keep rate of 0.1152 - the same rate the model ran at for 55,000 steps, but read
+    from the representations instead of decided by noise. The representations then carry
+    the learning signal: the ratio loss gradient reaches the encoder through p, so the
+    encoder learns to expose boundaries at roughly 1/N of the positions.
     """
 
-    def __init__(self, d_model: int):
+    def __init__(self, d_model: int, tie: bool = False):
         super().__init__()
         self.d_model = d_model
-        self.q = nn.Linear(d_model, d_model, bias=False)
-        self.k = nn.Linear(d_model, d_model, bias=False)
-        # identity init, as in the reference (`_no_reinit` there): the boundary signal
-        # starts as a plain adjacent cosine similarity, not a random projection of it.
-        with torch.no_grad():
-            self.q.weight.copy_(torch.eye(d_model))
-            self.k.weight.copy_(torch.eye(d_model))
+        self.tie = tie
+        if tie:
+            self.proj = nn.Linear(d_model, d_model, bias=False)
+            with torch.no_grad():
+                self.proj.weight.copy_(torch.eye(d_model))
+        else:
+            self.q = nn.Linear(d_model, d_model, bias=False)
+            self.k = nn.Linear(d_model, d_model, bias=False)
+            # identity init, as in the reference (`_no_reinit` there): the boundary signal
+            # starts as a plain adjacent cosine similarity, not a random projection of it.
+            with torch.no_grad():
+                self.q.weight.copy_(torch.eye(d_model))
+                self.k.weight.copy_(torch.eye(d_model))
 
     def forward(self, x):
         """x: (B,T,d_model) -> (p: (B,T), b: (B,T) hard 0/1).
@@ -106,9 +133,13 @@ class Router(nn.Module):
             # Keep the router arithmetic in fp32. Under trainer autocast the projections
             # would otherwise run in bf16 and round the cosine to ~1e-3, which is the same
             # order as the initial cos spread; the fixed 0.5 threshold then decides noise.
-            cos = F.cosine_similarity(
-                self.q(x[:, :-1].float()), self.k(x[:, 1:].float()), dim=-1
-            )                                           # (B, T-1), fp32
+            if self.tie:
+                z = self.proj(x.float())
+                cos = F.cosine_similarity(z[:, :-1], z[:, 1:], dim=-1)
+            else:
+                cos = F.cosine_similarity(
+                    self.q(x[:, :-1].float()), self.k(x[:, 1:].float()), dim=-1
+                )                                       # (B, T-1), fp32
         p = ((1 - cos) / 2).clamp(0.0, 1.0)             # fixed threshold at cos = 0
         p = F.pad(p.to(x.dtype), (1, 0), value=1.0)     # first position always a boundary
         b = (p > 0.5).to(x.dtype)

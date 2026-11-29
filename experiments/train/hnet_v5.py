@@ -118,6 +118,23 @@ class HNetV5Config:
     # Cartesia H-Net's ratio loss (their Eq. 10), weight 0.03 in all paper experiments.
     # It is the *only* chunk-rate objective: no offset controller, no separate rate MSE.
     ratio_loss_weight: float = 0.03
+    # Tie the router's q and k projections (see hnet.Router). With separate projections
+    # they converge to mutual orthogonality (measured: cos +0.0068 +/- 0.0055 on an
+    # input whose own adjacent cosine is +0.776 +/- 0.630), which flattens p to a
+    # constant (std 0.0028, 100% of positions within +/-0.05 of the cut) and turns the
+    # hard boundary decision into a coin flip on a ~0.003 bias. Tied, p is read straight
+    # off the input's adjacent cosine (std 0.3191) and the keep rate tracks the
+    # representations instead of noise.
+    router_tie_outer: bool = False
+    router_tie_middle: bool = False
+    # Initial value of the inner loop's per-dimension gate. Zero means the loop starts as
+    # an exact identity on the residual stream (the v2/v3 choice), but the gate multiplies
+    # the block output, so a shut gate also scales the inner blocks' gradient down.
+    # Measured on the 4 KB run: the gate settled at ~0.02, so the inner blocks' gradient
+    # was ~2% of the outer stack's, they trained 31% (outer: 72%), and zeroing the whole
+    # inner stack changed held-out bpb by 0.04%. A non-zero init lets the blocks learn
+    # fast enough for the loop to become useful; the gate stays learnable either way.
+    inner_gate_init: float = 0.0
     # Reference blocks keep the residual stream in fp32 (residual_in_fp32=True) while the
     # mixers run in bf16. That numerical headroom is part of their training stability.
     residual_fp32: bool = True
@@ -346,8 +363,14 @@ class InnerLoopedNet(nn.Module):
         gen = torch.Generator().manual_seed(20261127)
         pos = torch.randn(cfg.inner_loops, self.d, generator=gen) * cfg.loop_pos_std
         self.register_buffer("loop_pos", pos)
-        # per-dimension gates, zero-init: the stack starts as an identity on the residual
-        self.gate = nn.Parameter(torch.zeros(cfg.inner_loops, self.d))
+        # per-dimension gates: zero-init makes the stack start as an identity on the
+        # residual stream, so it cannot be learned away - but the gate also multiplies the
+        # block output, so a shut gate scales the inner blocks' gradient to zero.
+        # Measured on the 4 KB run: the gate settled at ~0.02, the inner blocks trained
+        # 31% (outer stack: 72%), and zeroing the whole inner stack changed held-out bpb
+        # by 0.04%. inner_gate_init > 0 trades the identity start for a usable gradient.
+        self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d),
+                                             float(cfg.inner_gate_init)))
         self.out_norm = nn.RMSNorm(self.d)
         if cfg.center_inner:
             self.register_buffer("out_center", torch.zeros(self.d))
@@ -397,7 +420,7 @@ class Stage(nn.Module):
 
     def __init__(self, cfg: HNetV5Config, d_parent: int, d_stage: int,
                  n_enc: int, n_dec: int, child: nn.Module, window: int,
-                 center: bool = False):
+                 center: bool = False, router_tie: bool = False):
         super().__init__()
         self.d_parent = d_parent
         self.d = d_stage
@@ -424,7 +447,7 @@ class Stage(nn.Module):
 
         self.enc = nn.ModuleList(make_blocks(n_enc, 0))
         self.enc_norm = nn.RMSNorm(d_stage)
-        self.router = Router(d_stage)
+        self.router = Router(d_stage, tie=router_tie)
         if center:
             self.register_buffer("enc_center", torch.zeros(d_stage))
         else:
@@ -473,10 +496,12 @@ class HNetV5ByteLM(nn.Module):
         inner = InnerLoopedNet(cfg, d_parent=cfg.d_middle)
         stage1 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
                        n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
-                       window=cfg.window_stage1, center=cfg.center_stage1)
+                       window=cfg.window_stage1, center=cfg.center_stage1,
+                       router_tie=cfg.router_tie_middle)
         stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
                        n_enc=cfg.outer_layers, n_dec=cfg.decoder_layers, child=stage1,
-                       window=cfg.window, center=False)
+                       window=cfg.window, center=False,
+                       router_tie=cfg.router_tie_outer)
         self.tok_emb = nn.Embedding(256, cfg.d_outer)
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
@@ -538,8 +563,11 @@ class HNetV5ByteLM(nn.Module):
         # 3. routers: identity q/k, zero offset (reference RoutingModule; hnet2 overwrote it)
         for st in (self.stage0, stage1):
             with torch.no_grad():
-                st.router.q.weight.copy_(torch.eye(st.d))
-                st.router.k.weight.copy_(torch.eye(st.d))
+                if getattr(st.router, "tie", False):
+                    st.router.proj.weight.copy_(torch.eye(st.d))
+                else:
+                    st.router.q.weight.copy_(torch.eye(st.d))
+                    st.router.k.weight.copy_(torch.eye(st.d))
 
         # 4. zero-init head: logits exactly 0 at step 0, loss ln(256) = 5.545
         nn.init.zeros_(self.head.weight)
@@ -713,14 +741,24 @@ class HNetV5ByteLM(nn.Module):
         h1 = s1.enc_norm(h1)
         out = {"stage0_cos_mean": float(c0.mean()), "stage0_cos_std": float(c0.std()),
                "stage1_tokens": int(h1.shape[1])}
+        # router probability statistics: a flat p (tiny std, everything at the threshold)
+        # means the hard decision is noise, not a boundary judgement
+        p0f = p0.float().flatten()
+        out.update(p0_mean=float(p0f.mean()), p0_std=float(p0f.std()),
+                   p0_frac_thr=float(((p0f > 0.45) & (p0f < 0.55)).float().mean()))
         if h1.shape[1] > 2:
             c1 = F.cosine_similarity(h1[:, :-1].float(), h1[:, 1:].float(), dim=-1).flatten()
             sv = torch.linalg.svdvals(h1[0].float())
+            p1, _ = s1.router(h1)
+            p1f = p1.float().flatten()
             out.update(stage1_cos_mean=float(c1.mean()), stage1_cos_std=float(c1.std()),
-                       stage1_sv_ratio=float(sv[0] / sv[1]))
+                       stage1_sv_ratio=float(sv[0] / sv[1]),
+                       p1_mean=float(p1f.mean()), p1_std=float(p1f.std()),
+                       p1_frac_thr=float(((p1f > 0.45) & (p1f < 0.55)).float().mean()))
         else:
             out.update(stage1_cos_mean=float("nan"), stage1_cos_std=float("nan"),
-                       stage1_sv_ratio=float("nan"))
+                       stage1_sv_ratio=float("nan"), p1_mean=float("nan"),
+                       p1_std=float("nan"), p1_frac_thr=float("nan"))
         if was_training:
             self.train()
         return out

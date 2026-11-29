@@ -611,6 +611,76 @@ direction. It was logged as a metric instead of being read as a failure alarm, f
 | 3x(3:1), 12 layers | 139.0M | |
 | 7:1, 12 layers | 143.7M | |
 
+### 1o. The router's projections were the failure (2026-11-30)
+
+§1n blamed the stage-1 representation. That was half right: the *raw* stage-1 stream
+really does collapse (adjacent cosine 0.9994), but `center_stage1` subtracts a running
+mean before the router reads it, and the centred representation is healthy. Measured on
+the step-60,000 checkpoint, at the router's own input:
+
+| quantity | value |
+| --- | --- |
+| stage-1 output, raw | adj cos +0.9994 +/- 0.0016, shared 0.9997 |
+| stage-1 output, centred (what the router sees) | adj cos **+0.776 +/- 0.630**, shared 0.88 |
+| router input, plain adjacent cosine | **+0.776 +/- 0.630**, 88.8% of pairs > 0 |
+| router input, through the learned q/k | **+0.0068 +/- 0.0055** |
+
+So the boundary signal is present in the representations, and the router's learned
+projections destroyed it: q and k converged to being mutually orthogonal with norms of
+~360, so cos(q x_t, k x_{t+1}) was the same ~0.007 for every pair. The router's p was a
+constant (mean 0.4966, std **0.0028**, 100% of positions within +/-0.05 of the cut), the
+hard cut was a coin flip on a ~0.003 bias, and the keep rate was bistable.
+
+Why the projections were free to do this: nothing in the objective depends on *which*
+positions are boundaries. The ratio loss sees only the mean probability; the dechunk's
+STE confidence weight only rescales chunk values. There is no gradient that says "cut
+here, not there" - the reference relies on the *representations* learning to expose the
+cuts, which requires the router to still be able to read them.
+
+**The fix: tie q and k.** `Router(d, tie=True)` uses one projection for both sides, so
+p is read off the input's own adjacent cosine and cannot flatten out; the projection can
+still learn a metric over dimensions, it just cannot decouple the two sides of the
+comparison. On the same checkpoint, a tied identity-initialised router gives p mean
+0.1152, **std 0.3191**, 0% at the threshold, and a keep rate of 0.1152 - the rate the
+model ran at for 55,000 steps, but read from the representations instead of decided by
+noise.
+
+**Surgery result** (`runs/v5-gdn-4k-tie`, resumed from ckpt_0069570 with the stage-1
+router replaced by a tied identity projection): the first eval gives p1 = 0.068 +/- 0.136
+(stage-0's untouched), p1_at_thr = 0.004, stage-1 sv ratio 4.3 against 14 before, and
+the inner-ablation delta moved from -0.03% of bpb to -0.11 nats - the inner stack is no
+longer inert, it can now do damage as well as good.
+
+**The anchor is not needed with a tied router, and it destabilises.** With the tie the
+ratio loss regains the coupling it was designed for: F and G are both functions of the
+same cosine distribution, so driving G to 1/N moves F with it. The anchor is a stiff
+second-order controller on top of that, and it overshoots: with tie + anchor the keep
+rate swung between 0.001 and 0.306 over 300 steps. With the tie alone the rate stays
+near its target.
+
+**Second finding: the inner loop's gate.** `m = m + gate[r] * (out - h_in)` with the
+gate zero-initialised (the v2/v3 choice, so the loop starts as an identity on the
+residual stream). The gate multiplies the block output, so a shut gate also scales the
+inner blocks' gradient down. Measured between step 20,000 and step 69,570:
+
+| inner-net parameters | relative change |
+| --- | --- |
+| the 8 looped mixers | 31.3% |
+| the loop gate | 113% |
+| outer stack, for comparison | 71.8% |
+
+The gate settled at ~0.02, so the inner blocks' gradient was ~2% of the outer stack's
+and they trained at a third of the rate. `--inner-gate-init` now exposes the initial
+value; the default stays 0 so nothing changes without asking.
+
+**What the trainer now watches.** Every eval logs the router's p distribution (mean,
+std, fraction within +/-0.05 of the cut) and the inner-ablation delta, and raises a
+loud `!! ALARM` line when the router's p is flat, when the stage-0 or stage-1
+representation collapses, or when the inner stack contributes nothing. The first real
+4 KB run carried `s1cos=0.99` for ~50,000 steps and that was read as a metric rather
+than as an alarm; the same run's stage-1 router sat at `p std = 0.0028` for the same
+50,000 steps. Both are now failures, not observations.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
