@@ -247,6 +247,8 @@ def main():
                     help="tiny model + 20 MB corpora + probes every few steps (CPU check only)")
     ap.add_argument("--allow-small-corpus", action="store_true")
     args = ap.parse_args()
+    chunk_rate_stages = tuple(int(x) for x in str(args.chunk_rate_stages).split(",")
+                              if str(x).strip() != "")
     if args.smoke:
         args.arch = "tiny"
         args.steps = args.steps or 20
@@ -335,8 +337,6 @@ def main():
 
     warmup = max(10, int(steps * args.warmup_frac))
     ratio_w = cfg.ratio_loss_weight
-    chunk_rate_stages = tuple(int(x) for x in str(args.chunk_rate_stages).split(",")
-                              if str(x).strip() != "")
     use_amp = device == "cuda"
     if not getattr(model, "supports_incremental", True) and args.samples_every:
         print("samples disabled: hybrid linear mixers have no cached decoder yet",

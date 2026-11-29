@@ -533,6 +533,84 @@ Decide by measurement, in this order:
 3. If the anchor works, decide whether to redo the 65k->79,345 tail with it, or to
    carry the collapse forward and fix it in the next configuration.
 
+### 1n. The second stage was never load-bearing: the stage-1 representation collapses (2026-11-29)
+
+The 4 KB run was stopped at step 69,570 (its own SIGINT checkpoint; final held-out
+1.2500 FineWeb / 1.2959 Gutenberg bpb) rather than run to 79,345, and an anchor run
+(`runs/v5-gdn-4k-anchor`, resumed from that checkpoint with `--chunk-rate-weight 1.0`)
+was launched to test the chunk-rate fix. Both measurements below changed the
+diagnosis.
+
+**The inner stack contributes nothing, even when it is fed.** Ablating it (zeroing the
+inner net's output, leaving the residual skip intact) on 8 held-out 4 KB windows:
+
+| checkpoint | inner tokens | bpb inner ON | bpb inner ABLATED | delta |
+| --- | --- | --- | --- | --- |
+| step 60,000 (healthy regime) | 110 | 0.8634 | 0.8638 | **-0.04%** |
+| step 69,570 (collapsed) | 1 | 0.8439 | 0.8446 | -0.10% |
+
+So the inner stack was never carrying the loss, and the collapse did not starve it.
+It was already inert while the router was healthy.
+
+**The router was never confident, in either regime.** The stage-1 router's probability
+distribution, measured on held-out windows:
+
+| checkpoint | p mean | p std | fraction within +/-0.05 of the cut | keep1 |
+| --- | --- | --- | --- | --- |
+| step 60,000 | 0.4971 | 0.0166 | 99.9% | 0.116 |
+| step 69,570 | 0.4998 | 0.0162 | 99.9% | 0.001 |
+
+Stage 0, by contrast: p mean 0.35, p std 0.19, 11% at the cut. The stage-1 router's
+input is near-constant, so its p is near-constant, so the hard cut is a single global
+decision decided by a ~0.003 bias - which is the bistability. The "collapse" was not a
+degradation over training; it is the normal state of a router with no signal.
+
+**Where the signal dies.** Adjacent cosine, and the fraction of each position's unit
+vector pointing along the mean direction ("shared"), through the stage-1 encoder
+(step 60,000 checkpoint, held-out windows):
+
+| point in the pipeline | adjacent cos | shared |
+| --- | --- | --- |
+| stage-0 encoder output | +0.126 | 0.26 |
+| stage-0 chunks | +0.086 | 0.26 |
+| after `PadTo` (stage-1 input) | +0.334 | 0.55 |
+| stage-1 block 0 | +0.794 | 0.89 |
+| stage-1 block 1 | +0.952 | 0.98 |
+| stage-1 block 3 | +1.0000 | 1.00 |
+
+The stage-1 stream converges to a single direction within 3 of its 6 blocks. Two
+seeds: the learned pad vector (norm 1.14, appended to every position to reach
+d_middle) takes the shared fraction from 0.26 to 0.55, and the global mixers then
+amplify whatever shared component exists into full consensus. Zeroing the pad at
+inference recovers part of it (shared 0.9996 -> 0.9449, keep1 0.113 -> 0.206) but not
+the rest, and it changes bpb by 0.0001 - the collapsed branch is not what the loss
+depends on.
+
+Consequence, in order: the stage-1 encoder collapses -> the stage-1 router has no
+boundary signal -> the keep rate is a coin flip -> the inner net receives one vector
+repeated -> it cannot learn -> it contributes 0.04% of the loss.
+
+**What the anchor did.** It moved the rate - keep1 went 0.001 -> 0.016 -> 0.185 -> back
+to 0.002 - and the anchor term tracked it (0.0152 -> 0.0040 -> 0.0152). With a
+signal-free router the controller is bang-bang: the map from mean p to the hard rate is
+a step function, so the anchor overshoots and flips. The anchor is worth keeping for a
+*healthy* router (it makes the rate a constraint instead of a coin flip), but it cannot
+be the fix for this.
+
+**Process failure worth naming.** The eval line has carried `s1cos=0.99` since early in
+the run. That number is the stage-1 representation's adjacent cosine: 0.99 means one
+direction. It was logged as a metric instead of being read as a failure alarm, for
+~50,000 steps, while the inner stack quietly stopped mattering.
+
+**Cost of the inner-layering variants, measured** (params, same d_outer/d_middle/d_inner):
+
+| variant | params | note |
+| --- | --- | --- |
+| current: 7:1, 8 layers | 107.6M | |
+| 3x(3:1), 8 layers | 105.2M | **2.4% cheaper**, global-attention density 12.5% -> 25% |
+| 3x(3:1), 12 layers | 139.0M | |
+| 7:1, 12 layers | 143.7M | |
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

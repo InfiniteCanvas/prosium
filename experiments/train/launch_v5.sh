@@ -20,7 +20,12 @@ if [[ -n "${RESUME:-}" ]]; then
   RESUME_ARGS=(--resume "$RESUME")
 fi
 
-systemd-run --user --unit=prosium-v5-gdn4k --collect \
+# Extra flags for a variant (e.g. the chunk-rate anchor):
+#   EXTRA_ARGS="--chunk-rate-weight 1.0 --chunk-rate-stages 1"
+read -r -a EXTRA <<< "${EXTRA_ARGS:-}"
+UNIT="${UNIT:-prosium-v5-gdn4k}"
+
+systemd-run --user --unit="$UNIT" --collect \
   -p WorkingDirectory="$REPO" \
   -p OOMScoreAdjust=0 \
   -p KillSignal=SIGINT \
@@ -39,6 +44,6 @@ systemd-run --user --unit=prosium-v5-gdn4k --collect \
     --eval-every 1000 --eval-batches 8 --entity-every 20000 --samples-every 0 \
     --ckpt-every 5000 --ckpt-keep 2 --milestone-every 20000 \
     --log-every 100 --seed 1337 \
-    "${RESUME_ARGS[@]}"
+    "${RESUME_ARGS[@]}" "${EXTRA[@]}"
 
-echo "started prosium-v5-gdn4k; log: $REPO/$OUT/train.log"
+echo "started $UNIT; log: $REPO/$OUT/train.log"
