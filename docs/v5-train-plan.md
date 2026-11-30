@@ -715,6 +715,43 @@ Measured parameter cost:
 | 12 layers, 3x(3:1) + pre/post | 152.2M (over the ~150M target) |
 | 8 layers, 3x(3:1) + pre/post | 118.5M |
 
+### 1q. Fresh-arm comparison (2026-11-30)
+
+The surgery runs could not answer the from-scratch question, so the configuration is now
+being decided by fresh arms: same seed, same data order, one knob apart, run
+sequentially in a single systemd unit because only one memory-resident job may run at
+a time (AGENTS.md; the 2026-11-26 incident took two jobs down together).
+
+| arm | router | inner | gate | anchor |
+| --- | --- | --- | --- | --- |
+| f0-baseline | separate q/k | 8 layers 7:1 | 0 | 0 |
+| f1-tied | tied q/k | 8 layers 7:1 | 0 | 0 |
+| f2-tied-gate | tied q/k | 8 layers 7:1 | 0.1 | 0 |
+| f3-tied-anchor01 | tied q/k | 8 layers 7:1 | 0 | 0.1 |
+| r1-3to1-8 | tied q/k | 8 layers 3x(3:1) | 0 | 0 |
+| r2-3to1-12 | tied q/k | 12 layers 3x(3:1) | 0 | 0 |
+| r3-3to1-8-framed | tied q/k | 8 layers 3x(3:1) + GGGA groups each side | 0 | 0 |
+
+**f0-baseline, 600 steps.** The stage-1 router is flat for the first ~300 steps and
+then spreads on its own:
+
+| eval | p1 mean | p1 std | fraction at the cut | s1cos | held-out bpb |
+| --- | --- | --- | --- | --- | --- |
+| 99 | 0.460 | 0.035 | 99.6% | 1.000 | 4.490 / 4.529 |
+| 199 | 0.479 | 0.019 | 99.7% | 0.935 | 3.493 / 3.460 |
+| 299 | 0.459 | 0.035 | 23.0% | 0.818 | 2.491 / 2.482 |
+| 399 | 0.123 | 0.317 | 0.2% | 0.759 | 2.129 / 2.131 |
+| 599 | 0.333 | 0.141 | 0.3% | 0.731 | **1.941 / 1.932** |
+
+So the untied router does reach a spread p - it just takes 300-400 steps to get there,
+and on the 50,000-step run it eventually left that state again (p std 0.0028 at step
+69,570) for the mutually-orthogonal-projection attractor. The tie starts spread and
+cannot reach that attractor.
+
+The loop gates stayed at ~0.012 through 600 steps, the same order as the 0.02 they
+settled at over 50,000 steps - the inner stack is damped from the first step, not
+gradually shut.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

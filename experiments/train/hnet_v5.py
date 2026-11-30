@@ -144,6 +144,10 @@ class HNetV5Config:
     # multiplies them was shut (0.02), so the whole path was damped.
     inner_pre_blocks: int = 0
     inner_post_blocks: int = 0
+    # Mixer cycle for the pre/post groups. The user chose the outer stack's "GGGA"
+    # (3 GDN + 1 attention) as the smallest building block, so a framing group is a
+    # whole GGGA cycle, not a single layer.
+    inner_frame_pattern: str = "GGGA"
     # Reference blocks keep the residual stream in fp32 (residual_in_fp32=True) while the
     # mixers run in bf16. That numerical headroom is part of their training stability.
     residual_fp32: bool = True
@@ -369,16 +373,22 @@ class InnerLoopedNet(nn.Module):
         # Pre/post blocks sit outside the loop, so they run once and are not multiplied
         # by the gate - they are the one part of the inner path that always gets a full
         # gradient. Global attention, like the inner net's attention blocks.
-        self.pre_blocks = nn.ModuleList([
-            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
-                     ls_init=cfg.layer_scale_init, mixer="attn",
-                     residual_fp32=cfg.residual_fp32)
-            for _ in range(cfg.inner_pre_blocks)])
-        self.post_blocks = nn.ModuleList([
-            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
-                     ls_init=cfg.layer_scale_init, mixer="attn",
-                     residual_fp32=cfg.residual_fp32)
-            for _ in range(cfg.inner_post_blocks)])
+        frame_kinds = inner_block_kinds(cfg.inner_frame_pattern or "A",
+                                        cfg.mixer_kind,
+                                        max(cfg.inner_pre_blocks, cfg.inner_post_blocks))
+
+        def frame_blocks(n: int) -> nn.ModuleList:
+            out = []
+            for i in range(n):
+                kind = frame_kinds[i % len(frame_kinds)]
+                out.append(RMSBlock(
+                    self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
+                    ls_init=cfg.layer_scale_init, mixer=kind, layer_idx=100 + i,
+                    residual_fp32=cfg.residual_fp32))
+            return nn.ModuleList(out)
+
+        self.pre_blocks = frame_blocks(cfg.inner_pre_blocks)
+        self.post_blocks = frame_blocks(cfg.inner_post_blocks)
         self.inner_pattern = pattern
         self.loop_norm = nn.RMSNorm(self.d)
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
@@ -642,6 +652,7 @@ class HNetV5ByteLM(nn.Module):
         inner = s1.child
         m = inner.pad(z1)
         out["inner_in"] = rms(m)
+        m_in = m
         for r in range(inner.gate.shape[0]):
             h_in = inner.loop_norm(m) + inner.loop_pos[r]
             o = h_in
@@ -649,6 +660,17 @@ class HNetV5ByteLM(nn.Module):
                 o = blk(o)
             m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
         out["inner_out"] = rms(inner.out_norm(m))
+        # Does the loop change anything at all? The gated delta is scaled by the gate
+        # (measured at 0.02 on the 4 KB run, so ~2% of the block output), so this cosine
+        # is the direct measure of whether the inner stack is doing work: 1.0 means the
+        # loop is a pass-through.
+        mi = m_in.float()
+        mf = m.float()
+        mi = mi / mi.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        mf = mf / mf.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        out["inner_cos"] = float((mi * mf).sum(-1).mean())
+        out["inner_delta_rel"] = float(
+            (m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6))
         di = dechunk(inner.out_norm(m)[..., : inner.d_parent], idx1, p1, b1)
         y1 = s1.dec_norm(self._run_dec(s1, di + s1.residual_proj(h1)))[..., : s1.d_parent]
         out["s1_out"] = rms(y1)

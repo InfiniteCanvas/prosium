@@ -67,6 +67,7 @@ def build_config(args) -> HNetV5Config:
                       inner_gate_init=args.inner_gate_init,
                       inner_pre_blocks=args.inner_pre_blocks,
                       inner_post_blocks=args.inner_post_blocks,
+                      inner_frame_pattern=args.inner_frame_pattern,
                            router_tie_outer=args.router_tie_outer,
                            inner_pattern=args.inner_pattern,
                            inner_layers=args.inner_layers or 2,
@@ -91,6 +92,7 @@ def build_config(args) -> HNetV5Config:
                       inner_gate_init=args.inner_gate_init,
                       inner_pre_blocks=args.inner_pre_blocks,
                       inner_post_blocks=args.inner_post_blocks,
+                      inner_frame_pattern=args.inner_frame_pattern,
                       router_tie_outer=args.router_tie_outer,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     return cfg
@@ -265,6 +267,9 @@ def main():
                          "multiplied by the gate, so they keep a full gradient.")
     ap.add_argument("--inner-post-blocks", type=int, default=0,
                     help="blocks at the inner resolution applied once AFTER the loop")
+    ap.add_argument("--inner-frame-pattern", default="GGGA",
+                    help="mixer cycle for the pre/post groups (the outer stack's GGGA = "
+                         "3 GDN + 1 attention is the smallest building block)")
     ap.add_argument("--inner-gate-init", type=float, default=0.0,
                     help="initial value of the inner loop's per-dimension gate. 0 keeps "
                          "the loop an exact identity at start, which also scales the inner "
@@ -523,7 +528,9 @@ def main():
                   f"svratio={rp['stage1_sv_ratio']:.1f} n1={rp['stage1_tokens']} | "
                   f"router p0={rp['p0_mean']:.3f}±{rp['p0_std']:.3f} "
                   f"p1={rp['p1_mean']:.3f}±{rp['p1_std']:.3f} "
-                  f"p1_at_thr={rp['p1_frac_thr']:.3f}", flush=True)
+                  f"p1_at_thr={rp['p1_frac_thr']:.3f} | "
+                  f"inner cos={rec['scale'].get('inner_cos', float('nan')):.4f} "
+                  f"delta={rec['scale'].get('inner_delta_rel', float('nan')):.4f}", flush=True)
             # ---- failure alarms, not metrics -------------------------------------
             # A flat router probability means the hard boundary decision is noise: the
             # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1
