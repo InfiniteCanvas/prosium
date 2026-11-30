@@ -37,6 +37,8 @@ echo "=== arm $NAME starting $(date --iso-8601=seconds)" | tee -a "$OUT/train.lo
   --inner-frame-pattern GGGA \
   --window-stage1 4 --layer-scale-init 0.1 --ratio-loss-weight 0.03 \
   --inner-gate-init "$GATE_INIT" \
+  ${MIDDLE_RESIDUAL_RANK:+--middle-residual-rank "$MIDDLE_RESIDUAL_RANK"} \
+  ${MIDDLE_RESIDUAL_OFF:+--middle-residual-off} \
   --chunk-rate-weight "$ANCHOR_W" --chunk-rate-stages 1 \
   $TIE \
   --lr 2e-4 --warmup-frac 0.10 --decay-frac 0.0 \

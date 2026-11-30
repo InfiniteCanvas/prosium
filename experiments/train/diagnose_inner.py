@@ -97,8 +97,10 @@ def main() -> int:
             h = h - stage.enc_center.to(h.dtype)
         h = stage.enc_norm(h)
         p, b = stage.router(h)
-        with torch.no_grad():
-            residual = stage.residual_proj(h.float())
+        residual = stage.residual_of(h)
+        if residual is None:                       # residual switched off on purpose
+            residual = torch.zeros(h.shape[0], h.shape[1], stage.d,
+                                   device=h.device, dtype=torch.float32)
         from hnet_v5 import chunk_fast, dechunk
         z, idx, _ = chunk_fast(h, b)
         out = stage.child(z)
@@ -108,8 +110,10 @@ def main() -> int:
             "residual": residual.norm(dim=-1),
             "cos": F.cosine_similarity(d.float().flatten(0, 1),
                                        residual.flatten(0, 1), dim=-1),
-            "resproj": stage.residual_proj.weight.float().norm().item(),
-            "init_resproj": stage.residual_proj.weight.numel(),
+            "resproj": (0.0 if stage.residual_proj is None
+                        else stage.residual_proj.weight.float().norm().item()),
+            "init_resproj": (0 if stage.residual_proj is None
+                             else stage.residual_proj.weight.numel()),
         }
         return d + residual, h
 

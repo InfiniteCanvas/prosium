@@ -151,6 +151,15 @@ class HNetV5Config:
     # residual, so the loop never has to be load-bearing.
     #   residual_rank > 0 : bottleneck the projection (d_stage -> rank -> d_stage)
     #   residual_off      : drop it at this stage entirely
+    # The loop's write-back, m += gate*(out - h_in). Measured on f6: the 12 blocks amplify
+    # their input 193x while staying parallel to it (cos(out, h_in) = 0.9956), and because
+    # the closing RMSNorm cancels a pure scale, that enormous amplification is invisible to
+    # the loss - the loop had learned a scalar gain and was decorative (replacing it with
+    # its own input cost 0.0007 nats). Removing the component of the write along h_in makes
+    # scale useless: the loop can only move the representation by rotating it.
+    inner_orthogonal_write: bool = False
+    # Normalise the increment to unit RMS so the loop cannot express itself through scale.
+    inner_write_norm: bool = False
     middle_residual_rank: int = 0
     middle_residual_off: bool = False
     inner_pre_blocks: int = 0
@@ -412,6 +421,8 @@ class InnerLoopedNet(nn.Module):
         # Measured on the 4 KB run: the gate settled at ~0.02, the inner blocks trained
         # 31% (outer stack: 72%), and zeroing the whole inner stack changed held-out bpb
         # by 0.04%. inner_gate_init > 0 trades the identity start for a usable gradient.
+        self.orthogonal_write = bool(getattr(cfg, "inner_orthogonal_write", False))
+        self.write_norm = bool(getattr(cfg, "inner_write_norm", False))
         self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d),
                                              float(cfg.inner_gate_init)))
         self.out_norm = nn.RMSNorm(self.d)
@@ -448,7 +459,13 @@ class InnerLoopedNet(nn.Module):
                         blk.attn._capture = None
                     else:
                         captured.append(None)
-            m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * (out - h_in)
+            delta = out - h_in
+            if self.orthogonal_write:
+                hh = h_in / h_in.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+                delta = delta - (delta * hh).sum(-1, keepdim=True) * hh
+            if self.write_norm:
+                delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
+            m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
         if self.out_center is not None:
             if self.training:
                 with torch.no_grad():
@@ -519,6 +536,16 @@ class Stage(nn.Module):
         self.dec_norm = nn.RMSNorm(d_stage)
         self._last_ios = None
 
+    def residual_of(self, h):
+        """The middle stage's residual, or None when it is switched off. One place, so the
+        trainer's diagnostics cannot get out of step with forward()."""
+        if self.residual_proj is None and self.residual_up is None:
+            return None
+        with _no_amp_ctx():
+            if self.residual_proj is not None:
+                return self.residual_proj(h.float())
+            return self.residual_up(self.residual_down(h.float()))
+
     def forward(self, x):
         x = self.pad(x.float())
         h = x
@@ -535,14 +562,7 @@ class Stage(nn.Module):
         h = self.enc_norm(h)
         p, b = self.router(h)
         self._last_ios = (p, b)
-        with _no_amp_ctx():
-            # fp32 residual stream, zero-init at the start
-            if self.residual_proj is not None:
-                residual = self.residual_proj(h.float())
-            elif self.residual_up is not None:
-                residual = self.residual_up(self.residual_down(h.float()))
-            else:
-                residual = None
+        residual = self.residual_of(h)      # fp32 stream, zero-init at the start, or None
         z, idx, _ = chunk_fast(h, b)
         out = self.child(z)                      # back at d_stage after the child truncates
         d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
@@ -667,7 +687,8 @@ class HNetV5ByteLM(nn.Module):
             h = blk(h)
         h = s0.enc_norm(h)
         out["s0_enc"] = rms(h)
-        out["s0_res"] = rms(s0.residual_proj(h))
+        _r0 = s0.residual_of(h)
+        out["s0_res"] = rms(h if _r0 is None else _r0)
         p0, b0 = s0.router(h)
         z, idx0, _ = chunk_fast(h, b0)
         out["s0_chunk"] = rms(z)
@@ -705,10 +726,12 @@ class HNetV5ByteLM(nn.Module):
         out["inner_delta_rel"] = float(
             (m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6))
         di = dechunk(inner.out_norm(m)[..., : inner.d_parent], idx1, p1, b1)
-        y1 = s1.dec_norm(self._run_dec(s1, di + s1.residual_proj(h1)))[..., : s1.d_parent]
+        r1 = s1.residual_of(h1)
+        y1 = s1.dec_norm(self._run_dec(s1, di if r1 is None else di + r1))[..., : s1.d_parent]
         out["s1_out"] = rms(y1)
         d0 = dechunk(y1, idx0, p0, b0)
-        y0 = s0.dec_norm(self._run_dec(s0, d0 + s0.residual_proj(h)))[..., : s0.d_parent]
+        r0 = s0.residual_of(h)
+        y0 = s0.dec_norm(self._run_dec(s0, d0 if r0 is None else d0 + r0))[..., : s0.d_parent]
         out["s0_out"] = rms(y0)
         return out
 

@@ -73,6 +73,8 @@ def build_config(args) -> HNetV5Config:
                            inner_layers=args.inner_layers or 2,
                            middle_residual_rank=args.middle_residual_rank,
                            middle_residual_off=args.middle_residual_off,
+                           inner_orthogonal_write=args.inner_orthogonal_write,
+                           inner_write_norm=args.inner_write_norm,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
@@ -98,6 +100,8 @@ def build_config(args) -> HNetV5Config:
                       router_tie_outer=args.router_tie_outer,
                       middle_residual_rank=args.middle_residual_rank,
                       middle_residual_off=args.middle_residual_off,
+                      inner_orthogonal_write=args.inner_orthogonal_write,
+                      inner_write_norm=args.inner_write_norm,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -118,6 +122,44 @@ class _ZeroOut(torch.nn.Module):
 
 
 @torch.no_grad()
+@torch.no_grad()
+def inner_compute_delta(model, x) -> float:
+    """Loss with the loop replaced by its own input, minus the loss with the loop.
+
+    This is the instrument that separates the two things `inner_ablation_delta` conflates.
+    Zeroing the inner net's output removes the *path*, so with the middle residual switched
+    off it necessarily costs a lot - the outer decoder loses every route for stage-1
+    information. That says the path is connected, not that the loop computes anything.
+
+    Replacing the inner net's output with its own input keeps the path and removes only the
+    12 blocks x 4 passes, so a delta near zero here means the loop is a passthrough and its
+    parameters are decorative. Measured 2026-11-30 on the 600-step arms: f6-pre1-noresid
+    scores -0.284 on the zeroed ablation but only -0.0007 here; the loop had learned a
+    scalar gain (its output was 193x its input and parallel to it, cos 0.9956, which the
+    closing RMSNorm cancels). Negative means the loop computes something useful.
+    """
+    inner = model.stage0.child.child
+    was_training = model.training
+    model.eval()
+
+    def _loss():
+        logits, _ = model(x)
+        return float(torch.nn.functional.cross_entropy(
+            logits[:, :-1].reshape(-1, 256).float(), x[:, 1:].reshape(-1)))
+
+    try:
+        full = _loss()
+        hook = inner.register_forward_hook(lambda _m, inp, _o: inp[0])
+        try:
+            replaced = _loss()
+        finally:
+            hook.remove()
+    finally:
+        if was_training:
+            model.train()
+    return full - replaced
+
+
 def inner_ablation_delta(model, x) -> float:
     """bpb with the inner stack minus bpb without it, in nats.
 
@@ -311,6 +353,12 @@ def main():
     ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
                     help="run the residual stream in bf16 instead of the reference fp32")
 
+    ap.add_argument("--inner-orthogonal-write", action="store_true",
+                    help="remove the component of the loop's write along its own input, so "
+                         "the loop cannot express itself as a scalar gain (measured: it did, "
+                         "193x and parallel, which RMSNorm cancels)")
+    ap.add_argument("--inner-write-norm", action="store_true",
+                    help="normalise the loop's increment to unit RMS")
     ap.add_argument("--middle-residual-rank", type=int, default=0,
                     help="bottleneck the middle stage's residual projection to this rank "
                          "(0 = full rank). The residual is what lets the inner net stay "
@@ -534,6 +582,7 @@ def main():
                 # -0.10% at step 69,570 (n1=1) - i.e. the second stage was never carrying
                 # the loss, which is what let the stage-1 collapse go unnoticed.
                 rec["inner_ablation_bpb_delta"] = inner_ablation_delta(model, xb)
+                rec["inner_compute_delta"] = inner_compute_delta(model, xb)
                 rec["recall"] = recall_probe(
                     model, probe_prose, device,
                     distances=tuple(int(d) for d in args.recall_distances.split(",")))
@@ -563,7 +612,9 @@ def main():
                   f"p1={rp['p1_mean']:.3f}±{rp['p1_std']:.3f} "
                   f"p1_at_thr={rp['p1_frac_thr']:.3f} | "
                   f"inner cos={rec['scale'].get('inner_cos', float('nan')):.4f} "
-                  f"delta={rec['scale'].get('inner_delta_rel', float('nan')):.4f}", flush=True)
+                  f"delta={rec['scale'].get('inner_delta_rel', float('nan')):.4f} | "
+                  f"abl={rec.get('inner_ablation_bpb_delta', float('nan')):+.4f} "
+                  f"compute={rec.get('inner_compute_delta', float('nan')):+.4f}", flush=True)
             # ---- failure alarms, not metrics -------------------------------------
             # A flat router probability means the hard boundary decision is noise: the
             # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1
@@ -588,6 +639,11 @@ def main():
             if abl is not None and abl > -0.002:
                 alarms.append(f"inner stack contributes nothing (ablation delta "
                               f"{abl:+.4f} nats)")
+            cmp_delta = rec.get("inner_compute_delta")
+            if cmp_delta is not None and cmp_delta > -0.002:
+                alarms.append(f"inner loop is a passthrough (compute delta "
+                              f"{cmp_delta:+.4f} nats - replacing the loop with its own "
+                              f"input costs nothing)")
             for a in alarms:
                 print(f"  !! ALARM step {step}: {a}", flush=True)
             rec["alarms"] = alarms

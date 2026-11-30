@@ -110,6 +110,21 @@ PRESETS: dict[str, dict] = {
                      "--inner-gate-init": "1.0", "--middle-residual-off": None},
     "pre1-rank32": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
                     "--inner-gate-init": "1.0", "--middle-residual-rank": "32"},
+    # ---- the loop's write-back (docs/v5-train-plan.md 1aa) -------------------
+    # f6-pre1-noresid made the inner PATH necessary but not the loop's COMPUTATION: the
+    # blocks amplified their input 193x while staying parallel to it (cos 0.9956), which
+    # the closing RMSNorm cancels, so replacing the loop with its own input cost 0.0007
+    # nats. These arms make scale useless, so the loop can only matter by rotating the
+    # representation.
+    "orth": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+             "--inner-gate-init": "1.0", "--middle-residual-off": None,
+             "--inner-orthogonal-write": None},
+    "wnorm": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+              "--inner-gate-init": "1.0", "--middle-residual-off": None,
+              "--inner-write-norm": None},
+    "orth-wnorm": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+                   "--inner-gate-init": "1.0", "--middle-residual-off": None,
+                   "--inner-orthogonal-write": None, "--inner-write-norm": None},
 }
 
 SWEEP = ["base", "base-gate", "gate005", "gate02", "gate05", "gate1",

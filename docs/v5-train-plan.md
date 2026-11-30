@@ -1144,6 +1144,67 @@ The two softer interventions do not do it: a rank-64 bottleneck leaves the inner
 either the residual carries the information and the loop is decorative, or the loop
 carries it and costs half a percent of bpb while it learns.
 
+### 1aa. The loop was a scalar gain, and the fix works (2026-11-30)
+
+Removing the middle residual made the inner *path* necessary but not the loop's
+*computation*, so the ablation needed splitting in two:
+
+- `inner_ablation_bpb_delta` zeroes the inner net's output. With the residual off that
+  removes the only route for stage-1 information, so it measures whether the path is
+  connected - not whether the loop does anything.
+- `inner_compute_delta` replaces the inner net's output with its own input. The path is
+  kept and only the 12 blocks x 4 passes go, so a delta near zero means the loop is a
+  passthrough.
+
+On f6-pre1-noresid the two disagree by two orders of magnitude: zeroing the output costs
+**0.284** nats, replacing the loop with its input costs **0.0007**. The loop was
+decorative even as the only path.
+
+**Why.** The blocks had learned to amplify their input 193x while staying parallel to it:
+
+```
+inner input |pad(zc)| = 19.6
+pass 0: |gate*(out-h_in)| = 4568   cos(out, h_in) = 0.0645
+pass 1: |gate*(out-h_in)| = 5403   cos(out, h_in) = 0.9959
+pass 3: |gate*(out-h_in)| = 5399   cos(out, h_in) = 0.9956
+loop moved the stream by 20775 (106000% of the input)
+```
+
+The write `m += gate*(out - h_in)` with `out ~ 193*h_in` adds a vector parallel to the
+input, and the closing RMSNorm cancels a pure scale. So 101M parameters were being spent
+on a scalar gain, invisible to the loss. That is the mechanism behind the 0.03% gradient,
+and it explains why opening the gate and deepening the loop both failed to help: neither
+touches the degenerate direction the loop drifts into.
+
+**Two fixes, from making scale useless:**
+
+- `--inner-orthogonal-write` subtracts the component of the write along `h_in`, so the
+  loop can only move the representation by rotating it.
+- `--inner-write-norm` normalises the increment to unit RMS, so its magnitude cannot
+  encode anything either.
+
+Six arms at the 39M search scale, all with 1+1 framing, gate 1.0, tied routers:
+
+| arm | middle residual | loop write | bpb | ablation | **compute delta** |
+| --- | --- | --- | --- | --- | --- |
+| pre1-gate1 | full | plain | 2.0539 | +0.0010 | - |
+| pre1-rank64 | rank 64 | plain | 2.0516 | +0.0002 | - |
+| pre1-noresid | off | plain | 2.0640 | -0.0579 | -0.0007 (full-scale f6) |
+| orth | off | orthogonal | 2.0604 | -0.0772 | -0.0231 |
+| wnorm | off | normalised | 2.0472 | -0.1500 | -0.0013 |
+| **orth-wnorm** | off | **both** | 2.0593 | -0.1440 | **-0.2017** |
+
+**orth-wnorm makes the loop load-bearing.** Its compute delta is 0.2017 nats - 0.202 nats
+of the model's performance that exists only because those twelve blocks run four times.
+For comparison: the same config with the residual in place measures 0.0007, and Cartesia's
+1.75B reference measures 0.141 on the analogous stage. The cost is 0.0075 bpb against the
+best bpb arm (2.0593 against 2.0516, a third of a percent).
+
+Neither fix works alone: the orthogonal write keeps a little (0.023) and the normalised
+increment gives a better bpb but a passthrough loop (0.0013). Both together is what
+breaks the symmetry - orthogonal alone can still use magnitude, normalising alone can
+still use the parallel direction.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
