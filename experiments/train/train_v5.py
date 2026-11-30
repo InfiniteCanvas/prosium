@@ -126,6 +126,42 @@ class _ZeroOut(torch.nn.Module):
 
 
 @torch.no_grad()
+@torch.no_grad()
+def inner_pass_curve(model, x) -> dict:
+    """Loss as a function of how many loop passes run.
+
+    The right instrument for a latent-state loop (v2), where the state starts empty. There,
+    zeroing the gates makes the output identically zero - which measures "the path is gone",
+    the same conflation the gate-zero ablation was introduced to avoid. Keeping pass 0 and
+    dropping the later passes keeps a real representation and asks the question the objective
+    actually poses: does iterating improve the model?
+
+    Returns {"n1": loss, ..., "nR": loss} with the loss for each pass count. A version where
+    the loop reasons deeper shows the loss falling as passes are added; one where it does not
+    shows a flat curve.
+    """
+    inner = model.stage0.child.child
+    was_training = model.training
+    model.eval()
+    saved = inner.gate.detach().clone()
+    n_passes = saved.shape[0]
+    curves = {}
+    try:
+        for n in range(1, n_passes + 1):
+            with torch.no_grad():
+                inner.gate.zero_()
+                inner.gate[:n].copy_(saved[:n])
+            logits, _ = model(x)
+            curves[f"n{n}"] = float(torch.nn.functional.cross_entropy(
+                logits[:, :-1].reshape(-1, 256).float(), x[:, 1:].reshape(-1)))
+    finally:
+        with torch.no_grad():
+            inner.gate.copy_(saved)
+        if was_training:
+            model.train()
+    return curves
+
+
 def inner_grad_share(model, x):
     """The inner net's gradient norm against stage 0's, in one step.
 
@@ -668,6 +704,7 @@ def main():
                 rec["inner_ablation_bpb_delta"] = inner_ablation_delta(model, xb)
                 rec["inner_compute_delta"] = inner_compute_delta(model, xb)
                 rec["inner_gate_zero_delta"] = inner_gate_zero_delta(model, xb)
+                rec["inner_pass_curve"] = inner_pass_curve(model, xb)
                 gi, go, gshare = inner_grad_share(model, xb)
                 rec["inner_grad_share_pct"] = gshare
                 rec["inner_grad_norm"] = gi
@@ -705,7 +742,10 @@ def main():
                   f"abl={rec.get('inner_ablation_bpb_delta', float('nan')):+.4f} "
                   f"compute={rec.get('inner_compute_delta', float('nan')):+.4f} "
                   f"loop={rec.get('inner_gate_zero_delta', float('nan')):+.4f} "
-                  f"gshare={rec.get('inner_grad_share_pct', float('nan')):.3f}%", flush=True)
+                  f"gshare={rec.get('inner_grad_share_pct', float('nan')):.3f}% "
+                  f"passes=" + ",".join(
+                      f"{k}:{v:.3f}" for k, v in rec.get("inner_pass_curve", {}).items()),
+                flush=True)
             # ---- failure alarms, not metrics -------------------------------------
             # A flat router probability means the hard boundary decision is noise: the
             # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1
