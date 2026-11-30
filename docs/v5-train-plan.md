@@ -856,6 +856,23 @@ Their innermost stage's blocks alone (zeroed, passthrough kept) account for 0.49
 So the target is not "the inner stack should do something"; the target is *0.1 nats of
 loss for the second stage*, against our 0.002.
 
+**Their second stage consolidates names; ours barely does.** The same probe we run on
+our own checkpoints (surprise of an invented name when it was mentioned earlier in the
+context minus when it was not, in nats/byte), on our held-out data:
+
+| context before the name | Cartesia H-Net-2L (1.75B) | ours (107M, step 69,999) |
+| --- | --- | --- |
+| 200 bytes | +2.66 (94.6% of control) | 2.88 (94%) |
+| 500 bytes | +2.56 (90.0%) | 2.39 (77%) |
+| 1000 bytes | **+1.91 (67.6%)** | **0.54 (18%)** |
+
+At 200 bytes the two are the same. At 1000 bytes the reference still holds most of the
+name's advantage while ours has lost it - which is what an inert second stage looks
+like from the outside: the name is not consolidated into a chunk that survives, so it
+has to be re-derived from the raw bytes, and the margin decays with the distance. That
+gives the long run a target that is not bpb: the 1000-byte margin should go from 0.54
+(18% of control) toward the reference's 1.91 (68%).
+
 **Their compression is finer than ours at the first stage and coarser at the second.**
 Bytes -> 2.8 B per chunk -> 6.8 B per chunk, against our 4.57 B -> 37 B. Their second
 stage compresses 2.4x where ours compresses 8x, so their inner stage sees a richer
