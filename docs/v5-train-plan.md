@@ -681,6 +681,40 @@ representation collapses, or when the inner stack contributes nothing. The first
 than as an alarm; the same run's stage-1 router sat at `p std = 0.0028` for the same
 50,000 steps. Both are now failures, not observations.
 
+### 1p. Inkling-2-Mini's loop framing, and what it costs us (2026-11-30)
+
+`thinkingmachines/Inkling-2-Mini` (released 2026-11-17, MoE, multimodal, 1M context)
+is a production looped transformer, and its config is the reference for how to frame a
+loop. From its `config.json`:
+
+    num_hidden_layers: 24, hidden_size 2304, 128 routed experts (8 per token)
+    loop_config: { core_start: 6, core_end: 18, num_passes: 3, gate_rank: 64 }
+    local_layer_ids: 20 of 24 layers, sliding_window_size 1024
+
+So the looped core is layers 6-17 - twelve layers applied three times - with **six
+layers before it and six after**, all at the same width. Two details differ from ours:
+the per-pass gate is **low-rank (rank 64)** rather than a free per-dimension vector, and
+most layers use sliding-window attention.
+
+We had nothing at the inner resolution except the shared loop blocks, so every pass had
+to serve both the input preparation and the readout with the same weights - and the
+gate that multiplies them was shut (measured ~0.02, which scaled the inner blocks'
+gradient to ~2% of the outer stack's). `--inner-pre-blocks` and `--inner-post-blocks`
+now add attention blocks at d_inner, applied once, outside the loop. Outside the loop
+they are not multiplied by the gate, so they are the one part of the inner path that
+always keeps a full gradient. They sit downstream of the router, though, so they cannot
+help the router read boundaries.
+
+Measured parameter cost:
+
+| variant | params |
+| --- | --- |
+| current: 8 layers, 7:1 | 107.6M |
+| + 1 pre and 1 post block | 120.9M |
+| 12 layers, 3x(3:1) | 139.0M |
+| 12 layers, 3x(3:1) + pre/post | 152.2M (over the ~150M target) |
+| 8 layers, 3x(3:1) + pre/post | 118.5M |
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

@@ -65,6 +65,8 @@ def build_config(args) -> HNetV5Config:
                            residual_fp32=args.residual_fp32,
                            router_tie_middle=args.router_tie,
                       inner_gate_init=args.inner_gate_init,
+                      inner_pre_blocks=args.inner_pre_blocks,
+                      inner_post_blocks=args.inner_post_blocks,
                            router_tie_outer=args.router_tie_outer,
                            inner_pattern=args.inner_pattern,
                            inner_layers=args.inner_layers or 2,
@@ -87,6 +89,8 @@ def build_config(args) -> HNetV5Config:
                       residual_fp32=args.residual_fp32,
                       router_tie_middle=args.router_tie,
                       inner_gate_init=args.inner_gate_init,
+                      inner_pre_blocks=args.inner_pre_blocks,
+                      inner_post_blocks=args.inner_post_blocks,
                       router_tie_outer=args.router_tie_outer,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     return cfg
@@ -254,6 +258,13 @@ def main():
                          "projections converge to mutual orthogonality and p flattens to "
                          "a constant (measured std 0.0028 vs 0.3191 tied), which turns "
                          "the hard boundary decision into a coin flip.")
+    ap.add_argument("--inner-pre-blocks", type=int, default=0,
+                    help="blocks at the inner resolution applied once BEFORE the loop. "
+                         "Inkling-2-Mini frames its loop the same way (24 layers, loop "
+                         "core 6..18, 3 passes). Outside the loop they are not "
+                         "multiplied by the gate, so they keep a full gradient.")
+    ap.add_argument("--inner-post-blocks", type=int, default=0,
+                    help="blocks at the inner resolution applied once AFTER the loop")
     ap.add_argument("--inner-gate-init", type=float, default=0.0,
                     help="initial value of the inner loop's per-dimension gate. 0 keeps "
                          "the loop an exact identity at start, which also scales the inner "

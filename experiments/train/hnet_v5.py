@@ -135,6 +135,15 @@ class HNetV5Config:
     # inner stack changed held-out bpb by 0.04%. A non-zero init lets the blocks learn
     # fast enough for the loop to become useful; the gate stays learnable either way.
     inner_gate_init: float = 0.0
+    # Blocks that frame the loop at the inner resolution: applied once before the
+    # repeated passes and once after them. Inkling-2-Mini does exactly this - its config
+    # has 24 layers with loop_config core_start 6 / core_end 18, i.e. 6 layers before
+    # the looped core, 12 inside it (3 passes), 6 after. Our inner net had nothing at
+    # its own resolution except the shared blocks, so every pass had to serve both the
+    # input preparation and the readout with the same weights - and the gate that
+    # multiplies them was shut (0.02), so the whole path was damped.
+    inner_pre_blocks: int = 0
+    inner_post_blocks: int = 0
     # Reference blocks keep the residual stream in fp32 (residual_in_fp32=True) while the
     # mixers run in bf16. That numerical headroom is part of their training stability.
     residual_fp32: bool = True
@@ -357,6 +366,19 @@ class InnerLoopedNet(nn.Module):
             residual_fp32=cfg.residual_fp32)
             for i, k in enumerate(kinds)]
         self.blocks = nn.ModuleList(blocks)
+        # Pre/post blocks sit outside the loop, so they run once and are not multiplied
+        # by the gate - they are the one part of the inner path that always gets a full
+        # gradient. Global attention, like the inner net's attention blocks.
+        self.pre_blocks = nn.ModuleList([
+            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
+                     ls_init=cfg.layer_scale_init, mixer="attn",
+                     residual_fp32=cfg.residual_fp32)
+            for _ in range(cfg.inner_pre_blocks)])
+        self.post_blocks = nn.ModuleList([
+            RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
+                     ls_init=cfg.layer_scale_init, mixer="attn",
+                     residual_fp32=cfg.residual_fp32)
+            for _ in range(cfg.inner_post_blocks)])
         self.inner_pattern = pattern
         self.loop_norm = nn.RMSNorm(self.d)
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
@@ -379,6 +401,8 @@ class InnerLoopedNet(nn.Module):
 
     def forward(self, z):
         m = self.pad(z)
+        for blk in self.pre_blocks:
+            m = blk(m)
         # GLM-style loop KV sharing only applies to the full-attention blocks; linear
         # mixers have no K/V to share (they keep a constant recurrent state in the decoder).
         sharing = self.kv_sharing and any(self.is_attn)
@@ -410,6 +434,8 @@ class InnerLoopedNet(nn.Module):
                     mc = m.detach().float().reshape(-1, m.shape[-1]).mean(0)
                     self.out_center.mul_(0.9).add_(mc, alpha=0.1)
             m = m - self.out_center.to(m.dtype)
+        for blk in self.post_blocks:
+            m = blk(m)
         return self.out_norm(m)[..., : self.d_parent]
 
 
