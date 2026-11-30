@@ -752,6 +752,31 @@ The loop gates stayed at ~0.012 through 600 steps, the same order as the 0.02 th
 settled at over 50,000 steps - the inner stack is damped from the first step, not
 gradually shut.
 
+**f1-tied, 600 steps.** Tying the router's projections is worth about 0.04 bpb at this
+point and removes the flat transient entirely:
+
+| arm | held-out bpb (fw / gu) | p1 std | fraction at the cut | keep1 median | gates |
+| --- | --- | --- | --- | --- | --- |
+| f0-baseline | 1.9414 / 1.9319 | 0.1405 | 0.3% | 0.119 | 0.0120-0.0113 |
+| f1-tied | **1.9003 / 1.8812** | **0.3183** | 0.0% | 0.114 | 0.0141-0.0135 |
+
+The tied router's p is spread from step 0 (p1 = 0.017 +/- 0.071 at the first eval,
+against 0.460 +/- 0.035 and 99.6% at the cut for the baseline), so the model reaches a
+usable keep rate in ~100 steps instead of ~400.
+
+**The inner stack is still a pass-through.** The new instrument settles that: the
+cosine between the inner net's input and its output (inner_cos) is 1.0000 at step 99 and
+0.60 by step 599, with the gated delta reaching 12.5x the stream norm, but the
+inner-ablation delta stays at +-0.0004 nats in both arms. The loop transforms the
+representation and none of it reaches the loss.
+
+That is not a contradiction, and it says what is wrong: the inner net's output is
+`out_norm(m)` where m is the chunk stream, so the *passthrough* already carries the
+stage-1 encoder's content - the same content the skip path carries, which is why
+removing the inner path costs almost nothing. The only thing the inner stack can add
+is what its blocks compute, and the gate (0.014) keeps that at ~1% of the stream. So
+the lever for the inner stack is the gate, and the framing groups, not the skip.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
