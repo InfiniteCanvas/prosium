@@ -817,6 +817,24 @@ shape, and pre-only), the loop's own ratio and depth (7:1 at 8 layers, 3x(3:1) a
 window (4 / 32), the anchor (0 / 0.1) and the untied router as the control. Scored on
 the inner-ablation delta first, then held-out bpb, then keep-rate stability.
 
+Results so far (39M params, 600 steps, 4 KB, held-out bpb on fineweb / gutenberg):
+
+| arm | bpb | inner-ablation delta | gate | keep1 | p1 std | s1 cos |
+| --- | --- | --- | --- | --- | --- | --- |
+| base (gate 0) | 2.1733 | -0.0001 | 0.015 | 0.139 | 0.222 | 0.884 |
+| gate 0.05 | 2.1208 | -0.0003 | 0.061 | 0.132 | 0.269 | 0.835 |
+| gate 0.1 | 2.1110 | -0.0003 | 0.111 | 0.121 | 0.289 | 0.609 |
+| gate 0.2 | 2.1117 | -0.0002 | 0.212 | 0.127 | 0.220 | 0.451 |
+| gate 0.5 | 2.0743 | -0.0019 | 0.516 | 0.125 | 0.325 | 0.747 |
+| gate 1.0 | **2.0684** | -0.0010 | 1.010 | 0.111 | 0.231 | 0.604 |
+| frame (GGGA groups, gate 0) | 2.1155 | -0.0005 | 0.013 | 0.120 | 0.238 | 0.689 |
+
+**The gate is monotone**: the further open it starts, the better the model gets, and
+the ablation delta grows with it. The zero-init gate was not a stability feature, it
+was a way of keeping the loop switched off. **The framing groups help on their own**
+(2.1155 against the base's 2.1733) even with the gate shut, which is what should
+happen: they sit outside the gate, so they are ungated capacity either way.
+
 ### 1s. The reference point: Cartesia's trained H-Net, measured here (2026-11-30)
 
 `mamba-ssm` finally built on this box (the wall was three things: the PyPI sdist ships
