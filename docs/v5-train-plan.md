@@ -4,6 +4,56 @@ The model is called **H-NeNeNet** (user, 2026-11-27) — the H-Net hierarchy wit
 layers **loop**ed. The name is used for the model in docs; the code keeps the descriptive
 class name `HNetV5ByteLM` (alias `HNeNeNet`).
 
+## Current state (2026-11-30)
+
+**The architecture is settled and training.** `runs/v5-long-orth`, 156.6M params, 9.12 GB /
+69,580 steps at 4 KB, in flight at ~35 KB/s (about three days from 2026-11-30 14:16).
+
+| | |
+| --- | --- |
+| widths | d_outer 256 / d_middle 448 / d_inner 768 |
+| stacks | 4 outer / 6 middle / 4 decoder layers, all GGGA (3 GDN : 1 local attention) |
+| inner | `GGGAGGGAGGGA` - 12 layers, three GGGA cycles, R = 4 passes, plus one GGGA block before and after the loop |
+| routers | q and k tied on the middle stage; keep 1/4.57 then 1/8 |
+| loop | gate init 1.0, **orthogonal write**, **write norm** |
+| middle residual | **off** - the loop is the only route from stage 1 to the outer decoder |
+| chunk-rate anchor | 0.1 on stage 1 |
+
+Five decisions carry it, each with a measurement behind it:
+
+1. **Tie the router's q and k** (§1o). Untied projections converge to mutual orthogonality
+   and p collapses to a constant: std 0.0028 with 100% of positions at the cut. Tied, p is
+   read off the input's own adjacent cosine and spreads (std 0.290).
+2. **Open the loop's gate** (§1q). Zero init multiplied the inner blocks' gradient by the
+   gate, so they never learned; gate 0 gives 2.1733 bpb, gate 1.0 gives 2.0684 at 39M.
+3. **12 inner layers as three GGGA cycles** (§1t). The search's best arm, and it takes the
+   loop's input/output cosine to -0.48 - rewriting the stream rather than returning it.
+4. **Remove the middle stage's residual** (§1w, §1z). With it, the loop's dechunked output
+   is a 0.78-cosine copy of the residual and the loop gets 0.03% of stage-0's gradient.
+   Without it, the loop is the only route for stage-1 information.
+5. **Orthogonal write + write norm** (§1aa). The blocks had learned to amplify their input
+   193x while staying parallel to it, which the closing RMSNorm cancels - 101M parameters
+   spent on a scalar gain. Removing the parallel component and normalising the increment
+   makes scale useless, so the loop can only matter by rotating the representation.
+
+Criterion status, all on held-out data (§1ae):
+
+| criterion | measured | |
+| --- | --- | --- |
+| 1. stage-1 adjacent cosine below 0.9 | 0.766 | met |
+| 2. router p spread, keep1 stable | p1 std 0.290, 0.6% at the cut, keep1 0.11-0.15 | met |
+| 3. inner stack measurably non-zero | **loop -4.12 nats** (clean gate-zero ablation) | met |
+| 4. rate held by a constraint | tied router + anchor 0.1 | met |
+| 5. reduced-scale search | 30 arms at 39M, `runs/v5-search/results.jsonl` | met |
+| 6. validated at full scale, then trained | f7 best bpb of seven arms; long run at step 1,400 | in progress |
+
+Two cautions recorded the hard way. The ablation sign was inverted in the docs until §1y
+(`full - abl`, so negative means the inner stack helps). And 600-step arms with
+`--warmup-frac 0.10` reach full lr at step 60, which makes them useless for load-bearing
+questions - the same architecture reads -0.0007 on an arm and -2.96 in the long run (§1af).
+
+---
+
 Status: **execution plan, 2026-11-27.** Supersedes the *run* in
 [v5-from-scratch-plan.md](v5-from-scratch-plan.md) (which stays as the analysis of the
 architecture-vs-adoption question) and retires [v5-spec.md](v5-spec.md) (the donor
