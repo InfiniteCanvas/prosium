@@ -74,6 +74,8 @@ def build_config(args) -> HNetV5Config:
                            middle_residual_rank=args.middle_residual_rank,
                            middle_residual_off=args.middle_residual_off,
                            inner_orthogonal_write=args.inner_orthogonal_write,
+                           inner_latent_init=args.inner_latent_init,
+                           inner_input_each_pass=args.inner_input_each_pass,
                            inner_write_norm=args.inner_write_norm,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
@@ -101,6 +103,8 @@ def build_config(args) -> HNetV5Config:
                       middle_residual_rank=args.middle_residual_rank,
                       middle_residual_off=args.middle_residual_off,
                       inner_orthogonal_write=args.inner_orthogonal_write,
+                      inner_latent_init=args.inner_latent_init,
+                      inner_input_each_pass=args.inner_input_each_pass,
                       inner_write_norm=args.inner_write_norm,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
@@ -390,6 +394,11 @@ def main():
     ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
                     help="run the residual stream in bf16 instead of the reference fp32")
 
+    ap.add_argument("--inner-latent-init", choices=["input", "zero"], default="input",
+                    help="v2: 'zero' starts the loop's state empty so the blocks must build "
+                         "the representation instead of inheriting the input")
+    ap.add_argument("--inner-input-each-pass", action="store_true",
+                    help="project the inner net's input into every pass's read")
     ap.add_argument("--inner-orthogonal-write", action="store_true",
                     help="remove the component of the loop's write along its own input, so "
                          "the loop cannot express itself as a scalar gain (measured: it did, "

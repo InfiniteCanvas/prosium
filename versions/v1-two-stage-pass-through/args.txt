@@ -1,0 +1,39 @@
+# the exact architecture of v1 (from runs/v5-long-orth/config.json)
+
+d_outer                    256
+d_middle                   448
+d_inner                    768
+outer_layers               4
+middle_layers              6
+decoder_layers             4
+inner_layers               12
+inner_pattern              GGGAGGGAGGGA
+inner_pre_blocks           1
+inner_post_blocks          1
+inner_loops                4
+mixer_pattern              GGGA
+inner_gate_init            1.0
+middle_residual_off        True
+inner_orthogonal_write     True
+inner_write_norm           True
+router_tie_middle          True
+router_tie_outer           False
+window_stage1              4
+stage0_downsample_factor   4.57
+stage1_downsample_factor   8.0
+layer_scale_init           0.1
+ratio_loss_weight          0.03
+block_size                 4096
+
+# the trainer arguments
+
+target_bytes               9120000000.0
+batch_size                 4
+grad_accum                 8
+lr                         0.0002
+warmup_frac                0.1
+decay_frac                 0.2
+chunk_rate_weight          0.1
+chunk_rate_stages          1
+eval_every                 1000
+entity_every               20000

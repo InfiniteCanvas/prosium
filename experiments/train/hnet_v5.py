@@ -157,6 +157,13 @@ class HNetV5Config:
     # the loss - the loop had learned a scalar gain and was decorative (replacing it with
     # its own input cost 0.0007 nats). Removing the component of the write along h_in makes
     # scale useless: the loop can only move the representation by rotating it.
+    # v2: the loop's state starts empty and is conditioned on the input at every pass,
+    # so the representation must be BUILT by the blocks rather than inherited. In v1 the
+    # state started as pad(z) ("input"), which made the output passthrough-dominated: the
+    # blocks wrote small corrections the decoder could ignore, and the loop's parameters
+    # took 0.1-0.2% of stage-0's gradient from step 5,000 on.
+    inner_latent_init: str = "input"        # "input" | "zero"
+    inner_input_each_pass: bool = False     # project the input into every pass's read
     inner_orthogonal_write: bool = False
     # Normalise the increment to unit RMS so the loop cannot express itself through scale.
     inner_write_norm: bool = False
@@ -421,6 +428,13 @@ class InnerLoopedNet(nn.Module):
         # Measured on the 4 KB run: the gate settled at ~0.02, the inner blocks trained
         # 31% (outer stack: 72%), and zeroing the whole inner stack changed held-out bpb
         # by 0.04%. inner_gate_init > 0 trades the identity start for a usable gradient.
+        self.latent_init = str(getattr(cfg, "inner_latent_init", "input"))
+        self.input_each_pass = bool(getattr(cfg, "inner_input_each_pass", False))
+        if self.latent_init == "zero" and not self.input_each_pass:
+            raise ValueError("inner_latent_init='zero' needs inner_input_each_pass=True, "
+                             "otherwise the loop never sees the input")
+        self.input_proj = (nn.Linear(self.d, self.d, bias=False)
+                           if self.input_each_pass else None)
         self.orthogonal_write = bool(getattr(cfg, "inner_orthogonal_write", False))
         self.write_norm = bool(getattr(cfg, "inner_write_norm", False))
         self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d),
@@ -432,9 +446,16 @@ class InnerLoopedNet(nn.Module):
             self.out_center = None
 
     def forward(self, z):
-        m = self.pad(z)
+        # the input: framing blocks run on it either way. In v1 the loop's state started
+        # here; in v2 the state starts empty and this is only ever read.
+        x = self.pad(z)
         for blk in self.pre_blocks:
-            m = blk(m)
+            x = blk(x)
+        if self.latent_init == "zero":
+            m = torch.zeros_like(x)
+        else:
+            m = x
+        x_read = self.input_proj(x) if self.input_proj is not None else None
         # GLM-style loop KV sharing only applies to the full-attention blocks; linear
         # mixers have no K/V to share (they keep a constant recurrent state in the decoder).
         sharing = self.kv_sharing and any(self.is_attn)
@@ -442,6 +463,8 @@ class InnerLoopedNet(nn.Module):
         captured = None
         for r in range(self.gate.shape[0]):
             h_in = self.loop_norm(m) + self.loop_pos[r]
+            if x_read is not None:
+                h_in = h_in + x_read
             out = h_in
             for i, blk in enumerate(self.blocks):
                 is_attn = self.is_attn[i]
