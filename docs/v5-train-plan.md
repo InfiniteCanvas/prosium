@@ -817,6 +817,50 @@ shape, and pre-only), the loop's own ratio and depth (7:1 at 8 layers, 3x(3:1) a
 window (4 / 32), the anchor (0 / 0.1) and the untied router as the control. Scored on
 the inner-ablation delta first, then held-out bpb, then keep-rate stability.
 
+### 1s. The reference point: Cartesia's trained H-Net, measured here (2026-11-30)
+
+`mamba-ssm` finally built on this box (the wall was three things: the PyPI sdist ships
+without its CUDA sources, CUDA 13 dropped the `compute_53` target that mamba's setup.py
+hardcodes, and torch 2.15's headers need C++20; with those patched, mamba 2.3.2 builds
+and its Triton SSD kernel runs). `flash-attn` does not build and is not needed for the
+pieces that matter, so the reference is vendored under `tools/hnet_ref/` with five
+patches: torch's RMSNorm (with flash_attn's fused-residual signature), torch's
+scaled_dot_product_attention, torch's rotary, torch's swiglu, and the generation mixin.
+Nothing in the chunking machinery is touched: `hnet/modules/dc.py` is the reference's
+own code.
+
+Their pretrained `cartesia-ai/hnet_2stage_L` (1.75B params, byte-level, vocab 256) on
+our held-out windows, 4 windows of 1024 bytes:
+
+| | p mean | **p std** | fraction at the cut | saturated low | keep rate | chunks |
+| --- | --- | --- | --- | --- | --- | --- |
+| stage 0 | 0.342 | **0.457** | 0.24% | 61% | 0.351 | 360 (2.8 B each) |
+| stage 1 | 0.289 | **0.370** | 0.38% | 61% | 0.378 | 150 (6.8 B each) |
+
+**A working H-Net's router is confident.** p std 0.457 and 0.370, 61% of positions
+saturated at p near 0, a fraction of a percent at the cut. Ours collapsed to std
+**0.0028** with 100% of positions at the cut. So the degeneracy was never normal for
+H-Net - it was our bug, and the tie is the fix.
+
+**Their second stage is load-bearing; ours was not.** Same data, same metric (loss with
+the inner stage minus loss with it ablated; a *negative* delta means removing the stage
+hurts):
+
+| model | loss | inner stage ablated | delta |
+| --- | --- | --- | --- |
+| Cartesia H-Net-2L | 0.924 nats | 1.065 | **-0.141 nats** (16% of the loss) |
+| ours, gate open (f2) | - | - | **+0.002 nats** (it very slightly hurt) |
+| ours, gate shut (f1) | - | - | +0.000 nats |
+
+Their innermost stage's blocks alone (zeroed, passthrough kept) account for 0.49 nats.
+So the target is not "the inner stack should do something"; the target is *0.1 nats of
+loss for the second stage*, against our 0.002.
+
+**Their compression is finer than ours at the first stage and coarser at the second.**
+Bytes -> 2.8 B per chunk -> 6.8 B per chunk, against our 4.57 B -> 37 B. Their second
+stage compresses 2.4x where ours compresses 8x, so their inner stage sees a richer
+sequence than ours does.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
