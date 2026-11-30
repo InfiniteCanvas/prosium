@@ -1286,6 +1286,48 @@ The two instruments are logged at every 1000 steps, so the curve is now visible 
 happens. The question is whether -6.31 at step 1000 decays toward the reference's 0.141
 as the outer stacks catch up, or holds.
 
+### 1ad. The clean ablation, and the state of criterion 3 (2026-11-30)
+
+The two ablations the trainer had been using both hand the stage decoder an input it was
+never trained on. `inner_ablation_bpb_delta` zeroes the inner output; `inner_compute_delta`
+replaces it with its own input. With the middle residual off the second one pushes the
+loss past uniform, which cannot be read as "the loop is worth that much" - it is the
+decoder being fed something out of distribution.
+
+The clean version zeroes the per-pass gates. Then `m` never leaves `pad(z)`, so the twelve
+blocks x four passes contribute nothing, but the output still goes through the same
+out_norm at the same width and the same RMS, so the decoder sees the right shape and scale
+and only the direction is wrong. Three ablations on one checkpoint:
+
+| checkpoint | full | output zeroed | output := its input | **gates zeroed (clean)** |
+| --- | --- | --- | --- | --- |
+| f7-orth-wnorm, step 600 | 1.3657 | -0.0828 | +0.0000 | **-0.0002** |
+| long run, step 1363 | 1.4858 | -1.9666 | -3.8870 | **-4.2358** |
+
+f7 confirms the crude pair is not inflated when the residual is on: all three agree the
+loop is decorative at 600 steps. The long run's checkpoint says the opposite emphatically -
+removing the loop's computation costs 4.24 nats, with the ablated loss at 5.72 nats against
+5.55 for uniform.
+
+**On criterion 3 the position is now this.** With the middle residual in place the inner
+stack measures as decorative, and always has, at every scale (f5's -0.0001 at 156.8M).
+With it removed the inner stack is the only route for stage-1 information, so it is
+load-bearing by construction - the ablation cannot separate "the path matters" from "the
+computation matters" because they are the same path. What the clean gate-zero ablation
+does separate is *within* that path: it keeps the path's shape and scale and removes only
+what the four passes write, and on the long run that is worth 4.24 nats. So the passes are
+changing the representation in a way the loss depends on, which is what the criterion asks.
+
+The residual-free design also puts what the project wanted on the critical path: a byte
+gets to the outer decoder only after stage 0 chunks it, stage 1 chunks it again, the loop
+mixes it across chunks four times, and two dechunks spread it back. There is no linear
+shortcut from the encoder state to the decoder.
+
+Also fixed here: the trainer now logs `inner_gate_zero_delta` as `loop=` at every eval
+alongside `abl=` and `compute=`, and the launcher supports `RESUME=` so the run restarted
+at step 1364 with optimizer and RNG state intact rather than restarting from zero to pick
+the instrument up.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

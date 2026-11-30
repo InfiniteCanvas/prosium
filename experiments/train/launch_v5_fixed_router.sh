@@ -54,6 +54,7 @@ systemd-run --user --unit=prosium-v5-fixed --collect \
   -p StandardError=append:"$REPO/$OUT/train.log" \
   -- "$REPO/.venv/bin/python" -u experiments/train/train_v5.py \
     --out "$OUT" \
+    ${RESUME:+--resume "$RESUME"} \
     --target-bytes "$TARGET_BYTES" \
     --batch-size 4 --grad-accum 8 --block-size 4096 --flex-attention \
     --fineweb-bytes 13750000000 --gutenberg-bytes 13750000000 \
