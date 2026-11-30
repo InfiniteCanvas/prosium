@@ -1205,6 +1205,47 @@ increment gives a better bpb but a passthrough loop (0.0013). Both together is w
 breaks the symmetry - orthogonal alone can still use magnitude, normalising alone can
 still use the parallel direction.
 
+### 1ab. Full-scale orth-wnorm: best bpb, and the loop's value decays (2026-11-30)
+
+f7-orth-wnorm, 156.6M, 600 steps, same seed and data order as the other arms: 12 inner
+layers as 3x GGGA, 1+1 framing blocks, gate 1.0, tied routers, middle residual off,
+orthogonal write + write norm.
+
+| arm | params | bpb fw / gu | ablation | compute delta | alarms |
+| --- | --- | --- | --- | --- | --- |
+| f0-baseline | 107.6M | 1.9414 / 1.9319 | - | - | 1 |
+| f1-tied | 107.6M | 1.9003 / 1.8812 | - | - | 1 |
+| f2-tied-gate | 107.6M | 1.8958 / 1.8792 | - | - | 0 |
+| f4-loop12-gate1 | 138.7M | 1.8766 / 1.8555 | -0.0003 | - | 2 |
+| f5-pre1 | 156.8M | 1.8816 / 1.8690 | -0.0001 | - | 2 |
+| f6-pre1-noresid | 156.5M | 1.8781 / 1.8525 | -0.284 | -0.0007 | 0 |
+| **f7-orth-wnorm** | **156.6M** | **1.8714 / 1.8565** | **-0.1021** | **-0.0015** | 1 |
+
+f7 has the best FineWeb bpb of the seven and, by a wide margin, the most structure: the
+four passes end up decorrelated (`corr` between pass outputs goes from 0.99 to
+-0.23/+0.05, so the loop is not repeating itself), the gates hold at 1.000, and for the
+first 500 steps the loop's computation is worth between 0.03 and 1.11 nats.
+
+**Then it decays, and it decays the same way at both scales.**
+
+| step | 99 | 199 | 299 | 399 | 499 | 599 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 39M orth-wnorm | -4.23 | -4.45 | -6.74 | -7.54 | -5.64 | -0.20 |
+| 156M f7 | -1.11 | -0.23 | -0.069 | -0.031 | -0.047 | **-0.0015** |
+
+Two readings, and 600 steps cannot separate them. Either the loop is where the model
+should eventually put its long-range work and the shallow stacks simply saturate first
+(this is what the reference implies: at 1.75B and ~400 GB the analogous stage is worth
+0.141 nats), or the architecture still offers no pressure to keep the loop useful and it
+will stay decorative. 600 steps is 78.6 MB of data against the reference's ~400 GB.
+
+What the fixes did achieve is that the question is now answerable: before them the loop
+was a scalar gain with a compute delta of 0.0007 and no trajectory to read. Now the
+instrument fires, the passes are decorrelated, and the number moves.
+
+The long run uses the f7 configuration, with both ablation instruments logged at every
+eval so the decay curve is visible as it happens.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

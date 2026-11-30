@@ -39,6 +39,8 @@ echo "=== arm $NAME starting $(date --iso-8601=seconds)" | tee -a "$OUT/train.lo
   --inner-gate-init "$GATE_INIT" \
   ${MIDDLE_RESIDUAL_RANK:+--middle-residual-rank "$MIDDLE_RESIDUAL_RANK"} \
   ${MIDDLE_RESIDUAL_OFF:+--middle-residual-off} \
+  ${INNER_ORTHOGONAL_WRITE:+--inner-orthogonal-write} \
+  ${INNER_WRITE_NORM:+--inner-write-norm} \
   --chunk-rate-weight "$ANCHOR_W" --chunk-rate-stages 1 \
   $TIE \
   --lr 2e-4 --warmup-frac 0.10 --decay-frac 0.0 \
