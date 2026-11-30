@@ -119,8 +119,15 @@ class _ZeroOut(torch.nn.Module):
 
 @torch.no_grad()
 def inner_ablation_delta(model, x) -> float:
-    """bpb with the inner stack minus bpb without it, in nats. Positive means the inner
-    stack helps. Zero or negative means the second stage is decorative."""
+    """bpb with the inner stack minus bpb without it, in nats.
+
+    SIGN: negative means the inner stack HELPS. Removing it (zeroing out_norm) raises the
+    loss, so `full - abl` is negative for a useful second stage. This docstring said the
+    opposite until 2026-11-30, which inverted every reading of the metric - the full-scale
+    arms were recorded as "ablation +0.0021" and read as healthy when they meant the inner
+    stack was costing 0.0021 nats. Cartesia's 1.75B reference measures -0.141 on the same
+    construction, i.e. its second stage is worth 0.141 nats.
+    """
     inner = model.stage0.child.child
     orig = inner.out_norm
     was_training = model.training
@@ -577,7 +584,8 @@ def main():
                 alarms.append(f"stage-1 representation collapsed (adj cos "
                               f"{rp['stage1_cos_mean']:.3f})")
             abl = rec.get("inner_ablation_bpb_delta")
-            if abl is not None and abs(abl) < 0.002:
+            # |delta| small means decorative either way; sign is not the trigger
+            if abl is not None and abl > -0.002:
                 alarms.append(f"inner stack contributes nothing (ablation delta "
                               f"{abl:+.4f} nats)")
             for a in alarms:

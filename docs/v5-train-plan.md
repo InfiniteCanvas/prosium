@@ -1088,6 +1088,55 @@ Two knobs, both on the middle stage's residual only - stage 0's residual is fine
 Arms at the 39M search scale, all with 1+1 framing and the gate at 1.0: `pre1-gate1` (the
 baseline with the layers added), `pre1-rank64`, `pre1-noresid`.
 
+### 1y. The ablation sign was inverted in the docs (2026-11-30)
+
+`inner_ablation_delta` returns `full - abl`, where `full` is the loss with the inner
+stack and `abl` is the loss with `out_norm` zeroed. **A negative delta therefore means
+the inner stack helps.** The docstring and every reading in §1q/§1t/§1v said the
+opposite. Re-reading the same numbers with the correct sign:
+
+| run | delta as recorded | what it actually means |
+| --- | --- | --- |
+| f0-baseline | +0.0003 | inner stack cost 0.0003 nats |
+| f1-tied | +0.0000 | no effect |
+| f2-tied-gate | +0.0021 | inner stack cost 0.0021 nats |
+| f4-loop12-gate1 | **-0.0003** | inner stack helped 0.0003 nats |
+| Cartesia 1.75B reference | **-0.141** | inner stack helped 0.141 nats |
+
+So the honest picture was slightly better than it was written up, and considerably more
+interesting than "exactly zero": on the full-scale configs the inner stack was within
+0.002 nats of neutral in both directions, while the reference is 0.141. Fixed in the code
+docstring and the alarm now triggers on `delta > -0.002` (|delta| small, sign-agnostic in
+effect) with the sign spelled out.
+
+### 1z. Removing the middle residual makes the inner net load-bearing (2026-11-30)
+
+The diagnosis in §1w said the inner net is decorative because its dechunked output is a
+0.78-cosine copy of the residual it is added to. Three arms at the 39M search scale, all
+with 1+1 framing, gate 1.0, tied routers:
+
+| arm | middle residual | bpb | ablation delta | inner cos | p1 std | keep1 |
+| --- | --- | --- | --- | --- | --- | --- |
+| pre1-gate1 | full rank | 2.0539 | +0.0010 | -0.627 | 0.157 | 0.125 |
+| pre1-rank64 | rank 64 | 2.0516 | +0.0002 | -0.514 | 0.316 | 0.127 |
+| **pre1-noresid** | **off** | 2.0640 | **-0.0579** | -0.008 | 0.283 | 0.127 |
+
+**The residual is the whole story.** With it removed, the inner stack's contribution goes
+from ~0 to **+0.0579 nats of help** - the negative sign means it helps, per §1y - which is
+190x the full-scale f4 arm's 0.0003 and 41% of what Cartesia's 1.75B model gets (0.141).
+The cost is 0.010 bpb (2.0640 against 2.0539, half a percent).
+
+That is the first configuration in the project where criterion 3 holds: the inner loop
+measurably adds something rather than passing its input through. It works for the reason
+the diagnosis predicted - with no residual the inner path is the only route for stage-1
+information to reach the outer decoder, so the cross-chunk mixing the loop does cannot be
+replaced by a free linear copy.
+
+The two softer interventions do not do it: a rank-64 bottleneck leaves the inner stack at
++0.0002, and both it and full rank keep the bpb edge. The trade is stark and clean -
+either the residual carries the information and the loop is decorative, or the loop
+carries it and costs half a percent of bpb while it learns.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
