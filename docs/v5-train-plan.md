@@ -1512,6 +1512,39 @@ so locality is well supplied. At 8 KB there are 224 inner tokens for the same ou
 window-256, and the ratio that made the loop redundant gets worse for the local path. If
 the loop's value is context-dependent, 8 KB is where it should show.
 
+### 1ai. The loop is not a long-context mechanism (2026-11-30)
+
+§1ah predicted that the loop's value would rise with context length, because a chunk-mixing
+loop only earns its keep when the local path cannot supply the context. Measured with
+`probe_loop_vs_context.py` on the only checkpoint at 2,000+ steps that existed (the
+misconfigured f6 run, step 2,174, 3 documents per length, batch 1):
+
+| length | bpb | loop delta | keep1 | inner tokens |
+| --- | --- | --- | --- | --- |
+| 1,024 | 1.4891 | **-2.1036** | 0.099 | 24 |
+| 2,048 | 1.3700 | -1.7826 | 0.107 | 49 |
+| 4,096 | **1.2939** | **-0.7620** | 0.106 | 101 |
+| 8,192 | 1.3650 | -1.1578 | 0.105 | 198 |
+
+**The prediction is wrong in the middle of the range.** The loop matters most at 1 KB and
+least at 4 KB - the length the model trained at - and rises again at 8 KB.
+
+The two ends are confounded and have to be read with that in mind. The model trained at
+4 KB, so 1 KB and 8 KB are both out of distribution, and the bpb column shows it: 1.49 at
+1 KB and 1.37 at 8 KB against 1.29 at 4 KB. A component that holds a model together on
+inputs it was not trained for will look important at those lengths for reasons that have
+nothing to do with context. Three documents per point with batch 1 is also thin.
+
+What survives the confound is the middle comparison, 2 KB against 4 KB, both nearer the
+trained length: -1.78 against -0.76, so the loop matters *more* at half the context, not
+less. That is the opposite direction from the hypothesis.
+
+So the honest position is that the decay in §1ah is not explained by "4 KB is too short for
+a loop". Something else is absorbing the loop's work as the model matures, and the 8 KB gate
+is not obviously the fix. A cleaner version of this probe wants a checkpoint from the
+validated run (in-distribution at 4 KB) and more documents; that is available once
+`runs/v5-long-orth` reaches step 5,000.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
