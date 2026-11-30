@@ -71,6 +71,8 @@ def build_config(args) -> HNetV5Config:
                            inner_frame_pattern=args.inner_frame_pattern,
                            inner_pattern=args.inner_pattern,
                            inner_layers=args.inner_layers or 2,
+                           middle_residual_rank=args.middle_residual_rank,
+                           middle_residual_off=args.middle_residual_off,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
@@ -94,6 +96,8 @@ def build_config(args) -> HNetV5Config:
                       inner_post_blocks=args.inner_post_blocks,
                       inner_frame_pattern=args.inner_frame_pattern,
                       router_tie_outer=args.router_tie_outer,
+                      middle_residual_rank=args.middle_residual_rank,
+                      middle_residual_off=args.middle_residual_off,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -300,6 +304,14 @@ def main():
     ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
                     help="run the residual stream in bf16 instead of the reference fp32")
 
+    ap.add_argument("--middle-residual-rank", type=int, default=0,
+                    help="bottleneck the middle stage's residual projection to this rank "
+                         "(0 = full rank). The residual is what lets the inner net stay "
+                         "decorative: measured cos(inner, residual) 0.78 at stage 1 and an "
+                         "inner gradient 0.03%% of stage0's.")
+    ap.add_argument("--middle-residual-off", action="store_true",
+                    help="drop the middle stage's residual entirely, so the inner path is "
+                         "the only route for stage-1 information to reach the outer decoder")
     ap.add_argument("--d-outer", type=int, default=0,
                     help="override the outer width (scaled-down search)")
     ap.add_argument("--d-middle", type=int, default=0)

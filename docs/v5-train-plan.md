@@ -1024,6 +1024,70 @@ The long run is the only test of it, which is what makes the alarms worth having
 delta and the entity margin are logged at every eval of 5000-step intervals, so whether
 the second stage comes alive is visible as it happens rather than at the end.
 
+### 1w. Why the inner net is decorative: it copies the residual (2026-11-30)
+
+The ablation delta stayed at zero through every configuration the search liked, so the
+question stopped being "which config" and became "what is blocking it". Three
+instruments on the 600-step full-scale checkpoint answered it.
+
+**The inner output is a scaled copy of the residual it is added to.**
+
+| | stage 1 (middle) | stage 0 (outer) |
+| --- | --- | --- |
+| \|dechunk(inner)\| | 28.3 | 4.9 |
+| \|residual_proj(h)\| | 60.1 | 7.0 |
+| inner / residual | 0.47 | 0.70 |
+| **cos(inner output, residual)** | **0.78** | -0.08 |
+
+Stage 1's `y = dechunk(inner) + residual_proj(h)`, where the residual is a linear
+projection of the *full-resolution* encoder state (448-d at 896 positions) and the inner
+path is a piecewise-constant view over 8-stage-0-chunk groups, mixed across chunks. The
+decoder can meet the loss from the residual alone, so the cheapest thing for a 101M-param
+net to do is reproduce it. Anything close to the residual is free; anything new has to
+beat a free copy.
+
+**Both ablations agree it is droppable.** Zeroing the inner output: loss 1.345807 ->
+1.346064, a delta of **-0.000257** nats. Replacing the inner output with its own input -
+the loop's computation removed, the path kept - gives **-0.000246**. The loop is neither a
+passthrough nor load-bearing; it is redundant.
+
+**And the gradient says why it cannot learn its way out.**
+
+| module | gradient norm | share |
+| --- | --- | --- |
+| inner net (101.2M params, 73%) | 0.0003 | **0.03%** |
+| stage 0 (7.8M params) | 0.8285 | - |
+| stage-1 encoder | 0.0018 | - |
+
+Per parameter the inner net's gradient is ~10,000x smaller than stage 0's. Nothing about
+training time fixes that: it is the shape of the graph, not a transient.
+
+**Two false leads, both measured and discarded.** The loop's residual stream norm grows
+18.3 -> 1640 -> 3411 -> 5184 -> 6951 across its four passes. That looks like a runaway, and
+it is unconstrained - both norms the loop uses are RMSNorm, so the norm is a null
+direction of the forward map and the model let it drift. But renorming the stream after
+every pass leaves the loss identical to 2e-6 (as the scale invariance predicts) and
+changes the inner gradient not at all, 0.00031 against 0.00032. So the norm explosion is
+real and harmless, not the cause. The second false lead was the corpus loader: see §1x.
+
+**The fix that follows from the diagnosis** is to remove the redundancy rather than add
+capacity to the starved path. That is what rules out the pre/post framing blocks as a
+remedy for the ablation delta, even though the user wanted them (they are in the config
+now, as 1+1, because they are cheap and help bpb slightly): the pre/post blocks live
+*inside* the inner net, so they inherit its 0.03% gradient. Growing a path the model does
+not need does not make the loop load-bearing.
+
+Two knobs, both on the middle stage's residual only - stage 0's residual is fine
+(cos -0.08, so it is not redundant):
+
+- `--middle-residual-rank N` : bottleneck the projection to N channels, so the residual
+  cannot carry the full encoder detail and the inner path has to carry the rest.
+- `--middle-residual-off` : drop it, so the inner path is the only route for stage-1
+  information to reach the outer decoder.
+
+Arms at the 39M search scale, all with 1+1 framing and the gate at 1.0: `pre1-gate1` (the
+baseline with the layers added), `pre1-rank64`, `pre1-noresid`.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

@@ -142,6 +142,17 @@ class HNetV5Config:
     # its own resolution except the shared blocks, so every pass had to serve both the
     # input preparation and the readout with the same weights - and the gate that
     # multiplies them was shut (0.02), so the whole path was damped.
+    # Middle stage's residual, which is what lets the inner net stay decorative. The
+    # decoder gets residual_proj(encoder_state) - a linear projection of the full-resolution
+    # encoder output - alongside the inner path's dechunked chunk vectors. Measured on the
+    # 600-step checkpoint: cos(inner output, residual) = 0.78 at stage 1, the inner net gets
+    # 0.03% of stage0's gradient, and both ablations (zero the inner output, replace it with
+    # its own input) move the loss by 2.5e-4 nats. The cheap solution is to reproduce the
+    # residual, so the loop never has to be load-bearing.
+    #   residual_rank > 0 : bottleneck the projection (d_stage -> rank -> d_stage)
+    #   residual_off      : drop it at this stage entirely
+    middle_residual_rank: int = 0
+    middle_residual_off: bool = False
     inner_pre_blocks: int = 0
     inner_post_blocks: int = 0
     # Mixer cycle for the pre/post groups. The user chose the outer stack's "GGGA"
@@ -456,7 +467,8 @@ class Stage(nn.Module):
 
     def __init__(self, cfg: HNetV5Config, d_parent: int, d_stage: int,
                  n_enc: int, n_dec: int, child: nn.Module, window: int,
-                 center: bool = False, router_tie: bool = False):
+                 center: bool = False, router_tie: bool = False,
+                 stage_is_middle: bool = False):
         super().__init__()
         self.d_parent = d_parent
         self.d = d_stage
@@ -489,8 +501,20 @@ class Stage(nn.Module):
         else:
             self.enc_center = None
         self.child = child
-        self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
-        nn.init.zeros_(self.residual_proj.weight)
+        self.residual_proj = None
+        self.residual_down = None
+        self.residual_up = None
+        rank = getattr(cfg, "middle_residual_rank", 0) if stage_is_middle else 0
+        off = getattr(cfg, "middle_residual_off", False) if stage_is_middle else False
+        if off:
+            pass                                   # y = dechunk(inner) only
+        elif rank:
+            self.residual_down = nn.Linear(d_stage, rank, bias=False)
+            self.residual_up = nn.Linear(rank, d_stage, bias=False)
+            nn.init.zeros_(self.residual_up.weight)   # zero-init: residual starts at 0
+        else:
+            self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
+            nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList(make_blocks(n_dec, n_enc))
         self.dec_norm = nn.RMSNorm(d_stage)
         self._last_ios = None
@@ -512,11 +536,17 @@ class Stage(nn.Module):
         p, b = self.router(h)
         self._last_ios = (p, b)
         with _no_amp_ctx():
-            residual = self.residual_proj(h.float())   # fp32 residual stream, zero-init
+            # fp32 residual stream, zero-init at the start
+            if self.residual_proj is not None:
+                residual = self.residual_proj(h.float())
+            elif self.residual_up is not None:
+                residual = self.residual_up(self.residual_down(h.float()))
+            else:
+                residual = None
         z, idx, _ = chunk_fast(h, b)
         out = self.child(z)                      # back at d_stage after the child truncates
         d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
-        y = d + residual
+        y = d if residual is None else d + residual
         for blk in self.dec:
             y = blk(y)
         y = self.dec_norm(y)
@@ -533,7 +563,7 @@ class HNetV5ByteLM(nn.Module):
         stage1 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
                        n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
                        window=cfg.window_stage1, center=cfg.center_stage1,
-                       router_tie=cfg.router_tie_middle)
+                       router_tie=cfg.router_tie_middle, stage_is_middle=True)
         stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
                        n_enc=cfg.outer_layers, n_dec=cfg.decoder_layers, child=stage1,
                        window=cfg.window, center=False,
@@ -576,7 +606,10 @@ class HNetV5ByteLM(nn.Module):
         # 1b. residual_proj must stay zero-initialised (reference `_no_reinit`), and the
         #     router q/k get identity below. Undo the generic std-0.02 init for both.
         for st in (self.stage0, self.stage0.child):
-            nn.init.zeros_(st.residual_proj.weight)
+            if st.residual_proj is not None:
+                nn.init.zeros_(st.residual_proj.weight)
+            if st.residual_up is not None:
+                nn.init.zeros_(st.residual_up.weight)
 
         # 2. depth-scaled output projections per stack (reference counts residual additions;
         #    every block here has two: attention and FFN).

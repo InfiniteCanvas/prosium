@@ -94,6 +94,22 @@ PRESETS: dict[str, dict] = {
                      "--inner-gate-init": "1.0"},
     "frame2-gate1": {"--inner-pre-blocks": "2", "--inner-post-blocks": "2",
                      "--inner-gate-init": "1.0"},
+    # ---- the residual fix (docs/v5-train-plan.md 1w) -------------------------
+    # The middle stage's residual is what lets the inner net stay decorative: the
+    # decoder gets a linear projection of the full-resolution encoder state alongside
+    # the inner path, so reproducing it is the cheap solution. Measured on the 600-step
+    # full-scale checkpoint: cos(inner output, residual) = 0.78 at stage 1, the inner net
+    # holds 0.03% of stage0's gradient, and both ablations move the loss by 2.5e-4 nats.
+    # These arms keep the 1+1 framing the user asked for and bottleneck or drop that
+    # residual, so the inner path has to carry the cross-chunk information itself.
+    "pre1-gate1": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+                   "--inner-gate-init": "1.0"},
+    "pre1-rank64": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+                    "--inner-gate-init": "1.0", "--middle-residual-rank": "64"},
+    "pre1-noresid": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+                     "--inner-gate-init": "1.0", "--middle-residual-off": None},
+    "pre1-rank32": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+                    "--inner-gate-init": "1.0", "--middle-residual-rank": "32"},
 }
 
 SWEEP = ["base", "base-gate", "gate005", "gate02", "gate05", "gate1",
