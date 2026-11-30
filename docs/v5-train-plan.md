@@ -990,6 +990,40 @@ and recovers on its own by step 80, settling at keep1 0.13-0.15 (target 0.125) f
 100 on. Gates stay at 1.00. That transient is normal and is why the run must not be
 judged before ~200 steps.
 
+### 1v. Full-scale validation of the locked config (2026-11-30)
+
+The chosen configuration, 600 steps at full scale, same seed and data order as the
+f-arms, 600 steps x 32 x 4096 bytes (78.6 MB):
+
+| arm | inner | gate | bpb fw / gu | p1 | p1 at cut | inner cos | inner-ablation | alarms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| f0-baseline | 8, 3:1, untied | 0 | 1.9414 / 1.9319 | 0.333±0.141 | 0.3% | +0.598 | - | 1 |
+| f1-tied | 8, 3:1, tied | 0 | 1.9003 / 1.8812 | 0.116±0.318 | 0.0% | +0.598 | +0.0000 | 1 |
+| f2-tied-gate | 8, 3:1, tied | 0.1 | 1.8958 / 1.8792 | 0.188±0.299 | 2.0% | +0.408 | +0.0021 | 0 |
+| **f4-loop12-gate1** | **12, 3xGGGA, tied** | **1.0** | **1.8766 / 1.8555** | 0.135±0.323 | 0.3% | **-0.476** | -0.0003 | 2 |
+
+**The locked configuration is the best of the four on bpb** (1.8766 against f2's 1.8958,
+1% better on both bundles) and it is the only one whose inner net has a *negative*
+input/output cosine: the loop ends up rewriting the residual stream rather than handing
+it back. The router is healthy - p1 spread 0.323, 0.3% of positions at the cut, keep1
+0.135 against a 0.125 target - with the gate at 1.0 and no drift.
+
+**And the inner stack is still not load-bearing.** The ablation delta at step 599 is
+-0.0003 nats, i.e. still noise, and the run raises its alarm at every eval. Two of the
+four arms (f2, f4) bracket it either side of zero.
+
+That is the honest state: the configuration is chosen on mechanism and bpb because the
+measurement that matters cannot resolve at this horizon. The arithmetic is blunt about
+why - 600 steps at 32 x 4096 bytes is **78.6 MB of training data**, against the ~100B
+tokens (roughly 400 GB at 4 bytes per token) that Cartesia's 1.75B reference saw before
+its second stage became worth 0.141 nats. The ablation delta is a property that develops
+over training; nothing at 600 steps can distinguish "will become load-bearing" from
+"will stay decorative".
+
+The long run is the only test of it, which is what makes the alarms worth having: the
+delta and the entity margin are logged at every eval of 5000-step intervals, so whether
+the second stage comes alive is visible as it happens rather than at the end.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
