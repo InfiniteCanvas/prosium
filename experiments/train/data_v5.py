@@ -29,6 +29,8 @@ import random
 import sys
 from pathlib import Path
 
+import os
+
 import numpy as np
 
 DOC_SEP = b" "
@@ -249,7 +251,17 @@ class MixedCorpus:
         if not (f.exists() and e.exists()):
             return None
         try:
-            return np.load(f), np.load(e)
+            # mmap, not a copy. The corpora are 10.4 + 13.75 GB and np.load used to put
+            # all of it in anonymous memory: a single training job held 26 GB, and a
+            # second memory-resident job - even a 39M-param search arm - pushed the box
+            # into swap and starved the trainer (2026-11-30: a 3.5-day run reached step
+            # 100 with bpb 7.68 against an arm's 3.52 before it was killed). As a memmap
+            # the pages live in the reclaimable page cache instead, so they are shared
+            # between readers and given back under pressure. get_batch() slices and
+            # np.stack copies, so nothing downstream changes.
+            if os.environ.get("PROSIUM_CACHE_EAGER") == "1":
+                return np.load(f), np.load(e)
+            return np.load(f, mmap_mode="r"), np.load(e, mmap_mode="r")
         except Exception:
             return None
 

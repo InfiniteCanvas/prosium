@@ -46,7 +46,7 @@ systemd-run --user --unit=prosium-v5-fixed --collect \
   -p Environment=PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True \
   -p StandardOutput=append:"$REPO/$OUT/train.log" \
   -p StandardError=append:"$REPO/$OUT/train.log" \
-  -- "$REPO/.venv/bin/python" experiments/train/train_v5.py \
+  -- "$REPO/.venv/bin/python" -u experiments/train/train_v5.py \
     --out "$OUT" \
     --target-bytes "$TARGET_BYTES" \
     --batch-size 4 --grad-accum 8 --block-size 4096 --flex-attention \
