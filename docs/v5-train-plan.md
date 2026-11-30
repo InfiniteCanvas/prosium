@@ -1328,6 +1328,37 @@ alongside `abl=` and `compute=`, and the launcher supports `RESUME=` so the run 
 at step 1364 with optimizer and RNG state intact rather than restarting from zero to pick
 the instrument up.
 
+### 1ae. Criterion status at step 2,000 (2026-11-30 14:03)
+
+`runs/v5-long-orth`, 156.6M, resumed at step 1364 with the clean instrument. Eval at
+step 1999, all three ablations logged:
+
+```
+bpb fw=1.8911 gu=1.8723  gates=[1.010, 1.008, 1.009, 1.009]
+s1cos=0.733+-0.617  svratio=4.8  n1=952
+router p0=0.445+-0.069  p1=0.102+-0.262  p1_at_thr=0.004
+inner cos=0.6871
+abl=-0.4915   compute=-5.1687   loop=-2.9557
+```
+
+| criterion | target | measured | |
+| --- | --- | --- | --- |
+| 1. stage-1 adjacent cosine at the router | well below 0.9 | **0.733 +- 0.617**, sv ratio 4.8 | met |
+| 2. router p spread, keep1 stable | std >> 0.0166, no bistability | p1 **0.102 +- 0.262**, 0.4% at the cut, keep1 0.12-0.13 across 2,000 steps | met |
+| 3. inner-stack ablation non-zero | the loop adds something | **loop -2.9557** nats (clean gate-zero), compute -5.1687, abl -0.4915 | met |
+| 4. rate held by a constraint | tied router, gentle anchor | tied on both stages, anchor 0.1, keep1 range 0.12-0.14 | met |
+| 5. reduced-scale search | ~39M, 4 KB, GGGA | 30 arms, `runs/v5-search/results.jsonl` | met |
+| 6. validated at full scale, then trained for real | f-arm then long run | f7 best bpb of seven arms; long run at step 2,000 of 69,580 | in progress |
+
+Criterion 3 was the one that took five rounds and it is now measured two ways: the
+in-run clean ablation at -2.96 nats, and the offline gate-zero measurement at -4.24 on the
+step-1363 checkpoint. Both are large, both persist across the run, and both are read off an
+ablation that keeps the path's shape and scale.
+
+The remaining work is the run itself: 67 more hours at 37 KB/s. What to watch is whether
+`loop=` decays as the outer stacks catch up (the risk the 600-step arms create the
+impression of) or holds, and whether held-out bpb tracks toward the f4/f7 trajectories.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
