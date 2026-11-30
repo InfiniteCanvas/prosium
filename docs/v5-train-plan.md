@@ -70,6 +70,30 @@ Two cautions recorded the hard way. The ablation sign was inverted in the docs u
 `--warmup-frac 0.10` reach full lr at step 60, which makes them useless for load-bearing
 questions - the same architecture reads -0.0007 on an arm and -2.96 in the long run (§1af).
 
+### Running and recovering the long run
+
+The run is a systemd user unit, so it survives logout (`Linger=yes` on this account). It
+does **not** auto-restart: the trainer only ever starts from step 0 unless told otherwise,
+so a `Restart=on-failure` would clobber the run instead of continuing it.
+
+    experiments/train/run_status.py runs/v5-long-orth      # progress, rate, ETA, curve
+    systemctl --user is-active prosium-v5-fixed.service
+    journalctl --user -u prosium-v5-fixed.service -n 50
+
+To stop cleanly (saves a checkpoint at the current step):
+
+    systemctl --user stop prosium-v5-fixed.service
+
+To continue from the newest checkpoint after a crash or a stop - the launcher takes the
+checkpoint in `RESUME` and restores optimizer and RNG state:
+
+    cd ~/repos/prosium && export PATH="$HOME/.local/bin:$PATH"
+    RESUME=$(ls -t runs/v5-long-orth/ckpt_*.pt | head -1) \
+      bash experiments/train/launch_v5_fixed_router.sh 9120000000 runs/v5-long-orth
+
+Checkpoints land every 5,000 steps (about 5.8 hours) and are written atomically, so a kill
+mid-save leaves the previous one intact. The current one is listed by `ls -t`.
+
 ---
 
 Status: **execution plan, 2026-11-27.** Supersedes the *run* in
