@@ -1246,6 +1246,46 @@ instrument fires, the passes are decorrelated, and the number moves.
 The long run uses the f7 configuration, with both ablation instruments logged at every
 eval so the decay curve is visible as it happens.
 
+### 1ac. The long run (started 2026-11-30 11:52): first eval inverts the decay
+
+`runs/v5-long-orth`, the f7 configuration at 156.6M: 12 inner layers as 3x GGGA, 1+1
+GGGA framing blocks, gate 1.0, tied routers, middle residual off, orthogonal write +
+write norm. 9.12 GB / 69,580 steps, measured 35-38 KB/s once torch's first compiles settle
+(the first 200 steps report 15.7 KB/s because they include them), so about 2.9 days.
+Memory is 2.9-3.1 GB RSS thanks to the corpus mmap.
+
+First eval, step 999:
+
+```
+bpb fw=2.2804 gu=2.3040  gates=[1.004, 1.004, 1.004, 1.004]
+corr=[0.9702, 0.9651, 0.9581]  s0cos=0.17  s1cos=0.694+-0.604  svratio=3.5
+router p0=0.447+-0.078  p1=0.106+-0.221  p1_at_thr=0.015
+inner cos=0.6915  abl=-2.8970  compute=-6.3135   alarms: none
+```
+
+**The loop is load-bearing to the point of being indispensable**: replacing it with its
+own input costs **6.31 nats**. For scale, the model's loss at that point is about 1.58
+nats, so the loop's computation accounts for four times the entire loss signal. The
+zeroed-output ablation agrees at -2.90.
+
+That contradicts the decay seen in the 600-step arms (§1ab), and the difference is the
+learning-rate schedule. The arms ramp to 2e-4 within 60 steps; the long run warms up over
+6,958 steps, so at step 999 its lr is 3.5e-5 instead of 2e-4. Under the fast warmup the
+outer stacks catch up within a few hundred steps and the loop's marginal value collapses.
+Under the slow one the loop is still where the work happens.
+
+So the decay was probably an artefact of the arm protocol rather than a property of the
+architecture - which is a warning about the arms themselves: they are 600 steps with a
+warmup fraction that makes them reach full lr after 10% of 600 steps, and the pre/post
+blocks, the residual and the loop were all being judged in a regime where the outer stacks
+saturate first. It does not retroactively invalidate the f6/f7 comparisons (both arms
+shared the schedule) but it does mean the ablation deltas from the arms are not the
+deltas the long run will show.
+
+The two instruments are logged at every 1000 steps, so the curve is now visible as it
+happens. The question is whether -6.31 at step 1000 decays toward the reference's 0.141
+as the outer stacks catch up, or holds.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
