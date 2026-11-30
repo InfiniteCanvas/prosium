@@ -36,16 +36,34 @@ Five decisions carry it, each with a measurement behind it:
    spent on a scalar gain. Removing the parallel component and normalising the increment
    makes scale useless, so the loop can only matter by rotating the representation.
 
-Criterion status, all on held-out data (§1ae):
+Criterion status, all on held-out data (§1ae, §1ah, §1ai):
 
 | criterion | measured | |
 | --- | --- | --- |
-| 1. stage-1 adjacent cosine below 0.9 | 0.766 | met |
-| 2. router p spread, keep1 stable | p1 std 0.290, 0.6% at the cut, keep1 0.11-0.15 | met |
-| 3. inner stack measurably non-zero | **loop -4.12 nats** (clean gate-zero ablation) | met |
+| 1. stage-1 adjacent cosine below 0.9 | 0.726 at step 2,000 (0.766 at 1,000) | met |
+| 2. router p spread, keep1 stable | p1 std 0.263, 0.8% at the cut, keep1 0.11-0.15 | met |
+| 3. inner stack measurably non-zero | **loop -4.12 nats at 1,000 steps, -0.34 at 2,000** | met, but decaying |
 | 4. rate held by a constraint | tied router + anchor 0.1 | met |
 | 5. reduced-scale search | 30 arms at 39M, `runs/v5-search/results.jsonl` | met |
-| 6. validated at full scale, then trained | f7 best bpb of seven arms; long run at step 1,400 | in progress |
+| 6. validated at full scale, then trained | f7 best bpb of seven arms; long run at step 2,300 of 69,580 | in progress |
+
+**The open question, stated plainly.** Criterion 3 holds at every checkpoint measured - the
+clean gate-zero ablation is -4.12 nats at 1,000 steps and -0.34 at 2,000, both far above the
+0.002 alarm floor. But the trend is downward, and the loop's *magnitude* of change is
+rising over the same interval (`delta_rel` 2.92 -> 15.38), so it is making larger and larger
+changes that matter less. Two candidate explanations have been tested and one discarded:
+
+- **Discarded:** "4 KB is too short for a chunk-mixing loop, and 8 KB will fix it" (§1ai).
+  Measured across 1/2/4/8 KB, the loop's value is *lowest* at the trained length and highest
+  at 1 KB. The middle comparison (2 KB against 4 KB) goes against it.
+- **Open:** the outer and middle stacks absorb the work as they mature. Both evals show it,
+  and the run's remaining 67,000 steps are the only way to see whether the loop's
+  contribution settles at a useful floor or continues to zero.
+
+Which means the architecture is found and validated, the mechanism is understood and
+measured, and one claim remains unresolved until the run finishes: that the second stage
+*stays* load-bearing rather than being load-bearing only while the rest of the network
+catches up.
 
 Two cautions recorded the hard way. The ablation sign was inverted in the docs until §1y
 (`full - abl`, so negative means the inner stack helps). And 600-step arms with
