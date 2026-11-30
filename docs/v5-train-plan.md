@@ -1480,6 +1480,38 @@ advantage is structural stability over the 70,000 steps.
 Criterion status is unchanged from §1ae and now measured on the run that is actually the
 validated configuration.
 
+### 1ah. The loop gets busier and less necessary (2026-11-30)
+
+Two evals of the validated configuration, both with the clean gate-zero instrument:
+
+| step | bpb fw / gu | loop (clean) | inner cos | delta_rel | gates | pass corr |
+| --- | --- | --- | --- | --- | --- | --- |
+| 999 | 2.3658 / 2.3774 | **-4.1191** | +0.569 | 2.92 | 0.999-1.001 | 0.02, -0.17, 0.13 |
+| 1,999 | 1.8704 / 1.8595 | **-0.3380** | +0.404 | 15.38 | 0.999-1.004 | 0.13, -0.04, 0.11 |
+
+Read the two middle columns together. The loop's **change** to the stream grows - `delta_rel`
+is how far `m` moves from its input relative to the input's norm, and it goes 2.92 -> 15.38,
+so by step 2,000 the loop is moving the representation 15x its own input. Its **value** falls
+by an order of magnitude over the same interval, -4.12 -> -0.34 nats.
+
+That is the signature of the failure the orthogonal write was meant to prevent, one level
+down. Before, the block stack drifted into a scalar gain and was invisible; now the gates
+sit at 1.0, the passes are decorrelated (corr ~0, not 0.99), the increment is normalised -
+and it still drifts into large changes the decoder can route around. The intervening
+variable is not scale any more, it is direction the decoder never has to read.
+
+Criterion 3 holds at -0.338 nats (170x the 0.002 alarm floor), so the criterion as written
+is met. What is not established is that the loop *stays* load-bearing across 70,000 steps.
+Both evals say the outer and middle stacks keep absorbing the work as they mature.
+
+**The hypothesis worth testing next, and it is the 8 KB gate anyway:** a looped stack that
+mixes across chunks has value only when the local machinery cannot supply the context. At
+4 KB the sequence is 112 inner tokens and the stage-1 decoder has a window of 4 - but the
+outer stage's window-256 attention runs at byte resolution and covers the whole sequence,
+so locality is well supplied. At 8 KB there are 224 inner tokens for the same outer
+window-256, and the ratio that made the loop redundant gets worse for the local path. If
+the loop's value is context-dependent, 8 KB is where it should show.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
