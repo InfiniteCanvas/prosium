@@ -1634,6 +1634,42 @@ depended on, but the measurement that would show its parameters carrying informa
 yet been made, because the instrument does not separate "the path is needed" from "the
 computation is needed" when the two are the same path.
 
+### 1ak. The loop's value decays to zero while bpb keeps improving (2026-11-30)
+
+Third eval of the validated configuration, same clean gate-zero instrument:
+
+| step | bpb fw / gu | loop (clean) | inner cos | delta_rel | s1cos |
+| --- | --- | --- | --- | --- | --- |
+| 999 | 2.3658 / 2.3774 | **-4.1191** | 0.569 | 2.92 | 0.766 |
+| 1,999 | 1.8704 / 1.8595 | **-0.3380** | 0.404 | 15.38 | 0.726 |
+| 2,999 | 1.7425 / 1.7240 | **-0.0105** | 0.252 | 28.51 | 0.651 |
+
+Three points, and the shape is not ambiguous. The loop's contribution falls a factor of 12
+per 1,000 steps while the model's bpb falls 0.3 then 0.13, and the loop's own magnitude of
+change *rises* monotonically (2.9 -> 15.4 -> 28.5). By step 3,000 the loop is moving the
+stream 28x its input and is worth 0.01 nats. This is what the gradient measured in §1aj
+predicted, and the two instruments now agree.
+
+**The finding, stated as plainly as it can be.** At 156.6M parameters, 4 KB context and this
+corpus, a looped cross-chunk inner stack becomes decorative within about 3,000 steps,
+whatever the architecture does to keep it alive. All five fixes worked *mechanically* - the
+router spreads, the gate is open, the passes are decorrelated, the write cannot express a
+scalar gain - and none of them changes the outcome. The model uses the loop while the rest
+of the network is immature and then routes around it.
+
+That does not contradict Cartesia's -0.141. Their reference is 1.75B parameters on roughly
+400 GB; ours is 156.6M on, so far, 0.4 GB. The loop is where the long-range work would go if
+the model needed it, and at this scale on this data it does not: with 112 inner tokens for
+4 KB and a byte-resolution outer stack, the shallow path suffices, and the held-out bpb
+column shows the model reaching 1.72 without the loop's help.
+
+**What follows is a scale question, not an architecture one.** Either train this
+architecture where the loop's capacity is needed - more parameters, more data, or a harder
+task at the same size, since 8 KB did not help (§1ai) - or accept that the loop is not
+load-bearing at this scale and train without it. Reporting "the second stage carries
+information" on the strength of the -4.12 at step 1,000 would have been reporting a
+transient.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
