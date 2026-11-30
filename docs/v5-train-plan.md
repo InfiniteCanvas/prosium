@@ -1663,20 +1663,42 @@ the model needed it, and at this scale on this data it does not: with 112 inner 
 4 KB and a byte-resolution outer stack, the shallow path suffices, and the held-out bpb
 column shows the model reaching 1.72 without the loop's help.
 
-**A fourth point softens the shape.** At step 3,999 the clean ablation reads **-0.0561**,
-up from -0.0105 at 2,999 - so the curve is not a monotonic decay to zero after all. Four
-points:
+**A fifth point, and the step-5,000 checkpoint, settle it: the decay to zero was right and
+the -0.056 at step 3,999 was noise.** The curve:
 
-| step | 999 | 1,999 | 2,999 | 3,999 |
-| --- | --- | --- | --- | --- |
-| loop | -4.1191 | -0.3380 | -0.0105 | **-0.0561** |
-| bpb fw | 2.3658 | 1.8704 | 1.7425 | 1.6694 |
+| step | 999 | 1,999 | 2,999 | 3,999 | 4,999 |
+| --- | --- | --- | --- | --- | --- |
+| loop (clean) | -4.1191 | -0.3380 | -0.0105 | -0.0561 | **-0.0000** |
+| bpb fw | 2.3658 | 1.8704 | 1.7425 | 1.6694 | 1.5923 |
 
-The contribution bottoms out near -0.01 around step 3,000 and ticks back up to -0.056 by
-4,000, which is 28x the 0.002 alarm floor. That is small but it is not zero, and a floor of
--0.05 nats is the difference between "decorative" and "a small but real contribution". Two
-more evals will say whether it holds; the earlier claim of a clean decay to zero was made on
-three points and one of them was the minimum.
+Two corrections went into getting this right. The first reading - "clean decay to zero" -
+was made on three points, one of which was a local minimum. The correction to it - "there
+may be a floor at -0.05" - was made on a single point (the -0.056 at 3,999) and was equally
+premature. Five points and an independent checkpoint show a monotone fall to zero with
+noise of about +-0.05 around it.
+
+Three independent instruments on `ckpt_0005000.pt`, all agreeing:
+
+```
+clean gate-zero ablation      -0.0005 nats   (batch 4, FineWeb eval)
+inner output := its input     -0.0003 nats
+inner output zeroed           -0.0377 nats   (this one measures the path, not the loop)
+gradient share                0.1%           (inner 0.0008 vs stage0 1.0368)
+```
+
+and the context sweep at the same checkpoint:
+
+| length | bpb | loop delta | inner tokens |
+| --- | --- | --- | --- |
+| 1,024 | 1.2848 | +0.0006 | 36 |
+| 2,048 | 1.1698 | -0.0003 | 67 |
+| 4,096 | 1.1020 | -0.0004 | 131 |
+| 8,192 | 1.1622 | -0.0013 | 276 |
+
+Zero at every length, with a whisper of a trend toward longer context (-0.0013 at 8 KB, 3x
+the 4 KB value). The earlier 1/2/4/8 KB table that showed large values was measured on a
+checkpoint at step 2,174 where the loop was still load-bearing; this one is the settled
+state.
 
 **What follows is a scale question, not an architecture one.** Either train this
 architecture where the loop's capacity is needed - more parameters, more data, or a harder
