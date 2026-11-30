@@ -67,7 +67,7 @@ PRESETS: dict[str, dict] = {
     "pre-only": {"--inner-pre-blocks": "4", "--inner-gate-init": "0.1"},
     # the loop's own ratio and depth
     "loop7to1": {"--inner-pattern": "GGGGGGGA"},
-    "loop12": {"--inner-layers", "12"},
+    "loop12": {"--inner-layers": "12"},
     # the chunk factors: more inner tokens for the inner net to work with
     "chunk4": {"--stage1-downsample": "4.57"},
     "chunk12": {"--stage1-downsample": "12.0"},
@@ -77,6 +77,23 @@ PRESETS: dict[str, dict] = {
     "anchor01": {"--chunk-rate-weight": "0.1"},
     # the untied router, for the comparison that justifies the tie
     "untied": {"--router-tie": None},
+    # The arms below are measured against "gate1" (3x(3:1) at 8 layers, gate 1.0),
+    # not against the base: with the gate shut the loop does nothing, so a layering
+    # comparison taken with the gate shut would be measuring nothing.
+    "frame-gate1": {"--inner-pre-blocks": "4", "--inner-post-blocks": "4",
+                    "--inner-gate-init": "1.0"},
+    "loop7to1-gate1": {"--inner-pattern": "GGGGGGGA", "--inner-gate-init": "1.0"},
+    "loop12-gate1": {"--inner-layers": "12", "--inner-gate-init": "1.0"},
+    "chunk4-gate1": {"--stage1-downsample": "4.57", "--inner-gate-init": "1.0"},
+    "anchor01-gate1": {"--chunk-rate-weight": "0.1", "--inner-gate-init": "1.0"},
+    "frame-loop12-gate1": {"--inner-pre-blocks": "4", "--inner-post-blocks": "4",
+                           "--inner-layers": "12", "--inner-gate-init": "1.0"},
+    # the framing depth that actually fits the 150M param budget at full scale:
+    # 4+4 costs 67M at full scale (191.5M total), 1+1 costs 18M (142.2M total).
+    "frame1-gate1": {"--inner-pre-blocks": "1", "--inner-post-blocks": "1",
+                     "--inner-gate-init": "1.0"},
+    "frame2-gate1": {"--inner-pre-blocks": "2", "--inner-post-blocks": "2",
+                     "--inner-gate-init": "1.0"},
 }
 
 SWEEP = ["base", "base-gate", "gate005", "gate02", "gate05", "gate1",
@@ -146,8 +163,14 @@ def main() -> int:
     args = ap.parse_args()
 
     OUT.mkdir(parents=True, exist_ok=True)
-    names = SWEEP if args.preset == "sweep" else (
-        list(PRESETS) if args.preset == "all" else [args.preset])
+    if args.preset == "sweep":
+        names = SWEEP
+    elif args.preset == "all":
+        names = list(PRESETS)
+    elif "," in args.preset:
+        names = [n.strip() for n in args.preset.split(",") if n.strip()]
+    else:
+        names = [args.preset]
     for name in names:
         if name not in PRESETS:
             print(f"unknown preset {name}", flush=True)

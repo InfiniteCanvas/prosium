@@ -896,6 +896,70 @@ Bytes -> 2.8 B per chunk -> 6.8 B per chunk, against our 4.57 B -> 37 B. Their s
 stage compresses 2.4x where ours compresses 8x, so their inner stage sees a richer
 sequence than ours does.
 
+### 1t. The search, finished: the gate decides, the rest is second-order (2026-11-30)
+
+Fourteen arms at 39M params, 600 steps each, same seed and data order, 4 KB context:
+
+| arm | bpb | inner-ablation delta | gate | keep1 | p1 std | s1 cos | inner cos |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| loop12-gate1 | 2.0464 | +0.0003 | 1.010 | 0.139 | 0.313 | 0.758 | -0.406 |
+| anchor01-gate1 | 2.0531 | -0.0000 | 1.010 | 0.130 | 0.294 | 0.643 | -0.072 |
+| frame-gate1 | 2.0566 | -0.0002 | 1.008 | 0.132 | 0.252 | 0.655 | -0.022 |
+| frame-loop12-gate1 | 2.0595 | -0.0003 | 1.008 | 0.124 | 0.292 | 0.680 | +0.096 |
+| loop7to1-gate1 | 2.0596 | -0.0002 | 1.008 | 0.138 | 0.246 | 0.693 | +0.168 |
+| chunk4-gate1 | 2.0625 | +0.0003 | 1.012 | 0.218 | 0.269 | 0.691 | -0.283 |
+| gate1 | 2.0684 | -0.0010 | 1.010 | 0.111 | 0.231 | 0.604 | +0.436 |
+| gate05 | 2.0743 | -0.0019 | 0.516 | 0.125 | 0.325 | 0.747 | +0.735 |
+| frame-gate | 2.0799 | -0.0008 | 0.115 | 0.150 | 0.300 | 0.670 | +0.028 |
+| base-gate | 2.1110 | -0.0003 | 0.111 | 0.121 | 0.289 | 0.609 | +0.592 |
+| gate02 | 2.1117 | -0.0002 | 0.212 | 0.127 | 0.220 | 0.451 | +0.285 |
+| frame | 2.1155 | -0.0005 | 0.013 | 0.120 | 0.238 | 0.689 | +1.000 |
+| gate005 | 2.1208 | -0.0003 | 0.061 | 0.132 | 0.269 | 0.835 | +0.349 |
+| base | 2.1733 | -0.0001 | 0.015 | 0.139 | 0.222 | 0.884 | +0.477 |
+
+Read carefully, because the ranking is mostly noise and the useful result is elsewhere.
+
+**The gate is the lever, and it is monotone.** Everything with the gate open (1.0)
+sits at 2.046-2.068; everything shut sits at 2.115-2.173. A 5% bpb difference from one
+scalar, which says the zero-init gate was not a stability feature - it was a way of
+keeping the loop switched off.
+
+**The inner net is now actually working on the representation.** `inner cos` is the
+cosine between the inner net's input and output. At the base it is +0.477, i.e. the
+loop mostly passes its input through. With the gate open and depth 12 it is **-0.406**,
+and with 4+4 framing and the gate open, -0.022. A negative cosine means the loop is
+rewriting the stream rather than carrying it - which is the precondition for the
+ablation delta to become non-zero, and it is new.
+
+**Beyond the gate, the layering choices are within noise of each other.** The spread
+across all gate-1.0 arms is 2.046 to 2.068, about 1%, against a 5% gate effect. Depth
+12 (`loop12-gate1`, 2.0464) and the gentle anchor (`anchor01-gate1`, 2.0531) are the
+best; framing 4+4 (2.0566) helps a little on its own but **framing plus depth 12
+(2.0595) is worse than depth 12 alone**, so the two do not stack. `loop7to1` (2.0596)
+is not distinguishable from the 3x(3:1) arms at this scale.
+
+**And the honest limit of the search: no arm has a meaningful inner-ablation delta at
+600 steps.** The best is +0.0003 and most are slightly negative. The search could not
+answer "which config makes the inner net load-bearing" because load-bearing-ness is a
+property that develops over training, not one visible at step 600. What it established
+is the *precondition* - an open gate, and an inner net that rewrites its input - plus
+the fact that no layering choice is harmful enough to avoid.
+
+So the config for the long run is chosen on mechanism and budget, not on the 1% bpb
+ranking:
+
+| candidate | params | bpb | inner cos |
+| --- | --- | --- | --- |
+| inner 8, no framing | 124.1M | 2.1733 (gate 0) | +0.884 (gate 0) |
+| inner 8, 1+1 GGGA framing | **142.2M** | untested | untested |
+| inner 12, no framing | 157.8M | **2.0464** | -0.406 |
+| inner 8, 4+4 framing | 191.5M | 2.0566 | -0.022 |
+| inner 12, 4+4 framing | 225.3M | 2.0595 | +0.096 |
+
+The 4+4 framing the small-scale search liked costs 67M at full scale, which puts the
+model at 191.5M - outside this project's 80-150M target. 1+1 (two GGGA blocks, 18M)
+fits at 142.2M. That is what the last two arms test.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
