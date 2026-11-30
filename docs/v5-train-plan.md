@@ -1359,6 +1359,43 @@ The remaining work is the run itself: 67 more hours at 37 KB/s. What to watch is
 `loop=` decays as the outer stacks catch up (the risk the 600-step arms create the
 impression of) or holds, and whether held-out bpb tracks toward the f4/f7 trajectories.
 
+### 1af. A launcher bug, and the data point it cost (2026-11-30)
+
+The long run launched at 11:52 was not the f7 configuration. `launch_v5_fixed_router.sh`
+set `INNER_ORTHOGONAL_WRITE=1` and `INNER_WRITE_NORM=1` in its environment but never
+passed the matching flags to the trainer - those two lines went into
+`launch_fullscale_arm.sh` only, which is why f7 had them and the long run did not. The
+config check that would have caught it:
+
+```
+f7-orth-wnorm     orthogonal True   write_norm True   residual_off True  1+1 12 layers
+v5-long (11:52)   orthogonal False  write_norm False  residual_off True  1+1 12 layers
+```
+
+So the first 2,000 steps trained the f6 configuration. Caught by reading
+`config.json` against the arm it was supposed to reproduce; stopped at step 2,000 and
+restarted from zero rather than resumed, because changing the write function mid-run
+makes the ablation curve incomparable across the seam and leaves the model having trained
+2,000 steps under a different graph.
+
+The lost run was kept at `runs/v5-long-f6-wrongcfg`, and it is worth reading, because it
+is a second test of the warmup hypothesis from §1ac:
+
+| config | schedule | step | clean loop delta |
+| --- | --- | --- | --- |
+| pre1-noresid (f6) | 600-step arm, lr 2e-4 by step 60 | 599 | -0.0007 (compute) |
+| pre1-noresid (f6) | long run, lr 5.8e-5 at step 2,000 | 1,999 | **-2.9557** (gates) |
+
+Same architecture, same 1+1 framing, same residual switch - and the loop goes from
+decorative to indispensable purely by changing how fast the learning rate arrives. Two
+different configurations now show it, so the decay in the arms is a property of the arm
+protocol, not of the loop.
+
+**The rule this buys:** a 600-step arm with `--warmup-frac 0.10` reaches full lr at step
+60 and is not a valid instrument for judging whether a component is load-bearing. Arms are
+fine for bpb and for keep-rate stability; they are not fine for the ablation deltas, which
+need the slow schedule.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
