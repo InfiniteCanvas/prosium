@@ -1663,6 +1663,21 @@ the model needed it, and at this scale on this data it does not: with 112 inner 
 4 KB and a byte-resolution outer stack, the shallow path suffices, and the held-out bpb
 column shows the model reaching 1.72 without the loop's help.
 
+**A fourth point softens the shape.** At step 3,999 the clean ablation reads **-0.0561**,
+up from -0.0105 at 2,999 - so the curve is not a monotonic decay to zero after all. Four
+points:
+
+| step | 999 | 1,999 | 2,999 | 3,999 |
+| --- | --- | --- | --- | --- |
+| loop | -4.1191 | -0.3380 | -0.0105 | **-0.0561** |
+| bpb fw | 2.3658 | 1.8704 | 1.7425 | 1.6694 |
+
+The contribution bottoms out near -0.01 around step 3,000 and ticks back up to -0.056 by
+4,000, which is 28x the 0.002 alarm floor. That is small but it is not zero, and a floor of
+-0.05 nats is the difference between "decorative" and "a small but real contribution". Two
+more evals will say whether it holds; the earlier claim of a clean decay to zero was made on
+three points and one of them was the minimum.
+
 **What follows is a scale question, not an architecture one.** Either train this
 architecture where the loop's capacity is needed - more parameters, more data, or a harder
 task at the same size, since 8 KB did not help (§1ai) - or accept that the loop is not
