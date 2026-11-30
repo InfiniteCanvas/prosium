@@ -126,6 +126,44 @@ class _ZeroOut(torch.nn.Module):
 
 
 @torch.no_grad()
+def inner_grad_share(model, x):
+    """The inner net's gradient norm against stage 0's, in one step.
+
+    The ablation says whether the decoder depends on the loop's output; this says whether
+    the loop's *parameters* do any work. v1 had a large ablation and a 0.1-0.2% share, which
+    means the decoder depended on the output shape while the blocks barely mattered. Any
+    version claiming a useful loop has to move this number, so it is logged at every eval
+    rather than computed by hand.
+
+    Returns (inner_norm, stage0_norm, share_percent) or (nan, nan, nan) on failure.
+    """
+    inner = model.stage0.child.child
+    was_training = model.training
+    try:
+        model.train()
+        model.zero_grad(set_to_none=True)
+        logits, _ = model(x)
+        loss = torch.nn.functional.cross_entropy(
+            logits[:, :-1].reshape(-1, 256).float(), x[:, 1:].reshape(-1))
+        loss.backward()
+        def norm_of(mod):
+            tot = 0.0
+            for p in mod.parameters():
+                if p.grad is not None:
+                    tot += float(p.grad.detach().float().pow(2).sum())
+            return tot ** 0.5
+        gi, go = norm_of(inner), norm_of(model.stage0)
+        model.zero_grad(set_to_none=True)
+        share = gi / max(gi + go, 1e-12) * 100.0
+        return gi, go, share
+    except Exception:
+        return float("nan"), float("nan"), float("nan")
+    finally:
+        model.zero_grad(set_to_none=True)
+        if not was_training:
+            model.eval()
+
+
 @torch.no_grad()
 def inner_gate_zero_delta(model, x) -> float:
     """Loss with the loop's per-pass gates zeroed, minus the loss as trained.
@@ -630,6 +668,10 @@ def main():
                 rec["inner_ablation_bpb_delta"] = inner_ablation_delta(model, xb)
                 rec["inner_compute_delta"] = inner_compute_delta(model, xb)
                 rec["inner_gate_zero_delta"] = inner_gate_zero_delta(model, xb)
+                gi, go, gshare = inner_grad_share(model, xb)
+                rec["inner_grad_share_pct"] = gshare
+                rec["inner_grad_norm"] = gi
+                rec["stage0_grad_norm"] = go
                 rec["recall"] = recall_probe(
                     model, probe_prose, device,
                     distances=tuple(int(d) for d in args.recall_distances.split(",")))
@@ -662,7 +704,8 @@ def main():
                   f"delta={rec['scale'].get('inner_delta_rel', float('nan')):.4f} | "
                   f"abl={rec.get('inner_ablation_bpb_delta', float('nan')):+.4f} "
                   f"compute={rec.get('inner_compute_delta', float('nan')):+.4f} "
-                  f"loop={rec.get('inner_gate_zero_delta', float('nan')):+.4f}", flush=True)
+                  f"loop={rec.get('inner_gate_zero_delta', float('nan')):+.4f} "
+                  f"gshare={rec.get('inner_grad_share_pct', float('nan')):.3f}%", flush=True)
             # ---- failure alarms, not metrics -------------------------------------
             # A flat router probability means the hard boundary decision is noise: the
             # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1
