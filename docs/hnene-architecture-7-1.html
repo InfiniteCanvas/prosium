@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>H-NeNeNet — 7:1 GDN architecture &amp; data flow</title>
+<title>H-NeNeNet — 3×GGGA looped architecture &amp; data flow</title>
 <style>
   :root {
     --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
@@ -121,14 +121,14 @@ window.dshViz = (function () {
 <div id="hnene-viz" data-viz-keep>
   <header class="viz-page-header">
     <div class="hdr-id">
-      <h1>H-NeNeNet — 7:1 GDN architecture &amp; data flow</h1>
-      <p class="hdr-sub">Byte-level, two dynamic chunking stages, a looped inner net with 7 linear mixers per full-attention layer. Switch context length to see the token counts and budget.</p>
+      <h1>H-NeNeNet — 3×GGGA looped architecture &amp; data flow</h1>
+      <p class="hdr-sub">Byte-level, two dynamic chunking stages, a loop of 12 layers as three GGGA cycles. Switch context length to see the token counts.</p>
     </div>
     <div class="viz-controls hdr-ctl">
       <label class="ctl-lab" for="ctx">Native context</label>
       <select id="ctx" name="ctx">
-        <option value="1k" selected>1 KB (validated)</option>
-        <option value="4k">4 KB (gate)</option>
+        <option value="1k">1 KB (short context)</option>
+        <option value="4k" selected>4 KB (training now)</option>
       </select>
     </div>
   </header>
@@ -136,33 +136,33 @@ window.dshViz = (function () {
   <main class="viz-page">
     <section class="viz-section">
       <div class="statrow">
-        <div class="stat"><span class="stat-label">parameters</span><span class="stat-value">107.6 M</span><span class="stat-sub">8 inner blocks · 7 GDN + 1 attention</span></div>
+        <div class="stat"><span class="stat-label">parameters</span><span class="stat-value">138.7 M</span><span class="stat-sub">12 inner layers · 9 GDN + 3 global attention</span></div>
         <div class="stat"><span class="stat-label">inner tokens</span><span class="stat-value" data-viz-out="innerTokens">28</span><span class="stat-sub">per <span data-viz-out="ctxLabel">1 KB</span> sequence</span></div>
-        <div class="stat"><span class="stat-label">inner loop</span><span class="stat-value">R = 4</span><span class="stat-sub">same 8 blocks, four passes</span></div>
-        <div class="stat"><span class="stat-label">measured throughput</span><span class="stat-value" data-viz-out="throughput">~50 KB/s</span><span class="stat-sub">train step, 1 KB</span></div>
+        <div class="stat"><span class="stat-label">inner loop</span><span class="stat-value">R = 4</span><span class="stat-sub">same 12 blocks, four passes</span></div>
+        <div class="stat"><span class="stat-label">measured throughput</span><span class="stat-value" data-viz-out="throughput">~30 KB/s</span><span class="stat-sub">train step, 4 KB, measured</span></div>
       </div>
       <p class="lede" id="ctxNote"></p>
     </section>
 
     <section class="viz-section">
       <div class="sec-head"><div class="kicker">Forward path</div><h2>Architecture</h2>
-        <p class="lede">The outer stacks are 3 GDN + 1 local full attention (GGGA). The inner loop is the 7:1 change: seven GDN layers provide global linear mixing, one global attention layer keeps an exact long-range path. Click a block for details.</p>
+        <p class="lede">Every stack is the same 3:1 block, GGGA — three GatedDeltaNet layers for cheap global mixing, then one full-attention layer for an exact path. The outer and middle stacks run GGGA once; the inner net is twelve layers, three GGGA cycles, applied four times. Both routers are tied. Click a block for details.</p>
       </div>
       <div class="arch-grid">
         <div class="stack">
           <div class="arch-stage" data-node="s0" role="button" tabindex="0">
             <div><div class="stage-name">Stage 0 · outer</div><div class="stage-dim">d = 256 · 4 enc / 4 dec</div></div>
-            <div class="stage-chips"><span class="chip">GGGA</span><span class="chip">router 1/4.57</span><span class="chip">smoothing dechunk</span><span class="chip" data-viz-out="s0Chunks">~224 chunks</span></div>
+            <div class="stage-chips"><span class="chip">GGGA</span><span class="chip">tied router 1/4.57</span><span class="chip">smoothing dechunk</span><span class="chip" data-viz-out="s0Chunks">~896 chunks</span></div>
           </div>
           <div class="arrow">↓ pad 256 → 448</div>
           <div class="arch-stage" data-node="s1" role="button" tabindex="0">
             <div><div class="stage-name">Stage 1 · middle</div><div class="stage-dim">d = 448 · 6 enc / 4 dec</div></div>
-            <div class="stage-chips"><span class="chip">GGGA</span><span class="chip">router 1/8</span><span class="chip">window 4 + centring</span><span class="chip" data-viz-out="s1Chunks">~28 tokens</span></div>
+            <div class="stage-chips"><span class="chip">GGGA</span><span class="chip">tied router 1/8</span><span class="chip">window 4 + centring</span><span class="chip" data-viz-out="s1Chunks">~112 tokens</span></div>
           </div>
           <div class="arrow">↓ pad 448 → 768</div>
           <div class="arch-stage" data-node="inner" role="button" tabindex="0">
-            <div><div class="stage-name">Inner · looped</div><div class="stage-dim">d = 768 · 8 blocks × R = 4</div></div>
-            <div class="stage-chips"><span class="chip acc">7 GDN + 1 global attn</span><span class="chip">loop_pos + zero gates</span><span class="chip">GLM KV on the one attn block</span></div>
+            <div><div class="stage-name">Inner · looped</div><div class="stage-dim">d = 768 · 12 blocks × R = 4</div></div>
+            <div class="stage-chips"><span class="chip acc">3× GGGA = 9 GDN + 3 global attn</span><span class="chip">loop_pos + gate init 1.0</span><span class="chip">m = m + gate·(out − h_in)</span></div>
           </div>
           <div class="arrow">↓ dechunk 28 → 224 → 1,024</div>
           <div class="arch-stage" data-node="dechunk" role="button" tabindex="0">
@@ -201,7 +201,7 @@ window.dshViz = (function () {
         <button class="flow-node" data-step="5" type="button">pad 1</button>
         <button class="flow-node" data-step="6" type="button">enc 1</button>
         <button class="flow-node" data-step="7" type="button">route 1</button>
-        <button class="flow-node" data-step="8" type="button">inner 7:1</button>
+        <button class="flow-node" data-step="8" type="button">inner 3×GGGA</button>
         <button class="flow-node" data-step="9" type="button">dechunk 1</button>
         <button class="flow-node" data-step="10" type="button">dec 1</button>
         <button class="flow-node" data-step="11" type="button">dechunk 0</button>
@@ -273,7 +273,7 @@ window.dshViz = (function () {
     <section class="viz-section">
       <div class="sec-head"><div class="kicker">State</div><h2>What is validated, what is not</h2></div>
       <div class="grid2">
-        <div class="card status"><h3>Validated</h3><p>300-step GDN GGGA + H-Net stabilizers: heldout <strong>2.406</strong> FineWeb / <strong>2.485</strong> Gutenberg bpb at step 299 — matches the 800-step attention-only baseline (2.403 / 2.438). keep0 settled 0.19–0.32, keep1 0.10–0.24; stage-1 cos 0.253 ± 0.410, sv ratio 1.8. 7:1 inner is 107.6M params (16 blocks would be 177.5M, over budget).</p></div>
+        <div class="card status"><h3>Validated</h3><p>300-step GDN GGGA + H-Net stabilizers: heldout <strong>2.406</strong> FineWeb / <strong>2.485</strong> Gutenberg bpb at step 299, matching the 800-step attention-only baseline (2.403 / 2.438). keep0 settled 0.19–0.32, keep1 0.10–0.24.</p><p>Then every stack became GGGA and the inner net was rebuilt (2026-11-30): <strong>12 layers as 3× GGGA, R=4, tied routers, gate init 1.0, 138.7M params</strong>. Full-scale 600-step arm: held-out <strong>1.8766</strong> FineWeb / <strong>1.8555</strong> Gutenberg bpb against 1.8958 / 1.8792 for the previous best. Router p1 = 0.135 ± 0.323, 0.3% of positions at the cut, keep1 0.135 against the 1/8 target, gate holding 1.00. The inner net's input/output cosine is <strong>−0.48</strong> — it rewrites the stream instead of returning it.</p><p>Open: the inner stage is still not load-bearing. Its ablation delta at 600 steps is −0.0003 nats; Cartesia's 1.75B reference is −0.141 after ~400 GB, and 600 steps is 78.6 MB. The long run (9.1 GB, 69,580 steps) is the test, with the delta and the 1000-byte entity margin logged every 5000 steps.</p></div>
         <div class="card status"><h3>Open</h3><p>The first ~100 steps still have a routing transient (self-corrects). Native 4 KB requires flex attention — dense stage-0 masks OOM at 4,096 positions — and is the current gate. No long run has been launched yet. The GDN/GLA decoder cache is required before samples/exact decode. 8 KB is the next context gate; 16–32 KB wants the coarse memory stage.</p></div>
       </div>
     </section>
@@ -373,14 +373,14 @@ window.dshViz = (function () {
   var selected = "s0";
 
   var CTX = {
-    "1k": { label: "1 KB", bytes: 1024, micro: 32, accum: 1, s0: 224, s1: 224, inner: 28, throughput: 50, bytesPerStep: 32768 },
-    "4k": { label: "4 KB", bytes: 4096, micro: 4, accum: 8, s0: 896, s1: 896, inner: 112, throughput: 40, bytesPerStep: 131072 }
+    "1k": { label: "1 KB", bytes: 1024, micro: 32, accum: 1, s0: 224, s1: 28, inner: 28, throughput: 30, bytesPerStep: 32768 },
+    "4k": { label: "4 KB", bytes: 4096, micro: 4, accum: 8, s0: 896, s1: 112, inner: 112, throughput: 30, bytesPerStep: 131072 }
   };
 
   var NODES = {
-    s0: { title: "Stage 0 · outer", copy: "Byte-resolution encoder and decoder. Each stack is GGGA: three GatedDeltaNet layers and one local full-attention layer (window 256) per four blocks. The router compares adjacent encoder states with cosine similarity and places a boundary where cos < 0; there is no learned threshold or offset controller. The smoothing module turns chunk confidence into a differentiable dechunk.", facts: ["d = 256", "GGGA", "router 1/4.57", "smoothing dechunk", "fp32 residual"] },
-    s1: { title: "Stage 1 · middle", copy: "First coarse level: learned zero padding 256 → 448, six GGGA blocks at d=448 with a four-token window, then a running-mean centre before routing. The router keeps 1/8, so a 1 KB sequence becomes ~28 inner tokens and a 4 KB sequence ~112.", facts: ["d = 448", "GGGA", "window 4", "centre", "router 1/8"] },
-    inner: { title: "Inner · looped 7:1", copy: "The user’s 7:1 change: eight shared blocks, seven GatedDeltaNet layers and one global full-attention layer, applied four times. The single attention layer preserves an exact long-range path; the GDN layers do global mixing at linear cost. Each pass adds a fixed loop_pos buffer and writes back through a zero-initialised per-dimension gate. GLM-5.4 loop-KV sharing applies only to the one attention block.", facts: ["d = 768", "8 blocks = 7 GDN + 1 attn", "R = 4", "107.6M params", "16 blocks = 177.5M (over budget)"] },
+    s0: { title: "Stage 0 · outer", copy: "Byte-resolution encoder and decoder, four GGGA blocks each: three GatedDeltaNet layers and one local full-attention layer (window 256) per four blocks. The router is tied — a single identity-initialised projection, so p_t = ½(1 − cos(x_t, x_{t−1})) reads the encoder states themselves rather than comparing two learned projections. A boundary goes where p > 0.5. The smoothing module turns chunk confidence into a differentiable dechunk.", facts: ["d = 256", "4 enc / 4 dec GGGA", "tied router", "keep 1/4.57", "3.8M + 3.8M"] },
+    s1: { title: "Stage 1 · middle", copy: "First coarse level: learned zero padding 256 → 448, six GGGA encoder blocks at d=448 with a four-token window, then a running-mean centre before routing. The centre matters — the raw encoder output collapses to near-constant direction (adjacent cos 0.999) while the centred one is healthy (0.31). Tied router, keep 1/8, so 4 KB becomes ~112 inner tokens. Four GGGA decoder blocks return it to 256.", facts: ["d = 448", "6 enc / 4 dec GGGA", "window 4", "centred", "17.7M + 11.5M"] },
+    inner: { title: "Inner · looped 3×GGGA", copy: "Twelve shared blocks — three GGGA cycles, so nine GDN layers and three global attention layers — applied four times. Each pass does h_in = loop_norm(m) + loop_pos[r], runs all twelve blocks, and writes back m = m + gate[r]·(out − h_in) with a per-dimension gate that starts at 1.0. That init is the whole difference: with a zero-init gate the blocks' gradient was multiplied by the near-zero gate, they never learned, and zeroing the entire inner stack moved held-out bpb by 0.04%. It is now 73% of the model and its input/output cosine is −0.48, i.e. it rewrites the stream rather than passing it through.", facts: ["d = 768", "12 blocks = 3× GGGA", "R = 4", "101.2M params (73%)", "gate init 1.0"] },
     dechunk: { title: "Dechunk + residual", copy: "Reference style: the chunk vectors are EMA-smoothed over the chunk sequence (zbar_m = P_m z_m + (1−P_m) zbar_{m−1}), expanded to positions, and weighted by STE(c_t), where c_t = p_t at a boundary and 1−p_t otherwise (forward value 1, backward derivative 1). The residual projection is zero-initialised and kept in fp32.", facts: ["smoothing module", "confidence STE", "no learned offset", "residual_proj fp32"] },
     head: { title: "Byte head", copy: "A zero-initialised 256 → 256 linear map produces next-byte logits. Training loss is byte cross-entropy plus Cartesia’s ratio loss (weight 0.03), the only chunk-rate objective; there is no separate rate MSE, no offset controller and no per-step recalibration.", facts: ["256-way CE", "ratio loss 0.03", "WSD 10%/20%", "AdamW lr 2e-4"] }
   };
@@ -393,7 +393,7 @@ window.dshViz = (function () {
     { op: "pad to stage 1", shape: function (c) { return c.micro + " × " + c.s0 + " × 448"; }, note: "A learned zero padding lifts each chunk from 256 to 448 channels, exactly as the reference pad_dimension." },
     { op: "stage-1 encoder", shape: function (c) { return c.micro + " × " + c.s1 + " × 448"; }, note: "Six GGGA blocks at d=448 with a four-token window, RMSNorm, then a running-mean centre before the router. Centre prevents the stage-1 mean-dominance collapse." },
     { op: "router 1 → inner", shape: function (c) { return c.micro + " × " + c.inner + " × 448"; }, note: "The coarse router keeps 1/8; a name or multi-word place fits in one inner token (~37 B).", count: function (c) { return c.inner + " inner tokens"; } },
-    { op: "inner loop 7:1", shape: function (c) { return c.micro + " × " + c.inner + " × 768"; }, note: "Pad 448 → 768, eight shared blocks (7 GDN + 1 global attention) run four times; loop_pos and zero-init gates make each pass an identity correction at the start." },
+    { op: "inner loop 3×GGGA", shape: function (c) { return c.micro + " × " + c.inner + " × 768"; }, note: "Pad 448 → 768, twelve shared blocks (three GGGA cycles) run four times; each pass adds loop_pos and writes back through a per-dimension gate that starts at 1.0, so the loop is real depth from step 0 rather than an identity." },
     { op: "dechunk → stage 1", shape: function (c) { return c.micro + " × " + c.inner + " → " + c.s1 + " × 448"; }, note: "The smoothed inner vectors expand over the stage-1 positions they cover, weighted by the router confidence STE, plus the zero-init residual projection." },
     { op: "stage-1 decoder", shape: function (c) { return c.micro + " × " + c.s1 + " × 448"; }, note: "Four GGGA decoder blocks at d=448, RMSNorm, then truncation back to 256 channels." },
     { op: "dechunk → bytes", shape: function (c) { return c.micro + " × " + c.bytes + " × 256"; }, note: "The stage-1 outputs expand to byte positions with the same smoothing + confidence weighting, plus the stage-0 residual." },
@@ -438,15 +438,15 @@ window.dshViz = (function () {
     setText("daysLabel", days.toFixed(1) + " d");
     setText("bytesSeen", (bytes / 1e9).toFixed(1) + " GB");
     setText("steps", fmtInt(steps / 1000) + "k");
-    setText("bpp", fmtInt(bytes / 107.6e6));
-    setText("tpp", fmtInt(bytes / 107.6e6 / 4.5));
+    setText("bpp", fmtInt(bytes / 138.7e6));
+    setText("tpp", fmtInt(bytes / 138.7e6 / 4.5));
 
     return {
       innerTokens: String(c.inner), ctxLabel: c.label, throughput: "~" + c.throughput + " KB/s",
       s0Chunks: "~" + c.s0 + " chunks", s1Chunks: "~" + c.s1 + " tokens",
       stepLabel: "Step " + step + " / 13", daysLabel: days.toFixed(1) + " d",
       bytesSeen: (bytes / 1e9).toFixed(1) + " GB", steps: fmtInt(steps / 1000) + "k",
-      bpp: fmtInt(bytes / 107.6e6), tpp: fmtInt(bytes / 107.6e6 / 4.5)
+      bpp: fmtInt(bytes / 138.7e6), tpp: fmtInt(bytes / 138.7e6 / 4.5)
     };
   }
 
