@@ -717,6 +717,13 @@ Measured parameter cost:
 
 ### 1q. Fresh-arm comparison (2026-11-30)
 
+> **Sign correction (see §1y).** The ablation numbers in this section and in §1t/§1v
+> were read with the wrong sign at the time. `inner_ablation_delta = full - abl`, so
+> *negative* means the inner stack helps. The arm rankings below are unaffected
+> (they were ranked on bpb), but where this text says a delta grew and treats that as
+> good, it means the inner stack was costing that much more.
+
+
 The surgery runs could not answer the from-scratch question, so the configuration is now
 being decided by fresh arms: same seed, same data order, one knob apart, run
 sequentially in a single systemd unit because only one memory-resident job may run at
