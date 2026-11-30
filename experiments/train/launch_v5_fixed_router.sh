@@ -1,13 +1,19 @@
 #!/usr/bin/env bash
 # The next full 4 KB run, with the router fixed and the gates armed.
 #
-# Configuration comes from the fresh-arm comparison (docs/v5-train-plan.md 1q):
+# Configuration (docs/v5-train-plan.md 1q, 1s, 1t; chosen 2026-11-30):
 #   - the stage-1 router's q and k are tied, so p is read off the input's own adjacent
 #     cosine instead of a pair of projections that converge to mutual orthogonality
-#   - the inner loop's gate starts non-zero, so the inner blocks get a gradient the
-#     zero-init gate denied them (measured gate 0.012 after 600 steps, 0.02 after 50,000)
-#   - the chunk-rate anchor, if the gentle-weight arm shows it is stable
-#   - the inner layering, from the re-layering arms
+#   - the inner loop's gate starts at 1.0, not 0: the zero-init gate multiplied the inner
+#     blocks' gradient by itself, so they never learned. The search puts gate 0 at
+#     2.1733 bpb and gate 1.0 at 2.0684, monotone across 0.05/0.1/0.2/0.5/1.0.
+#   - the inner net is 12 layers as 3x GGGA (GGGAGGGAGGGA), R=4, 157.8M params.
+#     Depth 12 was the search's best arm (2.0464) and takes inner cos to -0.406, i.e. the
+#     loop rewrites the stream instead of carrying it.
+#   - no pre/post framing blocks: 4+4 GGGA framing costs 67M params and does not stack
+#     with depth 12 (frame+12 = 2.0595 against 12 alone = 2.0464).
+#   - the chunk-rate anchor at the gentle 0.1, the search's second-best arm (2.0531) with
+#     the most stable keep rate.
 #
 # The trainer raises a loud !! ALARM line at every eval when the router's p goes flat,
 # when a representation collapses, or when the inner stack contributes nothing. Those
@@ -26,7 +32,7 @@ mkdir -p "$OUT"
 
 INNER_PATTERN="${INNER_PATTERN:-GGGAGGGAGGGA}"
 INNER_LAYERS="${INNER_LAYERS:-12}"
-GATE_INIT="${GATE_INIT:-0.1}"
+GATE_INIT="${GATE_INIT:-1.0}"
 ANCHOR_W="${ANCHOR_W:-0.1}"
 PRE_BLOCKS="${PRE_BLOCKS:-0}"
 POST_BLOCKS="${POST_BLOCKS:-0}"

@@ -960,6 +960,36 @@ The 4+4 framing the small-scale search liked costs 67M at full scale, which puts
 model at 191.5M - outside this project's 80-150M target. 1+1 (two GGGA blocks, 18M)
 fits at 142.2M. That is what the last two arms test.
 
+### 1u. The locked long-run configuration (user decision, 2026-11-30)
+
+**12 inner layers as 3x GGGA, no pre/post framing blocks.** 138.8M params.
+
+| | |
+| --- | --- |
+| widths | d_outer 256 / d_middle 448 / d_inner 768 |
+| stacks | 4 outer / 6 middle / 4 decoder layers, all GGGA (3 GDN : 1 local attn) |
+| inner | `GGGAGGGAGGGA` - 12 layers, three GGGA cycles, R = 4 passes, 101.2M of the total |
+| router | tied on both stages (p read off the input's own adjacent cosine) |
+| inner gate | init **1.0** (not 0) |
+| chunk-rate anchor | weight 0.1, stage 1 |
+| chunking | stage0 1/4.57, stage1 1/8, stage-1 window 4, centred |
+| context | 4 KB, block 4096 |
+
+Why 12 layers: it was the search's best arm (2.0464 against gate1's 2.0684 at 8 layers),
+and it takes the inner net's input/output cosine to -0.406 - the loop rewrites the stream
+instead of carrying it, which is the precondition for the second stage to become
+load-bearing. Why no framing groups: framing 4+4 costs 67M and does not stack with depth
+12 (frame+12 = 2.0595 against 12 alone = 2.0464).
+
+Params against the 80-150M target: 138.8M, inside it even though the budget was
+dismissed.
+
+**Validated end to end at 160 steps** (2x4096 batch, seed 1337): the chunk rate goes
+through the known early transient - stage-1 keeps 0 tokens for steps 20-60, n1 = 1 -
+and recovers on its own by step 80, settling at keep1 0.13-0.15 (target 0.125) from step
+100 on. Gates stay at 1.00. That transient is normal and is why the run must not be
+judged before ~200 steps.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
