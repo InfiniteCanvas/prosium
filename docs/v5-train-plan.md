@@ -1396,6 +1396,40 @@ protocol, not of the loop.
 fine for bpb and for keep-rate stability; they are not fine for the ablation deltas, which
 need the slow schedule.
 
+### 1ag. The correct configuration is running, and it reproduces f7's signature
+
+Restarted 2026-11-30 14:16 with the flags actually wired (`config.json`: orthogonal
+True, write_norm True, residual_off True, 1+1 framing, 12 layers, gate 1.0, middle router
+tied). About 34-36 KB/s, so 71-73 hours for 9.12 GB. First eval:
+
+```
+step 999  bpb fw=2.3658 gu=2.3774
+gates=[0.9994, 0.9999, 0.9995, 1.0010]        <- holding at 1.0, as f7 predicted
+corr=[0.0233, -0.1735, 0.1294]                <- passes decorrelated
+s1cos=0.766+-0.507  svratio=4.3  n1=1099
+router p0=0.441+-0.086  p1=0.114+-0.290  p1_at_thr=0.006
+inner cos=0.5693 delta=2.9246
+abl=-0.7072   compute=-3.5183   loop=-4.1191    alarms: none
+```
+
+Two things to compare against the wrong-config run that trained 2,000 steps of f6:
+
+| | f6 config (plain write) | f7 config (orth + wnorm) |
+| --- | --- | --- |
+| pass correlation `corr` | 0.97, 0.97, 0.97 | **0.02, -0.17, 0.13** |
+| write magnitude `delta` | 686 | **2.92** |
+| gates | 1.008-1.010 | **0.999-1.001** |
+
+That is the orthogonal write doing what §1ab said it would: with the parallel component
+removed and the increment normalised, the four passes stop repeating each other (corr goes
+from 0.97 to ~0), the write magnitude is bounded instead of growing 200-300x, and the gates
+sit at exactly 1.0 rather than drifting upward. The clean loop ablation is -4.12 nats at
+step 999, so both configurations are load-bearing early under the slow schedule; f7's
+advantage is structural stability over the 70,000 steps.
+
+Criterion status is unchanged from §1ae and now measured on the run that is actually the
+validated configuration.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
