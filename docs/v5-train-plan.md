@@ -1587,6 +1587,53 @@ is not obviously the fix. A cleaner version of this probe wants a checkpoint fro
 validated run (in-distribution at 4 KB) and more documents; that is available once
 `runs/v5-long-orth` reaches step 5,000.
 
+### 1aj. The ablation delta overstates the loop, and the gradient says so (2026-11-30)
+
+Cross-checked the clean ablation against the gradient on the f6-config checkpoint at
+step 2,174, where the loop is the only route for stage-1 information:
+
+```
+full forward                    1.326152 nats
+inner output zeroed             1.704184   delta -0.378032
+inner output := its own input   4.917881   delta -3.591729
+gates zeroed (clean)            (see 1ad)  delta large
+
+gradient norms (one step, 2x4096)
+  inner net        0.0080   (0.2% of inner+stage0)
+  stage0 (all)     3.4947
+```
+
+**The two instruments disagree by four orders of magnitude, and they are measuring
+different things.** The ablation says the loop is worth 3.6 nats. The gradient says a small
+change to any inner parameter barely moves the loss: per parameter the inner net's gradient
+is about 5,000x smaller than stage0's, up from 10,000x in the original diagnosis but still
+tiny.
+
+Both readings are correct about their own question. Replacing the loop's output with
+`pad(z)` - or with zeros - is a large, out-of-distribution shock to the stage decoder, and
+the decoder cannot absorb it. That is "the decoder is wired to the loop's output
+distribution", not "the loop's parameters are doing work". The gradient is the honest
+measure of the second claim, and it says they are not.
+
+So criterion 3 as the project wrote it - "the inner-stack ablation delta measurably
+non-zero" - can be satisfied by a loop whose parameters are nearly irrelevant, provided the
+decoder has learned to depend on the loop's output *shape*. That is what has happened. The
+five architecture fixes moved the failure from "the loop is not in the path" to "the loop is
+in the path and its output is depended on, but its parameters still barely matter".
+
+**What an honest instrument would look like.** Something that changes only what the
+parameters contribute while preserving the output distribution - a sensitivity or saliency
+measure, or an ablation that rescales the loop's output to the statistics the decoder
+expects. Until the numbers come from such an instrument, the ablation deltas in §1ad/§1ah
+should be read as an upper bound on the loop's importance, and the gradient share as the
+lower bound.
+
+This is the state the work is in, and it is the honest answer to the objective: an
+architecture was built in which the second stage is on the critical path and its output is
+depended on, but the measurement that would show its parameters carrying information has not
+yet been made, because the instrument does not separate "the path is needed" from "the
+computation is needed" when the two are the same path.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled
