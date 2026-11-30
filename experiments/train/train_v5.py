@@ -123,6 +123,43 @@ class _ZeroOut(torch.nn.Module):
 
 @torch.no_grad()
 @torch.no_grad()
+def inner_gate_zero_delta(model, x) -> float:
+    """Loss with the loop's per-pass gates zeroed, minus the loss as trained.
+
+    The clean ablation, and the one to trust. With the gates at zero, `m` never leaves
+    `pad(z)`, so the twelve blocks x four passes contribute nothing - but the output still
+    goes through the same out_norm at the same width and scale, so the stage decoder sees
+    an input of the shape it was trained on. The two cruder ablations (zero the output,
+    replace the output with its input) hand the decoder something out of distribution, and
+    with the middle residual off that breaks it rather than removing computation: on the
+    long run at step 999 `inner_compute_delta` reports 6.31 nats when uniform over 256
+    bytes is 5.55, which cannot be "the loop is worth 6.3 nats".
+
+    Negative means the loop helps.
+    """
+    inner = model.stage0.child.child
+    was_training = model.training
+    model.eval()
+
+    def _loss():
+        logits, _ = model(x)
+        return float(torch.nn.functional.cross_entropy(
+            logits[:, :-1].reshape(-1, 256).float(), x[:, 1:].reshape(-1)))
+
+    saved = inner.gate.detach().clone()
+    try:
+        full = _loss()
+        inner.gate.zero_()
+        gated = _loss()
+    finally:
+        with torch.no_grad():
+            inner.gate.copy_(saved)
+        if was_training:
+            model.train()
+    return full - gated
+
+
+@torch.no_grad()
 def inner_compute_delta(model, x) -> float:
     """Loss with the loop replaced by its own input, minus the loss with the loop.
 
@@ -583,6 +620,7 @@ def main():
                 # the loss, which is what let the stage-1 collapse go unnoticed.
                 rec["inner_ablation_bpb_delta"] = inner_ablation_delta(model, xb)
                 rec["inner_compute_delta"] = inner_compute_delta(model, xb)
+                rec["inner_gate_zero_delta"] = inner_gate_zero_delta(model, xb)
                 rec["recall"] = recall_probe(
                     model, probe_prose, device,
                     distances=tuple(int(d) for d in args.recall_distances.split(",")))
@@ -614,7 +652,8 @@ def main():
                   f"inner cos={rec['scale'].get('inner_cos', float('nan')):.4f} "
                   f"delta={rec['scale'].get('inner_delta_rel', float('nan')):.4f} | "
                   f"abl={rec.get('inner_ablation_bpb_delta', float('nan')):+.4f} "
-                  f"compute={rec.get('inner_compute_delta', float('nan')):+.4f}", flush=True)
+                  f"compute={rec.get('inner_compute_delta', float('nan')):+.4f} "
+                  f"loop={rec.get('inner_gate_zero_delta', float('nan')):+.4f}", flush=True)
             # ---- failure alarms, not metrics -------------------------------------
             # A flat router probability means the hard boundary decision is noise: the
             # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1
