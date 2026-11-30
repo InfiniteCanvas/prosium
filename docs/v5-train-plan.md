@@ -777,6 +777,46 @@ removing the inner path costs almost nothing. The only thing the inner stack can
 is what its blocks compute, and the gate (0.014) keeps that at ~1% of the stream. So
 the lever for the inner stack is the gate, and the framing groups, not the skip.
 
+### 1r. The gate is the lever, and the arms (2026-11-30)
+
+Three fresh 4 KB arms, 600 steps each, same seed and data order, sequential in one
+systemd unit:
+
+| arm | router | gate init | held-out bpb (fw / gu) | p1 std | keep1 median | inner-ablation delta | inner_cos | alarms |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| f0-baseline | separate q/k | 0 | 1.9414 / 1.9319 | 0.1405 | 0.116 | +0.0003 | - | 1 |
+| f1-tied | tied | 0 | 1.9003 / 1.8812 | **0.3183** | 0.114 | +0.0000 | 0.598 | 1 |
+| f2-tied-gate | tied | **0.1** | **1.8958 / 1.8792** | 0.2990 | 0.116 | **+0.0021** | 0.4075 | **0** |
+
+f2 is the only arm with no alarms. Opening the gate is what makes the inner stack
+anything other than a pass-through: the ablation delta goes from +-0.0002 to +0.0021
+nats, the loop's own change metric (inner_cos) drops from 0.60 to 0.41, and the gates
+hold at 0.10 instead of decaying to 0.014.
+
+**Why the gate was the problem.** `m = m + gate[r] * (out - h_in)` with the gate
+zero-initialised, so the loop starts as an exact identity on the residual stream. That
+is a reasonable stability choice and it was carried from v2/v3, but the gate also
+multiplies the block output, so a shut gate scales the inner blocks' gradient down with
+it. The blocks then cannot learn, their output stays at its random initialisation, the
+gate has no reason to grow, and the inner stack's 107.6M parameters sit there as
+structure. Measured: the inner blocks' relative weight change was 31% against the outer
+stack's 72%, and zeroing the entire inner stack moved held-out bpb by 0.04%.
+
+**The configuration search.** A full-scale arm costs 45 minutes and a search needs
+dozens, so the search runs at about 39M params (d_outer 160 / d_middle 288 / d_inner
+480, 4 outer / 5 middle / 8 inner / 4 decoder layers, R=4) at the same 4 KB context,
+with GGGA throughout: the outer and middle stacks use the mixer's GGGA cycle, the inner
+net uses 3x(3:1), and the framing groups are GGGA groups. The reduced scale reproduces
+the phenomenon - the first arm shows the same early stage-1 collapse (adj cos 0.998)
+and the same inert inner stack as the 107M model.
+
+Searched, one knob at a time from the same base and the same seed: the gate init (0,
+0.05, 0.1, 0.2, 0.5, 1.0), the framing groups ([GGGA][loop][GGGA] in Inkling-2-Mini's
+shape, and pre-only), the loop's own ratio and depth (7:1 at 8 layers, 3x(3:1) at 8,
+3x(3:1) at 12), the chunk factors (stage-1 downsample 4.57 / 8 / 12), the stage-1
+window (4 / 32), the anchor (0 / 0.1) and the untied router as the control. Scored on
+the inner-ablation delta first, then held-out bpb, then keep-rate stability.
+
 ## 2. Data
 
 - **FineWeb-Edu `sample/10BT`** — 9.67M docs / 45.97 GB of text on the drive, pulled

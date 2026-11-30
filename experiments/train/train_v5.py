@@ -64,11 +64,11 @@ def build_config(args) -> HNetV5Config:
                            ratio_loss_weight=args.ratio_loss_weight,
                            residual_fp32=args.residual_fp32,
                            router_tie_middle=args.router_tie,
-                      inner_gate_init=args.inner_gate_init,
-                      inner_pre_blocks=args.inner_pre_blocks,
-                      inner_post_blocks=args.inner_post_blocks,
-                      inner_frame_pattern=args.inner_frame_pattern,
                            router_tie_outer=args.router_tie_outer,
+                           inner_gate_init=args.inner_gate_init,
+                           inner_pre_blocks=args.inner_pre_blocks,
+                           inner_post_blocks=args.inner_post_blocks,
+                           inner_frame_pattern=args.inner_frame_pattern,
                            inner_pattern=args.inner_pattern,
                            inner_layers=args.inner_layers or 2,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
@@ -95,6 +95,13 @@ def build_config(args) -> HNetV5Config:
                       inner_frame_pattern=args.inner_frame_pattern,
                       router_tie_outer=args.router_tie_outer,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
+    # scaled-down search overrides
+    over = {k: getattr(args, k) for k in
+            ("d_outer", "d_middle", "d_inner", "outer_layers", "middle_layers",
+             "decoder_layers")}
+    over = {k: v for k, v in over.items() if v}
+    if over:
+        cfg = replace(cfg, **over)
     return cfg
 
 
@@ -293,6 +300,13 @@ def main():
     ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
                     help="run the residual stream in bf16 instead of the reference fp32")
 
+    ap.add_argument("--d-outer", type=int, default=0,
+                    help="override the outer width (scaled-down search)")
+    ap.add_argument("--d-middle", type=int, default=0)
+    ap.add_argument("--d-inner", type=int, default=0)
+    ap.add_argument("--outer-layers", type=int, default=0)
+    ap.add_argument("--middle-layers", type=int, default=0)
+    ap.add_argument("--decoder-layers", type=int, default=0)
     ap.add_argument("--stage0-downsample", type=float, default=4.57)
     ap.add_argument("--stage1-downsample", type=float, default=8.0)
     ap.add_argument("--weight-decay", type=float, default=0.1)
@@ -493,7 +507,7 @@ def main():
                 rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
                 model.eval()   # eval_bpb toggles train() at its end; keep probes in eval
                 rec["loop"] = model.loop_instrument()
-                xb, _ = corpus.get_batch(1, args.block_size, random.Random(step + 7), device)
+                xb, _ = corpus.get_batch(2, args.block_size, random.Random(step + 7), device)
                 rec["scale"] = model.scale_trace(xb)
                 rec["rep"] = model.representation_stats(xb)
                 # Is the inner stack load-bearing? Ablate it on one held-out batch and
