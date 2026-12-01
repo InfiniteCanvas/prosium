@@ -71,6 +71,7 @@ def build_config(args) -> HNetV5Config:
                            inner_stop_global=args.inner_stop_global,
                            inner_stop_weighted=args.inner_stop_weighted,
                            inner_stop_argmax=args.inner_stop_argmax,
+                           act_min_final=args.act_min_final,
                            act_poll_temp=args.act_poll_temp,
                            inner_act_cond=args.inner_act_cond,
                            act_ponder_weight=args.act_ponder_weight,
@@ -108,6 +109,7 @@ def build_config(args) -> HNetV5Config:
                       inner_stop_global=args.inner_stop_global,
                       inner_stop_weighted=args.inner_stop_weighted,
                       inner_stop_argmax=args.inner_stop_argmax,
+                      act_min_final=args.act_min_final,
                       act_poll_temp=args.act_poll_temp,
                       inner_act=args.inner_act, inner_act_min=args.inner_act_min,
                       inner_act_cond=args.inner_act_cond,
@@ -493,6 +495,11 @@ def main():
                          "loss falls 5.5 -> 0.3 during training, so the same price becomes "
                          "relatively more expensive and the halting head flips regime. "
                          "Prefer --act-ponder-lambda.")
+    ap.add_argument("--act-ramp-frac", type=float, default=0.5,
+                    help="decay the forced pass floor from inner_loops to act_min_final "
+                         "over this fraction of training, so the loop runs while it learns "
+                         "to be worth running before skipping is allowed")
+    ap.add_argument("--act-min-final", type=int, default=1)
     ap.add_argument("--inner-stop-argmax", action="store_true",
                     help="straight-through argmax vote: the highest-poll position decides, "
                          "with the softmax gradient kept so the selector still learns")
@@ -694,6 +701,15 @@ def main():
         for g in opt.param_groups:
             g["lr"] = lr * g.get("_mult", 1.0)
 
+        if args.inner_stop_scalar and args.act_ramp_frac > 0:
+            # ramped floor: the loop is forced to run while it is still learning to be useful,
+            # then skipping is progressively allowed. Without this the counter collapses to one
+            # pass within ~200 steps, because early on the loop's random increments add noise
+            # and halting immediately lowers the loss.
+            ramp = max(int(steps * args.act_ramp_frac), 1)
+            frac = min(1.0, step / ramp)
+            lo = cfg.inner_loops - (cfg.inner_loops - args.act_min_final) * frac
+            model.stage0.child.child.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
         acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = 0.0
         keeps = [[], []]

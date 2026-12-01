@@ -199,6 +199,13 @@ class HNetV5Config:
     # semantics - the most-demanding token decides, so the loop errs toward quality - while
     # the selector still learns. act_poll_temp < 1 sharpens the soft direction.
     inner_stop_argmax: bool = False
+    # Ramped floor on the pass count. Measured failure: with the counter free from step 0 it
+    # collapsed to 1.00 passes within 200 steps, because at init the loop's random increments
+    # add noise and halting immediately lowers the loss. The option to skip the loop is taken
+    # whenever compute is not yet useful, and then it never becomes useful. So the floor
+    # starts at the maximum and decays: the loop is forced to run while it learns to be worth
+    # running, and only then is skipping allowed.
+    act_min_final: int = 1
     act_poll_temp: float = 1.0
     act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
@@ -480,6 +487,8 @@ class InnerLoopedNet(nn.Module):
                                              float(cfg.inner_gate_init)))
         self.act = bool(getattr(cfg, "inner_act", False))
         self.act_min = int(getattr(cfg, "inner_act_min", 1))
+        self.act_min_final = int(getattr(cfg, "act_min_final", self.act_min))
+        self.act_min_now = self.act_min
         self.last_act = None
         # The scalar stop counter is an ALTERNATIVE to the free halting head, not an addition:
         # it rides with the loop as a value that starts at 0 and halts at 1. Its state must be
@@ -583,25 +592,32 @@ class InnerLoopedNet(nn.Module):
                 delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
             if self.stop_scalar and not self.act:
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
-                # one counter per window, or one per position. Weighted mode makes the
-                # window's state a softmax-weighted mean, so hard-working positions decide.
-                if self.stop_weighted or self.stop_argmax:
-                    logits = self.poll_head(out) / max(self.poll_temp, 1e-3)
-                    soft = torch.softmax(logits, dim=1)
-                    if self.stop_argmax:
-                        # straight-through: hard one-hot forward, soft gradient backward
-                        hot = torch.zeros_like(soft)
-                        hot.scatter_(1, soft.argmax(dim=1, keepdim=True), 1.0)
-                        w = hot + soft - soft.detach()
-                    else:
-                        w = soft
-                    src = (w * out).sum(dim=1, keepdim=True)
-                    self.last_stop_weights = soft.detach()
-                elif self.stop_global:
-                    src = out.mean(dim=1, keepdim=True)
+                if r < self.act_min_now:
+                    # forced passes: no increment, so the counter cannot reach 1 yet. Zero, not
+                    # one - saturating here would force a halt at the FIRST pass, which is the
+                    # opposite of a floor.
+                    inc = torch.zeros_like(stop)
                 else:
-                    src = out
-                inc = torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
+                    # one counter per window, or one per position. Weighted/argmax modes
+                    # reduce the window's state with a learned vote, so the positions still
+                    # working decide when to stop rather than the converged easy ones.
+                    if self.stop_weighted or self.stop_argmax:
+                        logits = self.poll_head(out) / max(self.poll_temp, 1e-3)
+                        soft = torch.softmax(logits, dim=1)
+                        if self.stop_argmax:
+                            # straight-through: hard one-hot forward, soft gradient backward
+                            hot = torch.zeros_like(soft)
+                            hot.scatter_(1, soft.argmax(dim=1, keepdim=True), 1.0)
+                            w = hot + soft - soft.detach()
+                        else:
+                            w = soft
+                        src = (w * out).sum(dim=1, keepdim=True)
+                        self.last_stop_weights = soft.detach()
+                    elif self.stop_global:
+                        src = out.mean(dim=1, keepdim=True)
+                    else:
+                        src = out
+                    inc = torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
                 new_stop = (stop + inc).clamp(max=1.0)
                 just = ((new_stop >= 1.0) & (done < 0.5)).to(m.dtype)
                 acc_s = acc_s + just * m
@@ -630,7 +646,7 @@ class InnerLoopedNet(nn.Module):
                     halt_in = out
                 p_halt = torch.sigmoid(
                     self.halt_head(halt_in).squeeze(-1).unsqueeze(-1) + self.halt_bias[r])
-                if r < self.act_min:
+                if r < self.act_min_now:
                     p_halt = torch.zeros_like(p_halt)
                 if r == n_passes - 1:
                     p_halt = torch.ones_like(p_halt)
