@@ -43,7 +43,8 @@ prompt space = 90,000
 Both arms of the comparison train on this corpus:
 - the 32.8M baseline (`runs/v7-lookback/small`: `MixedCorpus weights: synth=1.000`, 2,400
   steps × 32,768 B/step = **78.6 MB**) already sees **94.5 %** of any probe prompt ~2.9 times;
-- the proposed 156.6M run at 4,000 steps × 131,072 B/step = **524 MB** sees every probe prompt
+- the proposed 156.6M run, if it uses the f7 shape (the only 156.6M shape in the repo),
+  4,000 steps × 131,072 B/step = **524 MB**, and sees every probe prompt
   **~19 times**.
 
 A 156.6M model that memorises even ~10 % of the prompts it has seen 19 times scores
@@ -76,15 +77,24 @@ The only 156.6M configurations in the repo are `runs/v5-arms/f7-orth-wnorm` and
 | bytes seen | 78.6 MB | 131 MB (small shape) or 524 MB (f7 shape) |
 | bytes/param | 2.40 | 0.84 (small shape) or 3.35 (f7 shape) |
 | lr | 3e-4 | 2e-4 (f7); unspecified |
-| warmup frac / decay frac | 0.05 / 0.2 | 0.1 / 0.2 (f7); unspecified |
+| warmup frac / decay frac | 0.05 / 0.2 | 0.1 / 0.0 (f7 600-step arm); 0.1 / 0.2 (`v5-long-orth`); unspecified for Move 2 |
 | corpus | synth only, 2 GB | mixed corpus in the f7 config; direct-only must be re-specified |
 
 The *loop's serial depth* — the mechanism Move 2 is supposed to test — changes from 12 passes
 to 4, and the inner stack from 4 layers to 12: a scale-up is not the only change, it is one of
-a dozen. AGENTS.md's own rule ("match the regime … compare at matched steps only") is
-violated on steps, bytes/step, LR, warmup and data budget simultaneously. The plan must add a
-**32.8M arm at identical steps / bytes-per-step / schedule / data / lookback**, otherwise the
-result is attributable to nothing in particular.
+a dozen. AGENTS.md's own rule ("match the regime … compare at matched steps only") is violated
+on steps, bytes/step, LR, warmup and data budget simultaneously. The plan must add a **32.8M
+arm at identical steps / bytes-per-step / schedule / data / lookback**, otherwise the result is
+attributable to nothing in particular.
+
+Worse, **the 3.1 % comparator is itself an uncontrolled A/B.**
+`versions/v7-lookback/README.md` describes its baseline as `v6-scalar-stop/direct` with "one
+difference: byte lookback", but `runs/v6-scalar-stop/direct/config.json` has
+`inner_stop_scalar=true`, `inner_stop_global=true`, `inner_stop_argmax=true` and the log shows
+`passes=2.00` at the end of training, while `versions/v7-lookback/run.sh` passes
+`--inner-loops 12` and **no** stop flags (fixed R=12). So the "lookback effect" that produced
+3.1 % is lookback **plus** removing the stop counter and running 6× the passes — the plan's
+reference number is not a clean measurement of the thing it cites.
 
 ### B3. The decision rule is statistically unreadable at n=160
 `probe_cot_pair.py` defaults to n=40 per depth × depths 2,4,6,8 = **160 trials**. (Also note
@@ -116,7 +126,8 @@ The decision rule's two branches are both wrong at material rates:
 **Fix:** pre-register the test before the run — pooled held-out accuracy, n ≥ 800 problems
 (200/depth), success = 95 % CI of the 156.6M − 32.8M difference excludes 0 and the lower bound
 exceeds a stated practical threshold; report the CI, not the point estimate. At n=800 and 3.1 %
-control: a 2× effect is detectable with ~83 % power; at n=500, ~70 %. Report per-depth numbers
+control: a 2× effect is detectable with ~84 % power (normal approximation; exact 80 % needs 717/arm);
+  at n=500, ~65 %. Report per-depth numbers
 as secondary only (per-depth CIs at n=40 are enormous).
 
 ### B4. The run's configuration does not exist in the repo, and "fixed R" is undefined
@@ -169,8 +180,9 @@ variance. Specify n ≥ 1,800 and a held-out R², or drop the instrument.
   at the end of this step` and `done in 596.9 min`. No crash.
 - `runs/v6-scalar-stop/big` (156.6M, R=8): stopped after **28 steps / 9.0 min** because its own
   diagnostic alarmed (`passes=n1:5.54…`, stage-1 p 69 % at the cut). Deliberate abandonment.
-- Kernel journal since 2026-11-30: **no oom-kill, no NVRM error during either run** (the only
-  NVRM line is Nov 30 06:26, before both). So the failure mode to fear is *preemption*, not
+- Kernel journal since 2026-11-30: **no oom-kill anywhere, and no NVRM error during either run**
+  (the only NVRM line is Nov 30 06:26, which falls between the two: after the 9-min v6 arm,
+  before the 10 h long run). So the failure mode to fear is *preemption*, not
   memory: a 156.6M run is expensive enough that it gets stopped for the next experiment.
 
 This is also a scheduling problem: the plan says Move 2 runs "in the background while Move 1 is
@@ -183,7 +195,7 @@ stop condition, not a background `nohup`.
 ### M5. Endpoint-only measurement cannot distinguish "not reachable" from "not yet"
 The plan measures accuracy at the end of 4,000 steps only. The baseline model itself is still
 improving at 2,400 steps (bpb 0.5343 on the last eval), and the 156.6M f7 arm improves from
-bpb 2.05 at step 400 to 1.87 at step 599. A single endpoint on an undertrained model is the
+eval bpb 1.96 at step 399 → 1.87 at step 599. A single endpoint on an undertrained model is the
 "read the curve off one point" error AGENTS.md documents. **Fix:** probe every checkpoint
 (e.g. 1k/2k/3k/4k, ckpt_every 1,000) and report the trajectory; the *slope* is more
 informative than the endpoint.
