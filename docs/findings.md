@@ -1307,3 +1307,112 @@ kernels are **2.4× faster** (1.48 → 3.50 Ktok/s). The E2B number is therefore
 an unknown factor and the "6 days at 0.5 B/param" budget must be re-measured, not quoted.
 This is the second time a throughput figure for this box was wrong in the pessimistic
 direction; the lesson is the same as AGENTS.md states — measure, then claim.
+
+## 13. The looped inner net: why it idles, and what the loop was never given
+
+Six versions (v1–v6) measured the same curve: a looped inner net is load-bearing while the
+outer stack is immature and is compiled away within a few hundred steps. Ten stopping rules
+did not change that. This section records what the last two sessions found when the question
+moved from *how to stop the loop* to *what the loop was reading*. Every number is from this
+box; the instruments are named.
+
+### Depth in tokens works where depth in weights does not
+
+`probe_cot_pair.py`, one checkpoint (`runs/v6-scalar-stop/ramp/ckpt_0002400.pt`, 32.8M, both
+formats in training), one prefix from the `answer_pair` generator, two operators. Exact match
+over 100 problems, 25 each at depths 2, 4, 6, 8:
+
+| form | depth 2 | 4 | 6 | 8 | overall |
+| --- | --- | --- | --- | --- | --- |
+| direct `⇛ 447` | 0% | 4% | 0% | 0% | **1%** |
+| chain `⇝ 13→27→…→447` | 96% | 92% | 100% | 92% | **95%** |
+
+Trained on direct answers **only** — no worked chain anywhere in the corpus, 2,400 steps,
+LM bpb 0.520 — exact match is **0% at every depth**, depth 2 included. The model emits
+well-formed three-digit numbers that are wrong: `want 181 got '973'`, `want 934 got '236'`.
+
+Error taxonomy on that checkpoint (`probe_direct_errors.py`, n=60 per depth): at depth 2,
+2 right, 0 echoes of the seed, 0 one-step-instead-of-two, 0 off-by-one, 12 within ±9, 46
+"other". The errors have no structure. The model has learned the marginal statistics of
+answers — first digit 1 or 9 in 23 of 40, against ~8 uniform — and not the mapping.
+
+A caveat on depth 1: the generator samples `k` from 2 to 10, so `n 01` is out of distribution
+for both forms — the chain collapses to 2% there. Depth 2 is the in-distribution baseline.
+
+### The objective already asks for correctness
+
+The first attempt to explain the above said the answer was 7.6% of the loss and the model
+had learned the format instead. That was a measurement bug — the mask was indexed by character
+while `⇛` is three bytes. Byte-accurate, on the direct-only checkpoint:
+
+| | measured |
+| --- | --- |
+| answer digits | 180 of 2177 bytes (8.3%) |
+| bpb on the answer digits | **2.223** (uniform over digits = 3.32) |
+| bpb everywhere else | 0.616 |
+| share of total loss from the answer digits | **24.6%** |
+
+The answer carries 3.6× the per-byte loss of the rest and a quarter of the total. The model
+wants to be right and cannot. That is a circuit-finding problem, not an incentive problem,
+and it is why upweighting the answer and RLVR-from-zero are the wrong levers: at 0% accuracy
+every sample in every group earns reward 0 and the advantage is 0.
+
+### The chunk state does not carry the bytes
+
+`probe_loop_reads.py`: for each short direct-form sequence, trace the seed's byte position
+through both chunkings to the loop's chunk index, then fit a ridge probe on the loop's
+*input* state at that chunk to recover the seed value. 400 sequences, 80/20 split.
+
+| where the probe reads | seed R² |
+| --- | --- |
+| byte embedding, first seed digit (sanity check) | **0.984** |
+| loop chunk input, linear | **0.025** |
+| loop chunk input, MLP | **0.001** |
+| loop input at the rule → rule id | 11% (chance 10%) |
+| loop *output* at the answer → answer | R² −0.034 |
+
+**The seed never reaches the loop.** Not linearly, not nonlinearly. The method works (0.984
+where it should), so the chunk state genuinely lacks the operand.
+
+Why: `chunk_fast` makes a chunk's state the encoder's hidden *at the boundary byte*; the
+encoder is causal, so the state has seen the bytes behind the boundary and nothing ahead. The
+byte head is fed by stage 0's byte-level residual path, which sees raw bytes, so next-byte
+prediction never needed the chunked path to carry digit identity — only format and long-range
+structure. The chunk learned exactly the semantic compression it was asked for. That is the
+same mechanism that makes entity chunking work: entities *want* surface form abstracted away,
+arithmetic *needs* it, and the loop is on the wrong side of that line.
+
+This explains every earlier finding at once. The loop is load-bearing early (the byte path is
+weak, the chunk path carries structure) and idles later. The chain works because each step is
+written in bytes and read back through the byte path. Direct fails at depth 2 because the
+answer needs a seed that is not in the chunk state. The pass curve is flat because more passes
+on a state without the operand cannot compute anything.
+
+### Reconstruction does not fix it
+
+Four attempts to make the chunk carry its bytes with an auxiliary loss, each killed by a
+measurement (`versions/v7-recon/`):
+
+| variant | outcome | killed by |
+| --- | --- | --- |
+| forward: chunk start → bytes after it | recon 3.4 nats, above the 2.894 byte-marginal floor | causally impossible |
+| backward, all bytes → next boundary | recon 0.86 but router collapsed to one chunk | format + collapse satisfies it |
+| backward, digits only | recon 2.31 = digit floor; router collapsed | the same cheat |
+| digits only, anchor 1.0, recon 0.2 | router healthy (keep 0.23/0.22, n1=111); **seed R² 0.000** at step 1,000 | the probe |
+
+The clean run held the router and the loss sat at the digit floor: the boundary state was not
+made to carry the digits. The target is too demanding — decode the digit `k` bytes back for
+every `k` up to the span — for a 0.2-weight auxiliary loss to impose against an LM loss that
+has no reason to want it. And the router's boundary is a hard threshold, so reconstruction
+cannot shape *where* chunks go; it can only perturb the encoder, and the perturbation
+collapses the router unless the anchor holds it.
+
+**Reconstruction is the wrong tool for this bottleneck.** Recorded so it is not proposed again.
+
+### What follows
+
+The loop reads only what the chunk *means*. It needs what the chunk *says*. The untested fix
+is architectural: a **byte lookback** — a learned summary of the W bytes before each boundary,
+handed to the loop alongside the chunk state — so the loop has both. Then re-probe for the
+seed, and only then re-measure the pass curve: only once the loop can read does a flat curve
+mean anything about the loop.
