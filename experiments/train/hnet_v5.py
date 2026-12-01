@@ -162,6 +162,14 @@ class HNetV5Config:
     # state started as pad(z) ("input"), which made the output passthrough-dominated: the
     # blocks wrote small corrections the decoder could ignore, and the loop's parameters
     # took 0.1-0.2% of stage-0's gradient from step 5,000 on.
+    # v5: adaptive computation time. Each position decides when to stop looping, inside
+    # [inner_act_min, inner_loops]. With a fixed R the gradient is dominated by the easy
+    # majority of tokens, so the cheapest global solution is one pass that suffices for
+    # everything and the loop goes idle. A per-position halt with a cost per pass makes the
+    # marginal pass valuable exactly where it helps.
+    inner_act: bool = False
+    inner_act_min: int = 1
+    act_ponder_weight: float = 0.01
     inner_latent_init: str = "input"        # "input" | "zero"
     inner_input_each_pass: bool = False     # project the input into every pass's read
     inner_orthogonal_write: bool = False
@@ -439,6 +447,14 @@ class InnerLoopedNet(nn.Module):
         self.write_norm = bool(getattr(cfg, "inner_write_norm", False))
         self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d),
                                              float(cfg.inner_gate_init)))
+        self.act = bool(getattr(cfg, "inner_act", False))
+        self.act_min = int(getattr(cfg, "inner_act_min", 1))
+        if self.act:
+            self.halt_head = nn.Linear(self.d, 1)
+            nn.init.zeros_(self.halt_head.weight)
+            nn.init.zeros_(self.halt_head.bias)
+            self.halt_bias = nn.Parameter(torch.zeros(cfg.inner_loops))
+            self.last_act = None
         self.out_norm = nn.RMSNorm(self.d)
         if cfg.center_inner:
             self.register_buffer("out_center", torch.zeros(self.d))
@@ -461,7 +477,13 @@ class InnerLoopedNet(nn.Module):
         sharing = self.kv_sharing and any(self.is_attn)
         local_w = self.local_window
         captured = None
-        for r in range(self.gate.shape[0]):
+        n_passes = self.gate.shape[0]
+        if self.act:
+            remaining = torch.ones(m.shape[0], m.shape[1], 1, device=m.device, dtype=m.dtype)
+            cum = torch.zeros_like(remaining)
+            acc = torch.zeros_like(m)
+            passes_used = torch.zeros_like(remaining)
+        for r in range(n_passes):
             h_in = self.loop_norm(m) + self.loop_pos[r]
             if x_read is not None:
                 h_in = h_in + x_read
@@ -488,7 +510,23 @@ class InnerLoopedNet(nn.Module):
                 delta = delta - (delta * hh).sum(-1, keepdim=True) * hh
             if self.write_norm:
                 delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
-            m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
+            if self.act:
+                p_halt = torch.sigmoid(
+                    self.halt_head(out).squeeze(-1).unsqueeze(-1) + self.halt_bias[r])
+                if r < self.act_min:
+                    p_halt = torch.zeros_like(p_halt)
+                if r == n_passes - 1:
+                    p_halt = torch.ones_like(p_halt)
+                halt_now = p_halt * remaining
+                m_next = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
+                acc = acc + halt_now * m_next
+                cum = cum + halt_now
+                remaining = (1.0 - cum).clamp_min(0.0)
+                passes_used = passes_used + remaining.detach()
+                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta * \
+                    (remaining > 1e-3).to(m.dtype)
+            else:
+                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
         if self.out_center is not None:
             if self.training:
                 with torch.no_grad():
@@ -497,6 +535,14 @@ class InnerLoopedNet(nn.Module):
             m = m - self.out_center.to(m.dtype)
         for blk in self.post_blocks:
             m = blk(m)
+        if self.act:
+            # differentiable: the trainer adds ponder_weight * this to the loss, so using an
+            # extra pass costs something and is only worth it where it buys accuracy
+            self.last_ponder = passes_used.mean()
+            with torch.no_grad():
+                self.last_act = (float(passes_used.mean()),
+                                 float((cum < 1 - 1e-3).float().mean()))
+            return self.out_norm(acc)[..., : self.d_parent]
         return self.out_norm(m)[..., : self.d_parent]
 
 

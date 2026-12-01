@@ -66,6 +66,8 @@ def build_config(args) -> HNetV5Config:
                            router_tie_middle=args.router_tie,
                            router_tie_outer=args.router_tie_outer,
                            inner_gate_init=args.inner_gate_init,
+                           inner_act=args.inner_act, inner_act_min=args.inner_act_min,
+                           act_ponder_weight=args.act_ponder_weight,
                            inner_pre_blocks=args.inner_pre_blocks,
                            inner_post_blocks=args.inner_post_blocks,
                            inner_frame_pattern=args.inner_frame_pattern,
@@ -96,6 +98,8 @@ def build_config(args) -> HNetV5Config:
                       residual_fp32=args.residual_fp32,
                       router_tie_middle=args.router_tie,
                       inner_gate_init=args.inner_gate_init,
+                      inner_act=args.inner_act, inner_act_min=args.inner_act_min,
+                      act_ponder_weight=args.act_ponder_weight,
                       inner_pre_blocks=args.inner_pre_blocks,
                       inner_post_blocks=args.inner_post_blocks,
                       inner_frame_pattern=args.inner_frame_pattern,
@@ -468,6 +472,12 @@ def main():
     ap.add_argument("--no-residual-fp32", dest="residual_fp32", action="store_false",
                     help="run the residual stream in bf16 instead of the reference fp32")
 
+    ap.add_argument("--inner-act", action="store_true",
+                    help="v5: adaptive computation time - each position halts itself inside "
+                         "[--inner-act-min, --inner-loops]")
+    ap.add_argument("--inner-act-min", type=int, default=1)
+    ap.add_argument("--act-ponder-weight", type=float, default=0.01,
+                    help="cost per loop pass used, added to the loss")
     ap.add_argument("--inner-latent-init", choices=["input", "zero"], default="input",
                     help="v2: 'zero' starts the loop's state empty so the blocks must build "
                          "the representation instead of inheriting the input")
@@ -648,7 +658,7 @@ def main():
             g["lr"] = lr * g.get("_mult", 1.0)
 
         opt.zero_grad(set_to_none=True)
-        acc = acc_aux = acc_gnorm = acc_anchor = 0.0
+        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = 0.0
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
@@ -660,6 +670,13 @@ def main():
                                             chunk_rate_weight=args.chunk_rate_weight,
                                             chunk_rate_stages=chunk_rate_stages)
             total = loss + al
+            if args.inner_act:
+                # v5: charge for the loop passes actually used. Without this the halting
+                # head learns to never halt, and with it too strong the loop is starved;
+                # it is the one knob that decides how much computation the model buys.
+                ponder = model.stage0.child.child.last_ponder
+                total = total + args.act_ponder_weight * ponder
+                acc_ponder += float(ponder.detach()) / args.grad_accum
             (total / args.grad_accum).backward()
             acc += loss.item() / args.grad_accum
             acc_aux += float(al) / args.grad_accum
@@ -679,6 +696,7 @@ def main():
                    "grad_norm": acc_gnorm / args.grad_accum,
                    "keep0": round(km[0], 3), "keep1": round(km[1], 3),
                    "inner_tokens": round(n1, 1),
+                   "act_passes": round(acc_ponder, 3) if args.inner_act else None,
                    "bytes_per_s": round(bytes_per_step * args.log_every / dt),
                    "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
                    if use_amp else 0.0,
@@ -688,7 +706,8 @@ def main():
             log_f.flush()
             print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
                   f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} n1={n1:.0f} "
-                  f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
+                  + (f"passes={acc_ponder:.2f} " if args.inner_act else "")
+                  + f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
                   flush=True)
             pass
 
