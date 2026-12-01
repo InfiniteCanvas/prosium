@@ -171,6 +171,22 @@ with a format that existed only in an earlier probe, and it capped generation at
 the last number was truncated. `probe_cot_pair.py` uses the corpus's real format and prints
 raw generations before any accuracy number.
 
+## Stripping the token escape hatch did not save it
+
+The last hypothesis: the loop compiled away because the model could always write the
+computation into tokens instead. So the corpus was regenerated with **no worked chains at
+all** — every recurrence emits only the bare answer, and the `chain` and `notation` kinds emit
+the direct form — leaving the loop as the only serial resource.
+
+Result: the pass curve is flat by step 199 anyway. `n1 = 0.649` against `n12 = 0.641`, eight
+thousandths of a nat across eleven extra passes.
+
+The test is confounded and the confound is worth stating: the outer stack is fourteen layers
+deep on its own. A depth-8 recurrence can be composed inside a single forward pass through
+those layers, so the loop was never the only serial resource. Isolating it would need a task
+whose depth exceeds the outer stack, or a deliberately shallow outer stack — neither of which
+was run.
+
 ## Success and failure
 
 - **Success:** `passes` settles above the minimum with a spread across windows, the pass curve

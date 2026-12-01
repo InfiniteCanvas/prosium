@@ -501,6 +501,9 @@ def main():
                          "loss falls 5.5 -> 0.3 during training, so the same price becomes "
                          "relatively more expensive and the halting head flips regime. "
                          "Prefer --act-ponder-lambda.")
+    ap.add_argument("--synth-force-direct", action="store_true",
+                    help="strip the token escape hatch: only bare answers, no worked "
+                         "chains, so the inner loop is the only serial resource")
     ap.add_argument("--inner-stop-correctness", action="store_true",
                     help="halt on predicted correctness: trained on whether the window is "
                          "answered right, predicted from the state at deployment")
@@ -595,6 +598,9 @@ def main():
                     help="tiny model + 20 MB corpora + probes every few steps (CPU check only)")
     ap.add_argument("--allow-small-corpus", action="store_true")
     args = ap.parse_args()
+    if args.synth_force_direct:
+        import synth_math as _sm
+        _sm.FORCE_DIRECT = True
     chunk_rate_stages = tuple(int(x) for x in str(args.chunk_rate_stages).split(",")
                               if str(x).strip() != "")
     if args.smoke:

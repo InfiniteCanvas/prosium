@@ -85,6 +85,12 @@ def pow_str(p: Fraction, var: str = "x") -> str:
 # --------------------------------------------------------------------------- generators
 
 
+# Strip the token escape hatch: emit only the bare-answer form of every recurrence, and
+# drop the kinds that write intermediate steps. With no worked chain anywhere in the
+# data, the inner loop is the only serial resource the model has for composing one.
+FORCE_DIRECT = False
+
+
 class SynthMathGenerator:
     """One document at a time, from a weighted mixture of mathematical kinds."""
 
@@ -340,11 +346,13 @@ class SynthMathGenerator:
             x = self._apply(name, x, self.mod)
             parts.append(x)
         prefix = f"series {name} seed {parts[0]:03d} n {k:02d}"
-        if rng.random() < 0.5:
+        if rng.random() < 0.5 or FORCE_DIRECT:
             return prefix + f" ⇛ {parts[-1]}\n"
         return prefix + " ⇝ " + "→".join(str(v) for v in parts) + "\n"
 
     def _chain(self, rng: random.Random) -> str:
+        if FORCE_DIRECT:
+            return self._answer_pair(rng)
         name, _ = self.RULES[rng.randrange(len(self.RULES))]
         k = rng.randint(2, 12)
         x = rng.randrange(self.mod)
