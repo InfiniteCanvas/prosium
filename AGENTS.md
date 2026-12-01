@@ -497,6 +497,14 @@ by reasoning. The checks are now mandatory.
 Also: a measurement difference of a few percent in R² is not a result. Report the control and
 the sample count alongside it, or do not report it.
 
+- **Every number in a planning document names the file it came from; every verdict names the
+  instrument and its sample size.** Four adversarial audits of one plan found it misquoting its
+  own project in six places and resting a "closed" verdict on an instrument the same document
+  declared invalid. Details in `docs/audit-summary.md`.
+- **Archive probe outputs.** For most of this project the measurements existed only in markdown
+  and commit messages, so an auditor could not reproduce them. Write probe output to
+  `runs/<name>/probe_*.json`, not just into a report.
+
 ## Process checks: `pgrep -f` matches itself
 
 `pgrep -f "<pattern>"` matches the shell running the `pgrep` command when the pattern

@@ -1,5 +1,8 @@
 # Next move
 
+**STATUS: SUPERSEDED — four adversarial audits found blocking defects. See `audit-summary.md`
+for the consolidated findings and the corrected next move.**
+
 **Date:** 2026-12-01. Written after v7-lookback closed. Every claim below cites a measurement
 from `docs/findings.md` §13 or a version folder.
 
