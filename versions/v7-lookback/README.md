@@ -94,6 +94,32 @@ teaches the loop to use it — the same reason the pass curve stays flat. The re
 is not "the loop cannot read" but "the loop cannot route": a single chunk's lookback carries
 information, and the answer is produced many chunks later.
 
+## The routing test: all-attention does not help
+
+Two things were wrong with the routing A/B as proposed, and one was mine.
+
+**The window was never active.** `loop_local_window` is only applied when `loop_kv_sharing` is
+on, and it is off in every run. The loop's attention was already unwindowed, so "unwindow the
+loop" was a no-op — caught by reading the config rather than launching it.
+
+**The probe was underdetermined.** 480 features against 320 training samples (p > n), which is
+why the same GGGA checkpoint measured +0.049 at one step and +0.017 at another. Re-measured at
+n=2000:
+
+| model | seed R² at the answer position |
+| --- | --- |
+| baseline, chunk state only | −0.004 |
+| lookback W=32, loop GGGA | **+0.014** |
+| lookback W=32, loop **all-attention** | −0.487 (ill-conditioned) |
+
+The all-attention arm's large negative R² is the probe breaking down on collinear features, not
+a property of the model; the honest reading is that none of the three carries the seed in a
+linearly recoverable form. The lookback's real contribution is ~1% of variance, not the 5% the
+under-powered run suggested.
+
+So: making every loop block able to move information across chunks does not put the seed where
+the answer is produced. Routing is not the missing piece either.
+
 ## Three instruments, in order
 
 1. **`probe_loop_reads.py`** — seed R² at the loop input. Baseline 0.025. *This must rise
