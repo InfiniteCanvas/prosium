@@ -844,6 +844,7 @@ class Stage(nn.Module):
         self._last_ios = (p, b)
         residual = self.residual_of(h)      # fp32 stream, zero-init at the start, or None
         z, idx, _ = chunk_fast(h, b)
+        self._last_idx = idx                     # byte -> chunk map, for diagnostics only
         out = self.child(z)                      # back at d_stage after the child truncates
         d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
         y = d if residual is None else d + residual

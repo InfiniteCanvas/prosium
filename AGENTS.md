@@ -184,6 +184,33 @@ large to be a compute accounting artifact. And the direct arm may be recoverable
 aimed at it specifically; it was never trained on, because the loss does not distinguish the
 two forms.
 
+**An eighth finding, and it is upstream of the loop: the chunk state does not carry the
+bytes. The loop never received the operands.** A linear probe on the loop's *input* at the
+seed's chunk, trained to recover the seed value: R² 0.025. A nonlinear MLP probe: R² 0.001.
+The rule at the rule position: 11% against 10% chance. The sanity check that makes this
+believable: the same probe reads the seed at R² 0.984 from the *byte embedding*, so the method
+works and the chunk state genuinely lacks the information.
+
+Why: the byte head is fed by stage 0's byte-level residual path, which sees raw bytes. Next-
+byte prediction is served by that path. The chunked path — stage 1, the loop, the dechunk —
+only has to contribute whatever the byte path cannot do alone, and for `seed 013 n 04 ⇛` that
+is format and long-range structure, never digit identity. The digits are already available to
+the head a shorter way round. So nothing ever pressured the chunk bottleneck to preserve byte
+identity, and it learned exactly the semantic compression it was asked for.
+
+This explains every earlier finding at once. The loop is load-bearing early (the byte path is
+weak, the chunk path carries structure) and idles later (the byte path handles everything
+local). The chain works because each step is written in bytes and read back through the byte
+path — the computation is scaffolded across tokens, each one locally readable. Direct fails at
+depth 2 because the answer needs a seed that is not in the chunk state, and the byte path
+cannot do thirteen blocks of arithmetic on digits it sees once. And the pass curve is flat
+because more passes on a state without the operand cannot compute anything.
+
+It also names the tension at the heart of the project. Entity chunking *wants* to abstract
+away surface form — that is what makes a name one token. Arithmetic *needs* surface form. The
+router is doing the right thing for entities and the wrong thing for numbers, and both are
+the same mechanism.
+
 **What this means for the next architecture proposal.** Buying serial depth in weights at
 58–157M has now failed nine ways: fixed R at two depths, an empty latent state, three router
 and gate fixes, ACT with a free halting head, ACT with price conditioning, a scalar counter
@@ -191,10 +218,13 @@ with four different poolings, a ramped floor, convergence-trained halting, and
 correctness-gated halting. Every one reproduces the same pass curve: load-bearing early, flat
 within a few hundred steps, then either idling or running to maximum while changing nothing.
 
-Depth in tokens is measured and works — 95% against 1%. **Do not build another loop variant.**
-If you want the model to reason, build the RLVR stage: the synthetic maths gives a verifier,
-and 95% chain accuracy means there is a real behaviour to reinforce. Train it to emit the chain
-and reward the verified final answer.
+Depth in tokens is measured and works — 95% against 1%. **Do not build another loop
+variant** — ten failed, and the eighth finding says why: they were all reasoning over a state
+that did not contain the question. Fix the bottleneck before the loop. The first experiment is
+a byte-reconstruction auxiliary loss on the stage-1 chunk state, so the chunk is forced to
+retain every byte in its span; then re-probe for the seed, and only then re-measure the pass
+curve. If the seed becomes readable and the loop still cannot compute, *that* is a loop result.
+Until then every loop measurement is confounded by a reading failure one stage upstream.
 
 The one loop experiment still worth running is the opposite of everything above: strip the
 token escape hatch. On a task where the model may only emit the final answer and the data
