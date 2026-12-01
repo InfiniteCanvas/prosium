@@ -37,6 +37,7 @@ No donor, no tokenizer, no frozen weights: the whole stack trains jointly.
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass
 
 import torch
@@ -169,7 +170,20 @@ class HNetV5Config:
     # marginal pass valuable exactly where it helps.
     inner_act: bool = False
     inner_act_min: int = 1
-    act_ponder_weight: float = 0.01
+    # Budget conditioning: the price is an INPUT to the halting head, sampled per batch from
+    # [act_price_min, act_price_max] during training. That makes the head learn a family of
+    # policies - one per price - instead of a single policy calibrated to a number that has
+    # no meaning at deploy time. At inference the price is set explicitly, which is the dial.
+    inner_act_cond: bool = False
+    act_price_min: float = 0.002
+    act_price_max: float = 0.05
+    # Scalar stop counter, from the user: the stop parameter rides WITH the loop as a scalar
+    # that enters at the loop input as 0 and is done at 1. Per pass a small head emits an
+    # increment; the position halts when the running total reaches 1. Unlike a free halting
+    # logit this cannot collapse to "always stop at the minimum" for free - stopping early
+    # requires emitting large increments every pass, which is itself a visible choice.
+    inner_stop_scalar: bool = False
+    act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
     inner_input_each_pass: bool = False     # project the input into every pass's read
     inner_orthogonal_write: bool = False
@@ -449,12 +463,37 @@ class InnerLoopedNet(nn.Module):
                                              float(cfg.inner_gate_init)))
         self.act = bool(getattr(cfg, "inner_act", False))
         self.act_min = int(getattr(cfg, "inner_act_min", 1))
+        self.last_act = None
+        # The scalar stop counter is an ALTERNATIVE to the free halting head, not an addition:
+        # it rides with the loop as a value that starts at 0 and halts at 1. Its state must be
+        # set up whether or not ACT is on, since the two are selected independently.
+        self.stop_scalar = bool(getattr(cfg, "inner_stop_scalar", False))
+        if self.stop_scalar:
+            self.stop_head = nn.Linear(self.d, 1)
+            nn.init.zeros_(self.stop_head.weight)
+            self.stop_bias = nn.Parameter(torch.full((cfg.inner_loops,), -2.0))
+            self.stop_proj = nn.Linear(1, self.d)
+            nn.init.normal_(self.stop_proj.weight, std=0.02)
+            nn.init.zeros_(self.stop_proj.bias)
         if self.act:
-            self.halt_head = nn.Linear(self.d, 1)
-            nn.init.zeros_(self.halt_head.weight)
-            nn.init.zeros_(self.halt_head.bias)
+            self.act_cond = bool(getattr(cfg, "inner_act_cond", False))
+            self.price_min = float(getattr(cfg, "act_price_min", 0.002))
+            self.price_max = float(getattr(cfg, "act_price_max", 0.05))
+            self.act_price = None
+            self.act_price_override = None
+            self.last_price = None
+            if self.act_cond:
+                self.price_proj = nn.Sequential(nn.Linear(1, 16), nn.SiLU(),
+                                                nn.Linear(16, 16))
+                self.halt_head = nn.Sequential(nn.Linear(self.d + 16, 64), nn.SiLU(),
+                                               nn.Linear(64, 1))
+                nn.init.zeros_(self.halt_head[-1].weight)
+                nn.init.zeros_(self.halt_head[-1].bias)
+            else:
+                self.halt_head = nn.Linear(self.d, 1)
+                nn.init.zeros_(self.halt_head.weight)
+                nn.init.zeros_(self.halt_head.bias)
             self.halt_bias = nn.Parameter(torch.zeros(cfg.inner_loops))
-            self.last_act = None
         self.out_norm = nn.RMSNorm(self.d)
         if cfg.center_inner:
             self.register_buffer("out_center", torch.zeros(self.d))
@@ -478,6 +517,12 @@ class InnerLoopedNet(nn.Module):
         local_w = self.local_window
         captured = None
         n_passes = self.gate.shape[0]
+        if self.stop_scalar:
+            # the stop parameter enters at the loop input as exactly 0; it is done at 1
+            stop = torch.zeros(m.shape[0], m.shape[1], 1, device=m.device, dtype=m.dtype)
+            acc_s = torch.zeros_like(m)
+            done = torch.zeros_like(stop)
+            passes_s = torch.zeros_like(stop)
         if self.act:
             remaining = torch.ones(m.shape[0], m.shape[1], 1, device=m.device, dtype=m.dtype)
             cum = torch.zeros_like(remaining)
@@ -485,6 +530,8 @@ class InnerLoopedNet(nn.Module):
             passes_used = torch.zeros_like(remaining)
         for r in range(n_passes):
             h_in = self.loop_norm(m) + self.loop_pos[r]
+            if self.stop_scalar:
+                h_in = h_in + self.stop_proj(stop)       # the scalar rides into the read
             if x_read is not None:
                 h_in = h_in + x_read
             out = h_in
@@ -510,9 +557,37 @@ class InnerLoopedNet(nn.Module):
                 delta = delta - (delta * hh).sum(-1, keepdim=True) * hh
             if self.write_norm:
                 delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
-            if self.act:
+            if self.stop_scalar and not self.act:
+                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
+                inc = torch.sigmoid(self.stop_head(out) + self.stop_bias[r])
+                new_stop = (stop + inc).clamp(max=1.0)
+                just = ((new_stop >= 1.0) & (done < 0.5)).to(m.dtype)
+                acc_s = acc_s + just * m
+                done = torch.maximum(done, just)
+                # continuous, so the ponder term keeps a gradient path to stop_head. With the
+                # hard `done` mask it is a constant and the increment head never learns.
+                passes_s = passes_s + (1.0 - stop)
+                stop = new_stop
+            elif self.act:
+                if self.act_cond:
+                    # the price is an input, so the same weights express a family of policies
+                    if self.act_price_override is not None:
+                        price = float(self.act_price_override)
+                    elif self.act_price is not None:
+                        price = float(self.act_price)
+                    elif self.training:
+                        price = math.exp(random.uniform(math.log(self.price_min),
+                                                        math.log(self.price_max)))
+                    else:
+                        price = self.price_max
+                    self.last_price = price
+                    pv = torch.tensor([[[price]]], device=out.device, dtype=out.dtype)
+                    emb = self.price_proj(pv).expand(out.shape[0], out.shape[1], -1)
+                    halt_in = torch.cat([out, emb], dim=-1)
+                else:
+                    halt_in = out
                 p_halt = torch.sigmoid(
-                    self.halt_head(out).squeeze(-1).unsqueeze(-1) + self.halt_bias[r])
+                    self.halt_head(halt_in).squeeze(-1).unsqueeze(-1) + self.halt_bias[r])
                 if r < self.act_min:
                     p_halt = torch.zeros_like(p_halt)
                 if r == n_passes - 1:
@@ -539,6 +614,19 @@ class InnerLoopedNet(nn.Module):
             m = m - self.out_center.to(m.dtype)
         for blk in self.post_blocks:
             m = blk(m)
+        if self.stop_scalar and not self.act:
+            acc_s = acc_s + (1.0 - done) * m
+            self.last_ponder = passes_s.mean()
+            with torch.no_grad():
+                self.last_act = {
+                    "mean": float(passes_s.mean()), "std": float(passes_s.std()),
+                    "p10": float(passes_s.quantile(0.1)),
+                    "p50": float(passes_s.quantile(0.5)),
+                    "p90": float(passes_s.quantile(0.9)),
+                    "frac_at_min": float((passes_s <= self.act_min + 1e-3).float().mean()),
+                    "frac_at_max": float((passes_s >= n_passes - 1e-3).float().mean()),
+                }
+            return self.out_norm(acc_s)[..., : self.d_parent]
         if self.act:
             # differentiable: the trainer adds ponder_weight * this to the loss, so using an
             # extra pass costs something and is only worth it where it buys accuracy

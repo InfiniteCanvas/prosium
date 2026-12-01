@@ -67,6 +67,8 @@ def build_config(args) -> HNetV5Config:
                            router_tie_outer=args.router_tie_outer,
                            inner_gate_init=args.inner_gate_init,
                            inner_act=args.inner_act, inner_act_min=args.inner_act_min,
+                           inner_stop_scalar=args.inner_stop_scalar,
+                           inner_act_cond=args.inner_act_cond,
                            act_ponder_weight=args.act_ponder_weight,
                            inner_pre_blocks=args.inner_pre_blocks,
                            inner_post_blocks=args.inner_post_blocks,
@@ -98,7 +100,9 @@ def build_config(args) -> HNetV5Config:
                       residual_fp32=args.residual_fp32,
                       router_tie_middle=args.router_tie,
                       inner_gate_init=args.inner_gate_init,
+                      inner_stop_scalar=args.inner_stop_scalar,
                       inner_act=args.inner_act, inner_act_min=args.inner_act_min,
+                      inner_act_cond=args.inner_act_cond,
                       act_ponder_weight=args.act_ponder_weight,
                       inner_pre_blocks=args.inner_pre_blocks,
                       inner_post_blocks=args.inner_post_blocks,
@@ -476,8 +480,24 @@ def main():
                     help="v5: adaptive computation time - each position halts itself inside "
                          "[--inner-act-min, --inner-loops]")
     ap.add_argument("--inner-act-min", type=int, default=1)
-    ap.add_argument("--act-ponder-weight", type=float, default=0.01,
-                    help="cost per loop pass used, added to the loss")
+    ap.add_argument("--act-ponder-weight", type=float, default=0.0,
+                    help="fixed price in nats per loop pass used. Scale-dependent: the LM "
+                         "loss falls 5.5 -> 0.3 during training, so the same price becomes "
+                         "relatively more expensive and the halting head flips regime. "
+                         "Prefer --act-ponder-lambda.")
+    ap.add_argument("--inner-stop-scalar", action="store_true",
+                    help="scalar stop counter that enters the loop at 0 and halts at 1, "
+                         "riding with the loop instead of a free halting head")
+    ap.add_argument("--inner-act-cond", action="store_true",
+                    help="condition the halting head on the price, sampled per batch. The "
+                         "model then learns a family of policies and the price becomes an "
+                         "inference-time dial for how much compute to spend")
+    ap.add_argument("--act-price-min", type=float, default=0.002)
+    ap.add_argument("--act-price-max", type=float, default=0.05)
+    ap.add_argument("--act-ponder-lambda", type=float, default=0.05,
+                    help="dimensionless price: using the whole loop budget may cost up to "
+                         "this fraction of the LM loss. lambda=1 means the full budget is "
+                         "allowed to cost as much as the prediction itself")
     ap.add_argument("--inner-latent-init", choices=["input", "zero"], default="input",
                     help="v2: 'zero' starts the loop's state empty so the blocks must build "
                          "the representation instead of inheriting the input")
@@ -670,12 +690,24 @@ def main():
                                             chunk_rate_weight=args.chunk_rate_weight,
                                             chunk_rate_stages=chunk_rate_stages)
             total = loss + al
-            if args.inner_act:
-                # v5: charge for the loop passes actually used. Without this the halting
-                # head learns to never halt, and with it too strong the loop is starved;
-                # it is the one knob that decides how much computation the model buys.
+            if args.inner_act or args.inner_stop_scalar:
+                # v5: charge for the loop passes actually used. Without this the halting head
+                # never halts; with a fixed nats price the charge is scale-dependent, which
+                # is why weight 0.02 and 0.1 both collapsed to one pass - by the time the LM
+                # loss is 0.3 nats, 0.02*11 = 0.22 for the extra passes dwarfs the 0.06 nats
+                # they buy. Expressing the price as a fraction of the current loss keeps the
+                # trade dimensionless and constant across training.
                 ponder = model.stage0.child.child.last_ponder
-                total = total + args.act_ponder_weight * ponder
+                if args.inner_act_cond:
+                    # charge at the price the halting head was actually conditioned on, so
+                    # the policy and the cost it was trained against agree
+                    price = float(getattr(model.stage0.child.child, "last_price",
+                                          args.act_ponder_lambda))
+                elif args.act_ponder_lambda > 0:
+                    price = args.act_ponder_lambda * float(loss.detach()) / cfg.inner_loops
+                else:
+                    price = args.act_ponder_weight
+                total = total + price * ponder
                 acc_ponder += float(ponder.detach()) / args.grad_accum
             (total / args.grad_accum).backward()
             acc += loss.item() / args.grad_accum
@@ -748,6 +780,10 @@ def main():
                 rec["inner_compute_delta"] = inner_compute_delta(model, xb)
                 rec["inner_gate_zero_delta"] = inner_gate_zero_delta(model, xb)
                 rec["inner_pass_curve"] = inner_pass_curve(model, xb)
+                if args.inner_act:
+                    with torch.no_grad():
+                        model(xb)      # one forward to fill last_act
+                    rec["act"] = dict(model.stage0.child.child.last_act)
                 gi, go, gshare = inner_grad_share(model, xb)
                 rec["inner_grad_share_pct"] = gshare
                 rec["inner_grad_norm"] = gi
