@@ -501,6 +501,11 @@ the sample count alongside it, or do not report it.
   instrument and its sample size.** Four adversarial audits of one plan found it misquoting its
   own project in six places and resting a "closed" verdict on an instrument the same document
   declared invalid. Details in `docs/audit-summary.md`.
+- **Every seed is written down in `docs/seeds.md`.** Training seed, eval-buffer seed (fixed
+  `999_999`, identical for every run so held-out numbers are comparable), gate seed (fixed
+  `1234`), and the held-out prompt split. The split only holds for curriculum runs: pre-ladder
+  runs drew seeds 0–999, so 19% of the gate's "held-out" seeds were in their training data.
+  Never call the gate a held-out instrument for a v1–v7 checkpoint.
 - **Archive probe outputs.** For most of this project the measurements existed only in markdown
   and commit messages, so an auditor could not reproduce them. Write probe output to
   `runs/<name>/probe_*.json`, not just into a report.
