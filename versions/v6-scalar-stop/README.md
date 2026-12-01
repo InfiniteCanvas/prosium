@@ -143,6 +143,34 @@ Keeping the loop running while the answer is wrong spends twelve passes to chang
 0.007 nats. The loop is not idle because it is allowed to stop — it is idle because additional
 passes no longer change the output.
 
+## Depth in tokens works where depth in weights did not
+
+The same checkpoint, the same distribution, one prefix, two operators. The `answer_pair` kind
+emits both forms in training, so the model has seen each:
+
+    series x-11  seed 606 n 02 ⇛ 544      want 584   -> WRONG (echoed a neighbour)
+    series x-11  seed 606 n 02 ⇝ 606→595→584          -> RIGHT
+    series x*2+3 seed 133 n 04 ⇛ 133      want 173   -> WRONG (echoed the seed)
+    series x*2+3 seed 133 n 04 ⇝ 133→269→541→85→173  -> RIGHT
+
+Exact-match accuracy over 100 problems (25 each at depths 2, 4, 6, 8):
+
+| depth | 2 | 4 | 6 | 8 | overall |
+| --- | --- | --- | --- | --- | --- |
+| direct | 0% | 4% | 0% | 0% | **1%** |
+| chain | 96% | 92% | 100% | 92% | **95%** |
+
+This is the comparison the whole line of work was set up to make. The model **can** execute a
+depth-8 recurrence — it does so correctly 92% of the time — but only when it spends tokens
+doing it. It cannot compose the same recurrence into a single forward pass, even though it has
+twelve inner-loop passes available to try. Depth in weights was never a capacity problem: the
+capacity is there and unusable when the computation has to happen inside one pass.
+
+The earlier run of this probe reported 0%/0% and both causes were in the probe: it prompted
+with a format that existed only in an earlier probe, and it capped generation at 30 bytes so
+the last number was truncated. `probe_cot_pair.py` uses the corpus's real format and prints
+raw generations before any accuracy number.
+
 ## Success and failure
 
 - **Success:** `passes` settles above the minimum with a spread across windows, the pass curve
