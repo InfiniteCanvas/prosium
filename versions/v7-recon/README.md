@@ -1,6 +1,6 @@
 # v7-recon — make the chunk carry its bytes, then re-measure the loop
 
-**Status: running** (2026-12-01). The A/B against `runs/v6-scalar-stop/direct`.
+**Status: negative result, closed** (2026-12-01). The A/B against `runs/v6-scalar-stop/direct`.
 
 ## The finding it tests
 
@@ -46,6 +46,52 @@ parameters on 32.8M.
 
 Fixed R deliberately. Ten adaptive-halting variants produced nothing, and the question here is
 upstream of halting: does the loop compute once it has the operands?
+
+## Result: reconstruction does not fix the bottleneck
+
+Four variants, each killed by a measurement:
+
+| variant | what happened | killed by |
+| --- | --- | --- |
+| forward: chunk start → bytes after it | recon stuck at 3.4 nats, **above** the 2.894 byte-marginal floor | causally impossible: the chunk state is the hidden at the boundary and the encoder is causal, so it cannot see ahead |
+| backward, all bytes → next boundary | recon 0.86 (below floor) but **router collapsed** to one chunk, n1=1 | a broad target is satisfied by collapse + learning the line format, which reconstructs ~70% of bytes from position alone |
+| backward, digits only | recon 2.31 = digit floor; router collapsed again | the same cheat on the digit marginal |
+| digits only + anchor 1.0, recon 0.2 | **router healthy** (keep 0.23/0.22, n1=111), recon 2.248 = floor | the probe |
+
+The clean run, step 1000, `probe_loop_reads.py`:
+
+| probe | baseline | with reconstruction |
+| --- | --- | --- |
+| loop input @ seed → seed value | R² 0.025 | **R² 0.000** |
+| loop input @ rule → rule id | 11% | 11% (chance 10%) |
+| loop output @ answer → answer | R² −0.034 | R² −0.002 |
+
+The chunk state at the loop's input does not carry the seed, and a reconstruction auxiliary
+loss could not make it. The question "does the loop work once it can read" stays open because
+the loop still cannot read.
+
+Why it failed, as far as the evidence goes. The target is both too demanding and the wrong
+shape. Decoding the digit `k` bytes behind a boundary, for every `k` up to the chunk span, asks
+the boundary state to carry the last ~40 bytes in a linearly separable arrangement, which a
+0.2-weight auxiliary loss did not impose in 1,000 steps against an LM loss that has no reason
+to want it: the LM gradient at the answer region is "predict the marginal digit", which does
+not require the seed. And the router's boundary is a hard threshold, so reconstruction cannot
+shape *where* chunks go; it can only perturb the encoder, and the perturbation collapses the
+router unless the anchor holds it.
+
+**Reconstruction is the wrong tool for this bottleneck.** Recorded so it is not proposed again.
+
+## What the evidence points at instead
+
+The loop reads only the chunk state, the *abstraction*, and never the bytes. Entity chunking
+wants surface form abstracted away; arithmetic needs it. Both are the same mechanism and the
+loop is on the wrong side of it. The architectural fix is a **byte lookback**: give each chunk
+state a learned summary of the W bytes before its boundary, as a skip from the byte path to
+the loop. The loop then has what the chunk *means* and what it *says*. For entities the
+lookback is redundant; for arithmetic it supplies the operands. No loss to fight the router,
+no target to game.
+
+Not built. It is an architecture change and the user's call.
 
 ## Three instruments, in order
 

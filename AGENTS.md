@@ -220,11 +220,18 @@ within a few hundred steps, then either idling or running to maximum while chang
 
 Depth in tokens is measured and works — 95% against 1%. **Do not build another loop
 variant** — ten failed, and the eighth finding says why: they were all reasoning over a state
-that did not contain the question. Fix the bottleneck before the loop. The first experiment is
-a byte-reconstruction auxiliary loss on the stage-1 chunk state, so the chunk is forced to
-retain every byte in its span; then re-probe for the seed, and only then re-measure the pass
-curve. If the seed becomes readable and the loop still cannot compute, *that* is a loop result.
-Until then every loop measurement is confounded by a reading failure one stage upstream.
+that did not contain the question. Fix the bottleneck before the loop. Until then every loop
+measurement is confounded by a reading failure one stage upstream.
+
+**Byte-reconstruction on the chunk state was tried and does not work** — four variants in
+`versions/v7-recon/`, the clean one with the router held healthy by a 1.0 anchor: recon at the
+digit floor, seed R² 0.000 at step 1000. Forward reconstruction is causally impossible (the
+chunk state is the hidden at a boundary and the encoder is causal). Backward reconstruction
+collapses the router unless anchored, and anchored, the target is too demanding for an
+auxiliary loss to impose against an LM loss that has no reason to want it. Do not propose it
+again. The untested alternative is architectural: a byte lookback, a learned summary of the W
+bytes before each boundary given to the loop alongside the chunk state, so the loop reads what
+the chunk *says* as well as what it *means*.
 
 The one loop experiment still worth running is the opposite of everything above: strip the
 token escape hatch. On a task where the model may only emit the final answer and the data

@@ -885,6 +885,7 @@ class HNetV5ByteLM(nn.Module):
             self.recon_pos = nn.Embedding(cfg.chunk_recon_max_offset, cfg.d_middle)
             nn.init.normal_(self.recon_pos.weight, std=0.02)
         self.last_recon = None
+        self.last_lm = None
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
         self.router_ios = []
@@ -983,12 +984,27 @@ class HNetV5ByteLM(nn.Module):
         T1 = z1.shape[1]
         ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
         start = torch.full((B, T1), T, device=idx.device, dtype=torch.long)
-        start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)
-        off = (ar - start.gather(1, c1)).clamp(0, self.cfg.chunk_recon_max_offset - 1)
-        state = z1.gather(1, c1.unsqueeze(-1).expand(-1, -1, z1.shape[-1])) + self.recon_pos(off)
+        start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)   # first byte of each chunk
+        # The chunk state is the hidden state AT a boundary and the encoder is causal, so it
+        # has seen the bytes BEHIND the boundary and cannot know the ones ahead. Predicting a
+        # byte from its own chunk's start was asking it to foresee the future; the first version
+        # sat above the byte-marginal floor for exactly that reason. So each byte is predicted
+        # from the NEXT boundary, which has seen it, at a backward offset. That is also the
+        # property the loop needs: the chunk after the answer operator must recover the seed.
+        nxt = (c1 + 1).clamp(max=T1 - 1)                 # the boundary that follows byte t
+        # Digits only. A broad target was satisfied by collapsing the router to one chunk and
+        # learning the line format, which reconstructs ~70% of bytes from position alone at
+        # recon 0.86 while n1=1. The operands are the digits; a collapsed state cannot encode
+        # hundreds of specific digit values in d_middle, a fine chunk can carry the few in its
+        # span, so this target pushes the router toward finer chunks instead of coarser.
+        valid = (c1 < (T1 - 1)) & (idx >= 0x30) & (idx <= 0x39)
+        back = (start.gather(1, nxt) - ar).clamp(0, self.cfg.chunk_recon_max_offset - 1)
+        state = z1.gather(1, nxt.unsqueeze(-1).expand(-1, -1, z1.shape[-1])) + self.recon_pos(back)
         lr = self.recon_head(state)
-        rec = F.cross_entropy(lr.view(-1, 256), idx.reshape(-1))
+        rec = F.cross_entropy(lr.view(-1, 256), idx.reshape(-1), reduction="none")
+        rec = (rec * valid.reshape(-1).float()).sum() / valid.sum().clamp(min=1)
         self.last_recon = rec.detach()
+        self.last_lm = loss.detach() if loss is not None else None
         return rec * self.cfg.chunk_recon_weight + (loss if loss is not None else 0.0)
 
     # ---- instruments ----------------------------------------------------------

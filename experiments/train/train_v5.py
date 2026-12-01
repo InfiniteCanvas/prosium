@@ -720,7 +720,7 @@ def main():
         args.samples_every = 0
     model.train()
     t0 = last = time.time()
-    acc = acc_aux = acc_gnorm = acc_anchor = 0.0
+    acc = acc_aux = acc_gnorm = acc_anchor = acc_lm = 0.0
     keeps: list[list[float]] = [[], []]
     probe_prose = b" ".join(corpus.probe_docs)[:200_000]
 
@@ -739,7 +739,7 @@ def main():
             lo = cfg.inner_loops - (cfg.inner_loops - args.act_min_final) * frac
             model.stage0.child.child.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
-        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = acc_recon = 0.0
+        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = acc_recon = acc_lm = 0.0
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
@@ -798,6 +798,7 @@ def main():
             acc_aux += float(al) / args.grad_accum
             if model.last_recon is not None:
                 acc_recon += float(model.last_recon) / args.grad_accum
+                acc_lm += float(model.last_lm) / args.grad_accum
             acc_anchor += float(sum(anchors)) / args.grad_accum
             for i, v in enumerate(keepl):
                 keeps[i].append(v)
@@ -809,7 +810,7 @@ def main():
             last = time.time()
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
             n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
-            rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
+            rec = {"step": step, "loss": acc, "bpb": acc_lm / math.log(2), "lr": lr,
                    "recon": acc_recon,
                    "aux": acc_aux, "anchor": acc_anchor,
                    "grad_norm": acc_gnorm / args.grad_accum,
