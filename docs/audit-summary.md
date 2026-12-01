@@ -83,6 +83,33 @@ counter with a ramped floor that ended at `passes = 2.00`; the treatment ran fix
 "lookback gives 3.1%" attributes to the lookback a change that includes the loop running six
 times as many passes. The single most-cited number in the plan's favour is not a clean A/B.
 
+## Second round: the scale auditor's follow-up
+
+**The instrument is not held out, which makes a positive result uninterpretable.** The probe
+draws from the same 90,000-prompt space the corpus covers: 10 rules × seeds 000–999 × k ∈ [2,10].
+Direct-format documents are 18% of the corpus at a mean 54.2 bytes, so:
+
+| data seen | exposures per prompt | P(prompt seen) |
+| --- | --- | --- |
+| 78.6 MB (the 32.8M baseline) | 2.9 | 94.5% |
+| 524 MB (the proposed 156.6M run) | 19.4 | **100%** |
+
+A 156.6M model that memorises even 10% of prompts it has seen nineteen times scores 16/160 =
+10% — **above the plan's own success threshold**, with no one-pass composition at all. Move 2's
+positive branch cannot distinguish composition from retrieval.
+
+**n=160 cannot read the result either.** 5/160 = 3.12%, 95% CI [1.0%, 7.1%]; minimum
+distinguishable 15/160 = 9.4%; minimum detectable effect at 80% power 11.6% (3.7×); power 17.6%
+for a 2× effect. **717 problems per arm** are needed for 2×, 203 for 3.2×.
+
+**"Scale-reachable" is not testable on this box.** The reference regime (1.75B params, ~400 GB)
+is ≈1,400 days here. A null bounds only "≤156.6M at 0.84–3.35 B/param", which is not the claim
+anyone wants settled.
+
+**The 156.6M "never completed" story is wrong.** It was stopped by user decision at 9,681 of
+69,580 steps after ten hours; the v6 28-step arm was abandoned by its own diagnostic. No OOM, no
+NVRM. The real figure is 4.0–4.1 h for 4,000 steps, not ten.
+
 ## Corrected next move
 
 Both the scale auditor and the strategy auditor independently converge on the same cheap
@@ -107,11 +134,11 @@ the expensive moves. It is the experiment the four audits say we owe ourselves.
    is meaningful. Blocked until it exists.
 2. **Held-out instrument**: partition the 90,000-prompt space, train on one half, probe on the
    other. Every future accuracy claim carries it.
-3. **Move 2 only as a clean scale test** — no lookback, matched baseline, one seed per arm, and
-   a sample size that can distinguish 3% from 10% (≈400 problems per depth, not 100).
-4. **Keep Move 3** (the probe rules). It is the only part no auditor attacked.
-
-## Process change this audit forces
+3. **Move 2 only if the question is narrowed to something this box can answer** —
+   no lookback, a matched 32.8M control at identical steps and bytes-per-step, a held-out
+   prompt split (exclude seeds 900–999 from the corpus), n ≥ 800 problems, two seeds, and a
+   pre-registered CI rule. That is ~13–17 h and yields a *bounded null*, not a scale
+   verdict. The reference regime is ~1,400 days away.
 
 Four audits found the plan quoting itself wrongly in six places and resting one verdict on an
 instrument the plan itself declares invalid. The guards that would have caught it are cheap:
