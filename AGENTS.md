@@ -159,11 +159,49 @@ Two consequences.
 - **Report the pass count, not the loss, when judging an adaptive-depth fix.** The loss looks
   fine while the counter collapses, because skipping a useless loop is locally optimal.
 
+**A seventh finding, and the one that resolves the question: depth in tokens works where
+depth in weights does not.** The same checkpoint, the same distribution, one prefix, two
+operators. The `answer_pair` generator emits both forms in training, so the model has seen
+each:
+
+    series x-11  seed 606 n 02 ⇛ 544      want 584   -> WRONG (echoed a neighbour)
+    series x-11  seed 606 n 02 ⇝ 606→595→584          -> RIGHT
+    series x*2+3 seed 133 n 04 ⇛ 133      want 173   -> WRONG (echoed the seed)
+    series x*2+3 seed 133 n 04 ⇝ 133→269→541→85→173  -> RIGHT
+
+Exact match over 100 problems (25 each at depths 2, 4, 6, 8): **direct 1%, chain 95%.**
+
+The model executes a depth-8 recurrence correctly 92% of the time when it spends tokens on it,
+and 0% when it must compose the same recurrence into one forward pass — with twelve inner-loop
+passes available to try. So depth in weights was never a capacity ceiling. The capacity is
+present and unusable inside a single pass. Serial depth inside a forward pass gets compiled
+away; serial depth in the token stream does not, because each token's computation is trivial
+and the composition lives in the data.
+
+Two caveats, both real. The chain form also gets more total compute, so this is not a
+FLOP-matched comparison — but that is the mechanism under test, and the asymmetry is far too
+large to be a compute accounting artifact. And the direct arm may be recoverable with pressure
+aimed at it specifically; it was never trained on, because the loss does not distinguish the
+two forms.
+
 **What this means for the next architecture proposal.** Buying serial depth in weights at
-58–157M has failed four times. The untested alternatives are depth in *tokens* (chain of
-thought; the synthetic maths generator already produces exactly-verifiable answers, which is
-the precondition for an RLVR stage) and plain scale. If you propose another loop variant, say
-which of those four measurements it overturns and how you will tell.
+58–157M has now failed nine ways: fixed R at two depths, an empty latent state, three router
+and gate fixes, ACT with a free halting head, ACT with price conditioning, a scalar counter
+with four different poolings, a ramped floor, convergence-trained halting, and
+correctness-gated halting. Every one reproduces the same pass curve: load-bearing early, flat
+within a few hundred steps, then either idling or running to maximum while changing nothing.
+
+Depth in tokens is measured and works — 95% against 1%. **Do not build another loop variant.**
+If you want the model to reason, build the RLVR stage: the synthetic maths gives a verifier,
+and 95% chain accuracy means there is a real behaviour to reinforce. Train it to emit the chain
+and reward the verified final answer.
+
+The one loop experiment still worth running is the opposite of everything above: strip the
+token escape hatch. On a task where the model may only emit the final answer and the data
+contains no worked chains, the inner loop is the only serial resource available. If the pass
+curve stays non-flat there, the loop can be load-bearing when it is the only option — which
+would be the first thing this project has found that makes the loop matter, and would say the
+earlier failures were about competing mechanisms rather than about loops.
 
 
 ---
