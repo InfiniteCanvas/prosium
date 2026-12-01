@@ -68,6 +68,8 @@ def build_config(args) -> HNetV5Config:
                            inner_gate_init=args.inner_gate_init,
                            inner_act=args.inner_act, inner_act_min=args.inner_act_min,
                            inner_stop_scalar=args.inner_stop_scalar,
+                           inner_stop_global=args.inner_stop_global,
+                           inner_stop_weighted=args.inner_stop_weighted,
                            inner_act_cond=args.inner_act_cond,
                            act_ponder_weight=args.act_ponder_weight,
                            inner_pre_blocks=args.inner_pre_blocks,
@@ -101,6 +103,8 @@ def build_config(args) -> HNetV5Config:
                       router_tie_middle=args.router_tie,
                       inner_gate_init=args.inner_gate_init,
                       inner_stop_scalar=args.inner_stop_scalar,
+                      inner_stop_global=args.inner_stop_global,
+                      inner_stop_weighted=args.inner_stop_weighted,
                       inner_act=args.inner_act, inner_act_min=args.inner_act_min,
                       inner_act_cond=args.inner_act_cond,
                       act_ponder_weight=args.act_ponder_weight,
@@ -485,6 +489,11 @@ def main():
                          "loss falls 5.5 -> 0.3 during training, so the same price becomes "
                          "relatively more expensive and the halting head flips regime. "
                          "Prefer --act-ponder-lambda.")
+    ap.add_argument("--inner-stop-weighted", action="store_true",
+                    help="window counter is a learned softmax-weighted mean over positions")
+    ap.add_argument("--inner-stop-global", action="store_true",
+                    help="one stop counter per window (mean-pooled) instead of one per "
+                         "position - the version that actually saves compute")
     ap.add_argument("--inner-stop-scalar", action="store_true",
                     help="scalar stop counter that enters the loop at 0 and halts at 1, "
                          "riding with the loop instead of a free halting head")

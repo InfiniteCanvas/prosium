@@ -183,6 +183,16 @@ class HNetV5Config:
     # logit this cannot collapse to "always stop at the minimum" for free - stopping early
     # requires emitting large increments every pass, which is itself a visible choice.
     inner_stop_scalar: bool = False
+    # Global stop: one counter for the whole window instead of one per position. The state is
+    # mean-pooled over the sequence before the increment head, so the loop stops for every
+    # token at once. That is the version that actually saves compute - per-position halting
+    # only masks; it still runs every pass for every token.
+    inner_stop_global: bool = False
+    # Weighted vote: the window counter is a learned softmax-weighted mean over positions, so
+    # tokens that are still working dominate the decision to stop. A plain mean lets the
+    # easiest tokens veto stopping - their state is converged, their increment is tiny, and
+    # they drag the average down while nothing is being computed.
+    inner_stop_weighted: bool = False
     act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
     inner_input_each_pass: bool = False     # project the input into every pass's read
@@ -468,7 +478,11 @@ class InnerLoopedNet(nn.Module):
         # it rides with the loop as a value that starts at 0 and halts at 1. Its state must be
         # set up whether or not ACT is on, since the two are selected independently.
         self.stop_scalar = bool(getattr(cfg, "inner_stop_scalar", False))
+        self.stop_global = bool(getattr(cfg, "inner_stop_global", False))
+        self.stop_weighted = bool(getattr(cfg, "inner_stop_weighted", False))
         if self.stop_scalar:
+            if self.stop_weighted:
+                self.poll_head = nn.Linear(self.d, 1)      # learned voting power per token
             self.stop_head = nn.Linear(self.d, 1)
             nn.init.zeros_(self.stop_head.weight)
             self.stop_bias = nn.Parameter(torch.full((cfg.inner_loops,), -2.0))
@@ -519,7 +533,8 @@ class InnerLoopedNet(nn.Module):
         n_passes = self.gate.shape[0]
         if self.stop_scalar:
             # the stop parameter enters at the loop input as exactly 0; it is done at 1
-            stop = torch.zeros(m.shape[0], m.shape[1], 1, device=m.device, dtype=m.dtype)
+            n_slots = 1 if self.stop_global else m.shape[1]
+            stop = torch.zeros(m.shape[0], n_slots, 1, device=m.device, dtype=m.dtype)
             acc_s = torch.zeros_like(m)
             done = torch.zeros_like(stop)
             passes_s = torch.zeros_like(stop)
@@ -559,7 +574,17 @@ class InnerLoopedNet(nn.Module):
                 delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
             if self.stop_scalar and not self.act:
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
-                inc = torch.sigmoid(self.stop_head(out) + self.stop_bias[r])
+                # one counter per window, or one per position. Weighted mode makes the
+                # window's state a softmax-weighted mean, so hard-working positions decide.
+                if self.stop_weighted:
+                    w = torch.softmax(self.poll_head(out), dim=1)
+                    src = (w * out).sum(dim=1, keepdim=True)
+                    self.last_stop_weights = w.detach()
+                elif self.stop_global:
+                    src = out.mean(dim=1, keepdim=True)
+                else:
+                    src = out
+                inc = torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
                 new_stop = (stop + inc).clamp(max=1.0)
                 just = ((new_stop >= 1.0) & (done < 0.5)).to(m.dtype)
                 acc_s = acc_s + just * m
