@@ -101,17 +101,26 @@ class MixedCorpus:
         self.probe_docs: list[bytes] = []
         self.seed = seed
 
-        self.bufs["fineweb"], self.eval_bufs["fineweb"] = self._fineweb(
-            fineweb_path, fineweb_bytes, eval_bytes, min_doc_bytes, cache_dir, verbose)
-        (self.bufs["gutenberg"], self.eval_bufs["gutenberg"],
-         self.probe_docs) = self._gutenberg(
-            gutenberg_path, split_path, gutenberg_bytes, eval_bytes, min_doc_bytes,
-            cache_dir, verbose)
+        # a zero quota means the source is absent, not empty: building it anyway costs a
+        # pass over the whole JSONL. A curriculum stage that trains on synthetic maths alone
+        # must not spend forty minutes caching prose it will never sample.
+        if fineweb_bytes > 0:
+            self.bufs["fineweb"], self.eval_bufs["fineweb"] = self._fineweb(
+                fineweb_path, fineweb_bytes, eval_bytes, min_doc_bytes, cache_dir, verbose)
+        if gutenberg_bytes > 0:
+            (self.bufs["gutenberg"], self.eval_bufs["gutenberg"],
+             self.probe_docs) = self._gutenberg(
+                gutenberg_path, split_path, gutenberg_bytes, eval_bytes, min_doc_bytes,
+                cache_dir, verbose)
 
         # v3: code and mathematics. Weights come from the requested byte counts, so the
         # mixture is set by the quota rather than a constant, and a run that asks for none
         # of them behaves exactly as before.
-        sizes = {"fineweb": fineweb_bytes, "gutenberg": gutenberg_bytes}
+        sizes = {}
+        if fineweb_bytes > 0:
+            sizes["fineweb"] = fineweb_bytes
+        if gutenberg_bytes > 0:
+            sizes["gutenberg"] = gutenberg_bytes
         extras = []
         if code_path and code_bytes > 0:
             sizes["code"] = code_bytes
