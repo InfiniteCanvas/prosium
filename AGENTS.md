@@ -141,6 +141,24 @@ Two things *do* delay the collapse, and both are dead ends so far:
   position, 0.20 spends 1. Both are degenerate — a mean with no spread is a fixed R wearing
   adaptive clothes, which is why `act` logs std and p10/p90 and not just the mean.
 
+**A sixth finding, and the one that constrains any adaptive-depth design: giving the model
+the option to skip the loop lets it skip the loop.** With a free stop counter at 156.6M the
+pass count collapsed to 1.00 within 200 steps, while the routers were recovering normally.
+The mechanism is structural, not a bug: at init the loop's random increments add noise, so
+halting immediately lowers the loss, and once at one pass the model never discovers the loop
+was worth using. v1's loop was load-bearing for a thousand steps only because it had no
+choice — it always ran four passes.
+
+Two consequences.
+
+- **A stopping rule must not be free from step 0.** The floor has to be ramped: force the
+  maximum passes while the loop is learning to be worth running, then decay the floor and let
+  skipping become possible. `--act-ramp-frac` does this, and the forced branch must emit a
+  *zero* increment, not a one — saturating the counter forces a halt at the first pass, which
+  is the opposite of a floor.
+- **Report the pass count, not the loss, when judging an adaptive-depth fix.** The loss looks
+  fine while the counter collapses, because skipping a useless loop is locally optimal.
+
 **What this means for the next architecture proposal.** Buying serial depth in weights at
 58–157M has failed four times. The untested alternatives are depth in *tokens* (chain of
 thought; the synthetic maths generator already produces exactly-verifiable answers, which is
