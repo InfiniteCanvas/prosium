@@ -473,6 +473,30 @@ If a result only reproduces on a tiny corpus, it is not a result.
 
 ---
 
+## Probes: the three rules, each paid for by a wrong result
+
+Four measurement bugs were found in one stretch, every one caught by a cheap check rather than
+by reasoning. The checks are now mandatory.
+
+- **Recover a known-present quantity before trusting a null result.** Every probe ships a
+  positive control *in the same run*: the byte embedding recovers the seed at R² 0.984 where the
+  chunk state reads 0.025, so a low reading is evidence and not a broken probe. Without a
+  control, a null result is indistinguishable from a measurement failure — the reconstruction
+  runs were nearly read that way.
+- **n ≥ 4d for any fitted probe,** and report a held-out R², never in-sample. A 480-feature
+  ridge on 320 samples read the *same checkpoint* at +0.049 and +0.017 on different steps; those
+  were fitting noise presented as a 4.3× improvement.
+- **Read the position that can hold the information.** The chunk state is the hidden at a
+  boundary and its lookback covers the bytes *before* that boundary, so the chunk containing the
+  seed cannot contain the seed. Probing there returned ~0 for the baseline and the intervention
+  alike, because the answer was fixed before the run started.
+- **Check the config the run actually used** against what the flags were meant to do. A
+  proposed "unwindow the loop attention" experiment was a no-op: `loop_local_window` only
+  applies when `loop_kv_sharing` is on, and it was off. Read `config.json` first.
+
+Also: a measurement difference of a few percent in R² is not a result. Report the control and
+the sample count alongside it, or do not report it.
+
 ## Process checks: `pgrep -f` matches itself
 
 `pgrep -f "<pattern>"` matches the shell running the `pgrep` command when the pattern
