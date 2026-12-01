@@ -1,6 +1,6 @@
 # v7 — the loop, given a reason
 
-**Status: plan.** Six versions established that our loop compiles away, and the last two
+**Status: plan — UNDER REVISION after audit; see the audit block at the end.** Six versions established that our loop compiles away, and the last two
 sessions established *why*. v7 keeps the architecture the user wants — H-Net chunking with a
 looped inner net between Inkling's pre and post blocks — and changes the one thing that was
 never right: the objective.
@@ -30,16 +30,21 @@ always available in natural text.
 checkpoint:
 
 ```
-answer positions: 180 of 2177 (8.3% of tokens)
-bpb on the answer region:  0.689
-bpb everywhere else:       0.754
-share of total loss from the answer region: 7.6%
+answer digits: 180 of 2177 bytes (8.3%)
+bpb on the answer digits:  2.223   (uniform over digits = 3.32)
+bpb everywhere else:       0.616
+share of total loss from the answer digits: 24.6%
 ```
 
-The model reaches bpb 0.520 with 0% exact match — it learned the format, not the computation,
-because the format is 92% of the loss and plausible digits are enough for the rest. **There is
-no gradient that rewards routing computation through the loop.** The loop was never asked to
-succeed.
+(The first draft reported 0.689 / 0.754 / 7.6%. That was a measurement bug: the mask was
+indexed by character while `⇛` is three bytes, so it drifted. The corrected numbers invert
+the conclusion.)
+
+The answer digits carry 3.6x the per-byte loss of the rest of the line and a quarter of the
+total. **The objective already asks for correctness.** The model has learned the marginal
+statistics of answers — 2.223 bpb against 3.32 for a uniform digit — but not the mapping from
+prompt to answer. It wants to be right and cannot. That is a circuit-finding problem, not an
+incentive problem.
 
 v7 closes both, and nothing else changes.
 
@@ -154,3 +159,55 @@ That the loop has been a capable mechanism with no obligation. Every measurement
 with that: it carries 6.3 nats of work when the outer stack is weak, then the outer stack
 absorbs the function because nothing requires the loop to keep it. v7 does not make the loop
 better. It removes the alternatives, and points a verifiable reward at the door.
+## Audit findings (2026-12-01)
+
+**Blocking.**
+
+1. **The central diagnostic was wrong.** Answer digits are 24.6% of loss, not 7.6%, at 3.6x the
+   per-byte loss of the rest. Upweighting 10x would push them to ~77% of the loss and starve
+   everything else without teaching a circuit the model has not found at 25%. Stage 2 as
+   written is the wrong lever.
+2. **Architectural change 1 is already in place.** Every v5/v6 run uses
+   `middle_residual_off=True`, whose code path is literally `y = dechunk(inner) only`: the loop
+   is already the sole route through stage 1. The real bypass is **stage 0** — its own
+   byte-level encoder feeds the head through `residual_proj`, and its decoder blocks attend
+   across positions. An exclusive answer head must tap the dechunked stage-1 output at stage 0,
+   before `+ residual` and before `dec`, or it changes nothing. The plan did not specify that
+   and misdescribed the structure it was changing.
+3. **GRPO has no gradient to start from.** Direct accuracy is 0% at every tested depth, so
+   every sample earns reward 0, group-relative advantage is 0, and nothing learns. The kill
+   criterion blames "sampling or the parse"; the actual cause is the cold start, and the plan
+   has no answer for it.
+
+**Major.**
+
+4. **The configuration does not match the evidence.** The plan describes d 256/448/768, 4/6/4,
+   12 inner layers, R=8 — the 156.6M config, which never completed a clean multi-thousand-step
+   run. Every number it cites (95% vs 1%, 0% direct, flat pass curves, 6.3 nats at step 99)
+   came from the 32.8M config: d 160/288/480, 4/5/4, 4 inner layers, R=12.
+5. **"Fixed R at the ramped floor, no gating" contradicts itself.** A ramped floor is a gating
+   mechanism. Stage 1 should say fixed R and nothing else.
+6. **"Escape one" does not explain the direct form.** Removing the token channel entirely did
+   not make the loop load-bearing — n1 0.649 against n12 0.641. It explains why the loop idles
+   on mixed text; it does not explain why one-pass composition fails, which it does on its own.
+
+**Minor.** The 20% bar at depth 8 is arbitrary and should be labelled so. The "earned" table
+conflates the 12-layer and 4-layer inner configs. GRPO generation on direct answers is cheap
+(~5 bytes per sample, no KV cache needed at that length) — worth stating, since it is in the
+plan's favour.
+
+**What survives.** Dropping every adaptive-halting variant. Stating kill criteria before the
+run. The A/B on exclusive routing. The goal itself — a loop that is load-bearing on a graded
+task.
+
+**What the corrected evidence says the plan should be.** Not incentive; circuit-finding.
+
+- **Depth-1 baseline first.** One rule application was never probed; depth 2 is the shallowest
+  tested. If a 32.8M byte model cannot learn `x*2+1` in one pass, the problem is reading the
+  seed and rule out of the chunk states, not composing depth.
+- **Distil from the chain.** The chain form has the circuit, spread across tokens, at 95%.
+  Train the direct head's target on the chain's final hidden state.
+- **Align passes to iterations.** The loop refines a state R times; nothing ties pass r to
+  iteration r. A pass-indexed read — `loop_pos[r]` already injects the index — is the smallest
+  change that gives the loop the right shape.
+- RLVR comes *after* something has non-zero accuracy, seeded from the chain.
