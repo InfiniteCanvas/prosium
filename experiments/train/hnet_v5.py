@@ -193,6 +193,13 @@ class HNetV5Config:
     # easiest tokens veto stopping - their state is converged, their increment is tiny, and
     # they drag the average down while nothing is being computed.
     inner_stop_weighted: bool = False
+    # Argmax voting: forward takes the single highest-poll position's state, backward uses
+    # the softmax gradient (straight-through). Hard argmax alone would leave poll_head with
+    # no gradient at all and let the selected token flip between passes; this keeps argmax's
+    # semantics - the most-demanding token decides, so the loop errs toward quality - while
+    # the selector still learns. act_poll_temp < 1 sharpens the soft direction.
+    inner_stop_argmax: bool = False
+    act_poll_temp: float = 1.0
     act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
     inner_input_each_pass: bool = False     # project the input into every pass's read
@@ -480,8 +487,10 @@ class InnerLoopedNet(nn.Module):
         self.stop_scalar = bool(getattr(cfg, "inner_stop_scalar", False))
         self.stop_global = bool(getattr(cfg, "inner_stop_global", False))
         self.stop_weighted = bool(getattr(cfg, "inner_stop_weighted", False))
+        self.stop_argmax = bool(getattr(cfg, "inner_stop_argmax", False))
+        self.poll_temp = float(getattr(cfg, "act_poll_temp", 1.0))
         if self.stop_scalar:
-            if self.stop_weighted:
+            if self.stop_weighted or self.stop_argmax:
                 self.poll_head = nn.Linear(self.d, 1)      # learned voting power per token
             self.stop_head = nn.Linear(self.d, 1)
             nn.init.zeros_(self.stop_head.weight)
@@ -576,10 +585,18 @@ class InnerLoopedNet(nn.Module):
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
                 # one counter per window, or one per position. Weighted mode makes the
                 # window's state a softmax-weighted mean, so hard-working positions decide.
-                if self.stop_weighted:
-                    w = torch.softmax(self.poll_head(out), dim=1)
+                if self.stop_weighted or self.stop_argmax:
+                    logits = self.poll_head(out) / max(self.poll_temp, 1e-3)
+                    soft = torch.softmax(logits, dim=1)
+                    if self.stop_argmax:
+                        # straight-through: hard one-hot forward, soft gradient backward
+                        hot = torch.zeros_like(soft)
+                        hot.scatter_(1, soft.argmax(dim=1, keepdim=True), 1.0)
+                        w = hot + soft - soft.detach()
+                    else:
+                        w = soft
                     src = (w * out).sum(dim=1, keepdim=True)
-                    self.last_stop_weights = w.detach()
+                    self.last_stop_weights = soft.detach()
                 elif self.stop_global:
                     src = out.mean(dim=1, keepdim=True)
                 else:

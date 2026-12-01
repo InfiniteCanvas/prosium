@@ -18,7 +18,7 @@ echo "=== v6 big at $(date --iso-8601=seconds)"
   --d-outer 256 --d-middle 448 --d-inner 768 \
   --outer-layers 4 --middle-layers 6 --decoder-layers 4 \
   --inner-layers 12 --inner-pattern GGGAGGGAGGGA --inner-loops 8 \
-  --inner-stop-scalar --inner-stop-global --inner-stop-weighted --inner-act-min 1 --act-ponder-lambda 0.05 \
+  --inner-stop-scalar --inner-stop-global --inner-stop-argmax --act-poll-temp 0.5 --inner-act-min 1 --act-ponder-lambda 0.05 \
   --inner-pre-blocks 1 --inner-post-blocks 1 --inner-frame-pattern GGGA \
   --mixer-kind gdn --mixer-pattern GGGA --window-stage1 4 --layer-scale-init 0.1 \
   --ratio-loss-weight 0.03 --inner-gate-init 1.0 --router-tie --middle-residual-off \

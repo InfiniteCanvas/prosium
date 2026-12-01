@@ -70,6 +70,8 @@ def build_config(args) -> HNetV5Config:
                            inner_stop_scalar=args.inner_stop_scalar,
                            inner_stop_global=args.inner_stop_global,
                            inner_stop_weighted=args.inner_stop_weighted,
+                           inner_stop_argmax=args.inner_stop_argmax,
+                           act_poll_temp=args.act_poll_temp,
                            inner_act_cond=args.inner_act_cond,
                            act_ponder_weight=args.act_ponder_weight,
                            inner_pre_blocks=args.inner_pre_blocks,
@@ -105,6 +107,8 @@ def build_config(args) -> HNetV5Config:
                       inner_stop_scalar=args.inner_stop_scalar,
                       inner_stop_global=args.inner_stop_global,
                       inner_stop_weighted=args.inner_stop_weighted,
+                      inner_stop_argmax=args.inner_stop_argmax,
+                      act_poll_temp=args.act_poll_temp,
                       inner_act=args.inner_act, inner_act_min=args.inner_act_min,
                       inner_act_cond=args.inner_act_cond,
                       act_ponder_weight=args.act_ponder_weight,
@@ -489,6 +493,10 @@ def main():
                          "loss falls 5.5 -> 0.3 during training, so the same price becomes "
                          "relatively more expensive and the halting head flips regime. "
                          "Prefer --act-ponder-lambda.")
+    ap.add_argument("--inner-stop-argmax", action="store_true",
+                    help="straight-through argmax vote: the highest-poll position decides, "
+                         "with the softmax gradient kept so the selector still learns")
+    ap.add_argument("--act-poll-temp", type=float, default=1.0)
     ap.add_argument("--inner-stop-weighted", action="store_true",
                     help="window counter is a learned softmax-weighted mean over positions")
     ap.add_argument("--inner-stop-global", action="store_true",
@@ -737,7 +745,7 @@ def main():
                    "grad_norm": acc_gnorm / args.grad_accum,
                    "keep0": round(km[0], 3), "keep1": round(km[1], 3),
                    "inner_tokens": round(n1, 1),
-                   "act_passes": round(acc_ponder, 3) if args.inner_act else None,
+                   "act_passes": round(acc_ponder, 3) if (args.inner_act or args.inner_stop_scalar) else None,
                    "bytes_per_s": round(bytes_per_step * args.log_every / dt),
                    "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
                    if use_amp else 0.0,
@@ -747,7 +755,8 @@ def main():
             log_f.flush()
             print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
                   f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} n1={n1:.0f} "
-                  + (f"passes={acc_ponder:.2f} " if args.inner_act else "")
+                  + (f"passes={acc_ponder:.2f} "
+                     if (args.inner_act or args.inner_stop_scalar) else "")
                   + f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
                   flush=True)
             pass
@@ -789,7 +798,7 @@ def main():
                 rec["inner_compute_delta"] = inner_compute_delta(model, xb)
                 rec["inner_gate_zero_delta"] = inner_gate_zero_delta(model, xb)
                 rec["inner_pass_curve"] = inner_pass_curve(model, xb)
-                if args.inner_act:
+                if args.inner_act or args.inner_stop_scalar:
                     with torch.no_grad():
                         model(xb)      # one forward to fill last_act
                     rec["act"] = dict(model.stage0.child.child.last_act)
