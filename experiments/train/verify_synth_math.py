@@ -13,9 +13,11 @@ Exits non-zero if any claim fails and prints the first failures with their docum
 from __future__ import annotations
 
 import argparse
+import ast as _ast
 import random
 import re
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 import sympy as sp
@@ -200,6 +202,182 @@ def check_doc(doc: str) -> list[str]:
             want = nums[-1] + d1[-1] + (d1[-1] - d1[-2])
         if want != got:
             fails.append(f"series: {want} != {got}")
+        return fails
+
+    # ---------------------------------------------------------------- rotations & angles
+    if doc.startswith("rotate "):
+        m = re.match(r"rotate (\(.*?\)) by (\d) quarter turns about ([xyz]) = (\(.*?\))",
+                     lines[0])
+        v = list(_ast.literal_eval(m.group(1)))
+        q = int(m.group(2)) % 4
+        axis = m.group(3)
+        got = list(_ast.literal_eval(m.group(4)))
+        rot = {"x": sp.Matrix([[1, 0, 0], [0, 0, -1], [0, 1, 0]]),
+               "y": sp.Matrix([[0, 0, 1], [0, 1, 0], [-1, 0, 0]]),
+               "z": sp.Matrix([[0, -1, 0], [1, 0, 0], [0, 0, 1]])}[axis]
+        want = sp.Matrix(v)
+        for _ in range(q):
+            want = rot * want
+        if [int(x) for x in want] != got:
+            fails.append(f"rotate {axis}^{q}: {got} != {[int(x) for x in want]}")
+        return fails
+    if doc.startswith("cos angle between"):
+        m = re.match(r"cos angle between (\(.*?\)) and (\(.*?\)) = (.+)", lines[0])
+        a = sp.Matrix(_ast.literal_eval(m.group(1)))
+        b = sp.Matrix(_ast.literal_eval(m.group(2)))
+        got = sp.Rational(sp.sympify(m.group(3).strip()))
+        want = a.dot(b) / (sp.sqrt(a.dot(a)) * sp.sqrt(b.dot(b)))
+        if sp.simplify(sp.nsimplify(want) - got) != 0:
+            fails.append(f"cos angle: {got} != {sp.simplify(want)}")
+        return fails
+
+    # ---------------------------------------------------------------- vectors & matrices
+    if doc.startswith(("dot:", "cross:", "vadd:", "scale:")):
+        head, rest = lines[0].split(":", 1)
+        left, right = rest.split("=")
+        if head == "dot":
+            a, b = [_ast.literal_eval(t.strip()) for t in left.split(".", 1)]
+            if sum(x * y for x, y in zip(a, b)) != int(right):
+                fails.append("dot")
+        elif head == "cross":
+            a, b = [_ast.literal_eval(t.strip()) for t in left.split("x", 1)]
+            want = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2],
+                    a[0] * b[1] - a[1] * b[0]]
+            if list(_ast.literal_eval(right.strip())) != want:
+                fails.append("cross")
+        elif head == "vadd":
+            a, b = [_ast.literal_eval(t.strip()) for t in left.split("+", 1)]
+            if list(_ast.literal_eval(right.strip())) != [x + y for x, y in zip(a, b)]:
+                fails.append("vadd")
+        else:
+            k, v = left.split("*", 1)
+            if list(_ast.literal_eval(right.strip())) != [
+                    int(k) * x for x in _ast.literal_eval(v.strip())]:
+                fails.append("scale")
+        return fails
+    if doc.startswith("|") and "|^2" in doc:
+        v = _ast.literal_eval(doc[1:doc.index("|", 1)])
+        if sum(x * x for x in v) != int(doc.split("=")[-1]):
+            fails.append("mag2")
+        return fails
+    if doc.startswith(("matmul:", "transpose:")):
+        head, rest = lines[0].split(":", 1)
+        left, right = rest.split("=")
+        mats = [_ast.literal_eval(t.strip()) for t in left.split("*")]
+        got = sp.Matrix(_ast.literal_eval(right.strip()))
+        want = sp.Matrix(mats[0]) * sp.Matrix(mats[1]) if head == "matmul" \
+            else sp.Matrix(mats[0]).T
+        if got != want:
+            fails.append(f"{head} mismatch")
+        return fails
+    if doc.startswith(("det:", "det3:")):
+        left, right = lines[0].split("=")
+        m = _ast.literal_eval(left.split(":", 1)[1].strip())
+        if sp.Matrix(m).det() != int(right):
+            fails.append("det")
+        return fails
+    if doc.startswith("trace:"):
+        left, right = lines[0].split("=")
+        m = _ast.literal_eval(left.split(":", 1)[1].strip())
+        if sp.Matrix(m).trace() != int(right):
+            fails.append("trace")
+        return fails
+    if doc.startswith("matvec:"):
+        left, right = lines[0].split(":", 1)[1].split("=")
+        m_txt, v_txt = left.split("*")
+        m = sp.Matrix(_ast.literal_eval(m_txt.strip()))
+        v = sp.Matrix(_ast.literal_eval(v_txt.strip()))
+        if list(sp.Matrix(_ast.literal_eval(right.strip()))) != list(m * v):
+            fails.append("matvec")
+        return fails
+    if doc.startswith("inverse:"):
+        m = sp.Matrix(_ast.literal_eval(lines[0].split(":", 1)[1].split("det")[0].strip()))
+        rows = re.findall(r"\[([^\[\]]+)\]", lines[0].split("= ", 1)[1])
+        inv = sp.Matrix([[sp.Rational(sp.sympify(c.strip())) for c in r.split(",")]
+                         for r in rows])
+        if sp.simplify(m * inv - sp.eye(m.shape[0])) != sp.zeros(m.shape[0]):
+            fails.append("inverse")
+        return fails
+
+    # ---------------------------------------------------------------- transforms & camera
+    if doc.startswith("transform:"):
+        rots = re.findall(r"rot (\[\[.*?\]\])", lines[0])
+        moves = re.findall(r"move (\(.*?\))", lines[0])
+        v = _ast.literal_eval(lines[1].split("apply to")[1].split("=")[0].strip())
+        got = sp.Matrix(_ast.literal_eval(lines[1].split("=", 1)[1].strip()))
+        p = sp.Matrix(v)
+        for rot, mov in zip(rots, moves):
+            p = sp.Matrix(_ast.literal_eval(rot)) * p + sp.Matrix(_ast.literal_eval(mov))
+        if got != p:
+            fails.append(f"transform {got} != {list(p)}")
+        return fails
+    if doc.startswith("project:"):
+        pt = _ast.literal_eval(re.search(r"point (\(.*?\))", lines[0]).group(1))
+        f = int(lines[0].split("focal")[1])
+        got = sp.sympify(lines[1].split("=", 1)[1].strip())     # a sympy Tuple
+        want = (sp.Rational(f * pt[0], pt[2]), sp.Rational(f * pt[1], pt[2]))
+        if tuple(sp.nsimplify(g) for g in got) != want:
+            fails.append(f"project {tuple(got)} != {want}")
+        return fails
+    if doc.startswith("screen space:"):
+        vals = dict(re.findall(r"(x|y|z|focal)[ =]+(-?\d+)", lines[0]))
+        f = int(vals["focal"])
+        got = sp.sympify(lines[1].split("=", 1)[1].strip())
+        want = (sp.Rational(f * int(vals["x"]), int(vals["z"])),
+                sp.Rational(f * int(vals["y"]), int(vals["z"])))
+        if tuple(sp.nsimplify(g) for g in got) != want:
+            fails.append(f"screen space {tuple(got)} != {want}")
+        return fails
+    if doc.startswith("view:"):
+        cam = _ast.literal_eval(re.search(r"camera at (\(.*?\))", lines[0]).group(1))
+        world = _ast.literal_eval(re.search(r"world (\(.*?\))", lines[0]).group(1))
+        rel = _ast.literal_eval(lines[1].split("=", 1)[1])
+        if list(rel) != [world[i] - cam[i] for i in range(3)]:
+            fails.append("view relative")
+        return fails
+
+    # ---------------------------------------------------------------- quaternions
+    if doc.startswith("quat mul:"):
+        left, right = lines[0].split(":", 1)[1].split("=")
+        a, b = [_ast.literal_eval(t.strip()) for t in left.split("*")]
+        q = sp.Quaternion(*a) * sp.Quaternion(*b)
+        want = [sp.nsimplify(c) for c in (q.a, q.b, q.c, q.d)]
+        got = [sp.nsimplify(x) for x in _ast.literal_eval(right.strip())]
+        if want != got:
+            fails.append("quat mul")
+        return fails
+    if doc.startswith("quat conj:"):
+        left, right = lines[0].split(":", 1)[1].split("=")
+        a = _ast.literal_eval(left.strip())
+        if list(_ast.literal_eval(right.strip())) != [a[0], -a[1], -a[2], -a[3]]:
+            fails.append("quat conj")
+        return fails
+    if doc.startswith("quat norm2:"):
+        left, right = lines[0].split(":", 1)[1].split("=")
+        a = _ast.literal_eval(left.strip())
+        if sum(x * x for x in a) != int(right):
+            fails.append("quat norm2")
+        return fails
+
+    # ---------------------------------------------------------------- visibility
+    if doc.startswith("camera forward"):
+        fwd = _ast.literal_eval(re.search(r"forward (\(.*?\))", lines[0]).group(1))
+        pt = _ast.literal_eval(re.search(r"point (\(.*?\))", lines[0]).group(1))
+        got = int(re.search(r"dot = (-?\d+)", doc).group(1))
+        if sum(x * y for x, y in zip(fwd, pt)) != got:
+            fails.append("visibility dot")
+        return fails
+    if doc.startswith("camera basis"):
+        right = _ast.literal_eval(re.search(r"right (\(.*?\))", lines[0]).group(1))
+        up = _ast.literal_eval(re.search(r"up (\(.*?\))", lines[0]).group(1))
+        fwd = _ast.literal_eval(re.search(r"fwd (\(.*?\))", lines[0]).group(1))
+        move = _ast.literal_eval(re.search(r"move (\(.*?\))", lines[1]).group(1))
+        got = _ast.literal_eval(lines[1].split("=", 1)[1])
+        want = [sum(x * y for x, y in zip(right, move)),
+                sum(x * y for x, y in zip(up, move)),
+                sum(x * y for x, y in zip(fwd, move))]
+        if list(got) != want:
+            fails.append("camera basis")
         return fails
 
     # ---------------------------------------------------------------- arithmetic

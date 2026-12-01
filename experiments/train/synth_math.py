@@ -89,14 +89,20 @@ class SynthMathGenerator:
     """One document at a time, from a weighted mixture of mathematical kinds."""
 
     KINDS = (
-        ("arith", 0.18),
-        ("poly", 0.16),
-        ("taylor", 0.10),
-        ("fourier", 0.07),
-        ("ode", 0.10),
-        ("series", 0.15),
-        ("chain", 0.14),
-        ("verify", 0.10),
+        ("arith", 0.11),
+        ("poly", 0.10),
+        ("taylor", 0.06),
+        ("fourier", 0.04),
+        ("ode", 0.06),
+        ("series", 0.09),
+        ("chain", 0.10),
+        ("verify", 0.07),
+        ("vector", 0.11),
+        ("matrix", 0.10),
+        ("transform", 0.06),
+        ("camera", 0.06),
+        ("quat", 0.07),
+        ("visibility", 0.07),
     )
 
     def __init__(self, mod: int = 1000, max_poly: int = 3):
@@ -379,3 +385,241 @@ class SynthMathSource:
             chunks.append(d)
             total += len(d)
         return np.frombuffer(b"".join(chunks)[:n_bytes], dtype=np.uint8)
+
+# --------------------------------------------------------------------------- linear algebra
+# Vectors, matrices, transforms, camera maths and quaternions - the game-development end of
+# the user's list. Every operation here chains multiply-adds, which is the structure the loop
+# is supposed to help with, and every answer is constructible exactly with integers or with
+# 90-degree rotations, so nothing needs a CAS to be right.
+
+def _vec_str(v, ) -> str:
+    return "(" + ", ".join(str(int(x)) for x in v) + ")"
+
+
+def _mat_str(m) -> str:
+    return "[" + ", ".join("[" + ", ".join(str(int(x)) for x in row) + "]" for row in m) + "]"
+
+
+def _vadd(a, b):
+    return [x + y for x, y in zip(a, b)]
+
+
+def _vscale(a, k):
+    return [x * k for x in a]
+
+
+def _vdot(a, b) -> int:
+    return sum(x * y for x, y in zip(a, b))
+
+
+def _vcross(a, b):
+    return [a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0]]
+
+
+def _mmul(a, b):
+    n, k, m = len(a), len(b), len(b[0])
+    return [[sum(a[i][t] * b[t][j] for t in range(k)) for j in range(m)] for i in range(n)]
+
+
+def _det2(m) -> int:
+    return m[0][0] * m[1][1] - m[0][1] * m[1][0]
+
+
+def _det3(m) -> int:
+    return (m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]))
+
+
+def _qmul(a, b):
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return [w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2,
+            w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2,
+            w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2]
+
+
+def _qconj(q):
+    return [q[0], -q[1], -q[2], -q[3]]
+
+
+# 90-degree rotations as quaternions (w, x, y, z) with the 1/sqrt(2) shown explicitly, so the
+# rotated vector stays exact.
+_AXIS90 = {"x": (1, 0, 0), "y": (0, 1, 0), "z": (0, 0, 1)}
+
+
+def _rotate90(v, axis: str, quarter_turns: int):
+    """Rotate by quarter_turns * 90 degrees about an axis. Index 0 must be the identity."""
+    x, y, z = v
+    q = quarter_turns % 4
+    if axis == "z":
+        out = [(x, y, z), (-y, x, z), (-x, -y, z), (y, -x, z)][q]
+    elif axis == "y":
+        out = [(x, y, z), (z, y, -x), (-x, y, -z), (-z, y, x)][q]
+    else:                                        # x
+        out = [(x, y, z), (x, -z, y), (x, -y, -z), (x, z, -y)][q]
+    return list(out)
+
+
+def _rand_vec(rng, n=3, lo=-9, hi=9):
+    return [rng.randint(lo, hi) for _ in range(n)]
+
+
+def _gen_vector(self, rng):
+    mode = rng.choice(["dot", "cross", "add", "scale", "mag2", "angle"])
+    a, b = _rand_vec(rng), _rand_vec(rng)
+    if mode == "dot":
+        return f"dot: {_vec_str(a)} . {_vec_str(b)} = {_vdot(a, b)}\n"
+    if mode == "cross":
+        return f"cross: {_vec_str(a)} x {_vec_str(b)} = {_vec_str(_vcross(a, b))}\n"
+    if mode == "add":
+        return f"vadd: {_vec_str(a)} + {_vec_str(b)} = {_vec_str(_vadd(a, b))}\n"
+    if mode == "scale":
+        k = rng.randint(-4, 4)
+        return f"scale: {k} * {_vec_str(a)} = {_vec_str(_vscale(a, k))}\n"
+    if mode == "mag2":
+        return f"|{_vec_str(a)}|^2 = {_vdot(a, a)}\n"
+    # a Pythagorean triple keeps the angle and the magnitude exact
+    a0, a1, m = rng.choice([(3, 4, 5), (5, 12, 13), (8, 15, 17), (7, 24, 25)])
+    k = rng.choice([1, 2])
+    n = rng.choice([1, 2, 5])
+    return (f"cos angle between ({a0 * k}, {a1 * k}, 0) and ({m * k * n}, 0, 0) = "
+            f"{Fraction(a0, m)}\n")
+
+
+def _gen_matrix(self, rng):
+    mode = rng.choice(["mul", "det2", "det3", "transpose", "matvec", "trace", "inverse"])
+    if mode == "mul":
+        a = [[rng.randint(-4, 4) for _ in range(2)] for _ in range(2)]
+        b = [[rng.randint(-4, 4) for _ in range(2)] for _ in range(2)]
+        return f"matmul: {_mat_str(a)} * {_mat_str(b)} = {_mat_str(_mmul(a, b))}\n"
+    if mode == "det2":
+        m = [[rng.randint(-6, 6) for _ in range(2)] for _ in range(2)]
+        return f"det: {_mat_str(m)} = {_det2(m)}\n"
+    if mode == "det3":
+        m = [[rng.randint(-4, 4) for _ in range(3)] for _ in range(3)]
+        return f"det3: {_mat_str(m)} = {_det3(m)}\n"
+    if mode == "transpose":
+        m = [[rng.randint(-5, 5) for _ in range(3)] for _ in range(2)]
+        t = [[m[i][j] for i in range(2)] for j in range(3)]
+        return f"transpose: {_mat_str(m)} = {_mat_str(t)}\n"
+    if mode == "matvec":
+        m = [[rng.randint(-4, 4) for _ in range(3)] for _ in range(3)]
+        v = _rand_vec(rng)
+        out = [sum(m[i][j] * v[j] for j in range(3)) for i in range(3)]
+        return f"matvec: {_mat_str(m)} * {_vec_str(v)} = {_vec_str(out)}\n"
+    if mode == "trace":
+        m = [[rng.randint(-6, 6) for _ in range(3)] for _ in range(3)]
+        return f"trace: {_mat_str(m)} = {m[0][0] + m[1][1] + m[2][2]}\n"
+    # 2x2 inverse with exact rational entries; the document prints the exact fractions
+    while True:
+        m = [[rng.randint(-5, 5) for _ in range(2)] for _ in range(2)]
+        d = _det2(m)
+        if d != 0:
+            break
+    inv = [[Fraction(m[1][1], d), Fraction(-m[0][1], d)],
+           [Fraction(-m[1][0], d), Fraction(m[0][0], d)]]
+    body = "[[" + ", ".join(str(x) for x in inv[0]) + "], [" + \
+           ", ".join(str(x) for x in inv[1]) + "]]"
+    return f"inverse: {_mat_str(m)} det {d} = {body}\n"
+
+
+def _gen_transform(self, rng):
+    """Compose a 2D transform then apply it: a chain of a matrix product and a matvec."""
+    a = [[rng.randint(-3, 3) for _ in range(2)] for _ in range(2)]
+    b = [[rng.randint(-3, 3) for _ in range(2)] for _ in range(2)]
+    t1 = _rand_vec(rng, 2)
+    t2 = _rand_vec(rng, 2)
+    v = _rand_vec(rng, 2)
+    # T2 o T1: rotate by T1 then translate t1, then rotate by T2 and translate t2
+    p1 = [sum(a[i][j] * v[j] for j in range(2)) + t1[i] for i in range(2)]
+    p2 = [sum(b[i][j] * p1[j] for j in range(2)) + t2[i] for i in range(2)]
+    return (f"transform: rot {_mat_str(a)} then move {_vec_str(t1)}, "
+            f"rot {_mat_str(b)} then move {_vec_str(t2)}\n"
+            f"apply to {_vec_str(v)} = {_vec_str(p2)}\n")
+
+
+def _gen_camera(self, rng):
+    mode = rng.choice(["project", "view", "screen"])
+    f = rng.choice([1, 2, 4])                          # focal length, chosen to divide
+    z = rng.choice([2, 4, 5, 8])
+    sx, sy = rng.randint(-6, 6), rng.randint(-6, 6)
+    if mode == "project":
+        # screen coordinates are printed as exact fractions: f*x/z is not an integer in
+        # general, and rounding it would make the document wrong rather than instructive
+        x, y = sx * z, sy * z                       # keep the numbers moderate
+        x, y = x // f if x % f == 0 else sx * z, y // f if y % f == 0 else sy * z
+        return (f"project: point ({x}, {y}, {z}) focal {f}\n"
+                f"screen = ({Fraction(f * x, z)}, {Fraction(f * y, z)})\n")
+    if mode == "screen":
+        x, y = sx * z, sy * z
+        return (f"screen space: x={x} y={y} z={z} focal {f}\n"
+                f"ndc = ({Fraction(f * x, z)}, {Fraction(f * y, z)})\n")
+    # view space: rotate the world point by the camera's inverse orientation (90-degree
+    # multiples only, so it stays exact) and translate by the camera position
+    cam = _rand_vec(rng)
+    axis = rng.choice(["x", "y", "z"])
+    q = rng.choice([1, 2, 3])
+    world = _rand_vec(rng)
+    rel = [world[i] - cam[i] for i in range(3)]
+    view = _rotate90(rel, axis, q)
+    return (f"view: camera at {_vec_str(cam)} q={q} about {axis}, world {_vec_str(world)}\n"
+            f"relative = {_vec_str(rel)}\nview = {_vec_str(view)}\n")
+
+
+def _gen_quat(self, rng):
+    mode = rng.choice(["mul", "conj", "norm2", "rotate"])
+    a = [rng.randint(-4, 4) for _ in range(4)]
+    b = [rng.randint(-4, 4) for _ in range(4)]
+    if mode == "mul":
+        return f"quat mul: {_vec_str(a)} * {_vec_str(b)} = {_vec_str(_qmul(a, b))}\n"
+    if mode == "conj":
+        return f"quat conj: {_vec_str(a)} = {_vec_str(_qconj(a))}\n"
+    if mode == "norm2":
+        return f"quat norm2: {_vec_str(a)} = {sum(x * x for x in a)}\n"
+    axis = rng.choice(["x", "y", "z"])
+    q = rng.choice([1, 2, 3])
+    v = _rand_vec(rng)
+    # unit quaternion for q quarter-turns about the axis, written with 1/sqrt(2) so the
+    # rotated vector is exact
+    if q == 2:
+        quat_str = f"(0, {_AXIS90[axis][0]}, {_AXIS90[axis][1]}, {_AXIS90[axis][2]})"
+    else:
+        k = 1 / 2 ** 0.5
+        comps = [k * c for c in _AXIS90[axis]]
+        quat_str = (f"(1, {comps[0]:.4f}, {comps[1]:.4f}, {comps[2]:.4f}) / sqrt(2)")
+    return (f"rotate {_vec_str(v)} by {q} quarter turns about {axis} = "
+            f"{_vec_str(_rotate90(v, axis, q))}\n")
+
+
+def _gen_visibility(self, rng):
+    mode = rng.choice(["dot", "cross", "behind"])
+    fwd = rng.choice([(0, 0, -1), (0, 0, 1), (1, 0, 0), (0, 1, 0)])
+    up = (0, 1, 0) if fwd != (0, 1, 0) else (0, 0, 1)
+    right = _vcross(fwd, up)
+    pt = _rand_vec(rng)
+    d = _vdot(fwd, pt)
+    if mode == "dot":
+        verdict = "in front" if d > 0 else "behind"
+        return (f"camera forward {_vec_str(fwd)}, point {_vec_str(pt)}\n"
+                f"dot = {d} -> {verdict}\n")
+    if mode == "cross":
+        return (f"camera forward {_vec_str(fwd)}, up {_vec_str(up)}\n"
+                f"right = forward x up = {_vec_str(right)}\n"
+                f"point {_vec_str(pt)} lateral = dot(right, point) = {_vdot(right, pt)}\n")
+    # a movement relative to the camera basis: express it in (right, up, forward) components
+    move = _rand_vec(rng)
+    comp = (_vdot(right, move), _vdot(up, move), _vdot(fwd, move))
+    return (f"camera basis right {_vec_str(right)} up {_vec_str(up)} fwd {_vec_str(fwd)}\n"
+            f"move {_vec_str(move)} in camera space = {_vec_str(comp)}\n")
+
+
+SynthMathGenerator._vector = _gen_vector
+SynthMathGenerator._matrix = _gen_matrix
+SynthMathGenerator._transform = _gen_transform
+SynthMathGenerator._camera = _gen_camera
+SynthMathGenerator._quat = _gen_quat
+SynthMathGenerator._visibility = _gen_visibility
