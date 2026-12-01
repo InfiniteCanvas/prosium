@@ -38,9 +38,13 @@ from synth_math import SynthMathGenerator  # noqa: E402
 
 RULE_NAMES = [n for n, _ in SynthMathGenerator.RULES]
 
-TRAIN_SEEDS = (0, 800)
-GATE_SEEDS = (800, 1000)
+# The split is stratified on seed % 5, not contiguous. See SynthMathGenerator._seed: a
+# contiguous split shifts the operand distribution (the gate's hundreds digits would be ones
+# training never saw), so it measures a distribution shift rather than generalisation.
+TRAIN_PARTITION = "train"
+GATE_PARTITION = "gate"
 gen_mod = SynthMathGenerator()
+gate_gen = SynthMathGenerator(seed_split=GATE_PARTITION)
 
 
 @dataclass(frozen=True)
@@ -85,9 +89,9 @@ def wilson(k: int, n: int, z: float = 1.96) -> tuple[float, float]:
 class CurriculumGen:
     """Documents for one stage, at a fixed depth and form, from a chosen seed range."""
 
-    def __init__(self, stage: Stage, seed_range=(0, 800), seed: int = 0):
+    def __init__(self, stage: Stage, partition: str = TRAIN_PARTITION, seed: int = 0):
         self.stage = stage
-        self.gen = SynthMathGenerator(seed_range=seed_range)
+        self.gen = SynthMathGenerator(seed_split=partition)
         self.rng = random.Random(seed)
 
     def doc(self) -> str:
@@ -124,8 +128,8 @@ class CurriculumSource:
     def __init__(self, stage_idx: int, rehearsal: float = 0.15, seed: int = 0):
         self.stage = STAGES[stage_idx]
         self.rehearsal = rehearsal
-        self.own = CurriculumGen(self.stage, TRAIN_SEEDS, seed=seed)
-        self.earlier = [CurriculumGen(s, TRAIN_SEEDS, seed=seed + 1 + s.idx)
+        self.own = CurriculumGen(self.stage, TRAIN_PARTITION, seed=seed)
+        self.earlier = [CurriculumGen(s, TRAIN_PARTITION, seed=seed + 1 + s.idx)
                         for s in STAGES[:stage_idx]]
         # Interface parity with MixedCorpus so the trainer needs no special-casing.
         self.eval_buf = None
@@ -205,7 +209,7 @@ def gate(model, stage: Stage, n: int = 800, device: str = "cuda", seed: int = 12
     for _ in range(n):
         k = rng.choice(stage.gate_depths())
         name = rng.choice(RULE_NAMES)
-        x = rng.randrange(*GATE_SEEDS)
+        x = gate_gen._seed(rng)          # held-out partition
         parts = [x]
         for _ in range(k):
             x = gen_mod._apply(name, x, gen_mod.mod)

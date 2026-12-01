@@ -113,9 +113,11 @@ class SynthMathGenerator:
     )
 
     def __init__(self, mod: int = 1000, max_poly: int = 3,
-                 seed_range: tuple[int, int] | None = None):
+                 seed_range: tuple[int, int] | None = None,
+                 seed_split: str | None = None):
         self.mod = mod
         self.max_poly = max_poly
+        self.seed_split = seed_split
         # Held-out prompt split. The graded recurrence task draws its starting value from
         # [seed_lo, seed_hi); training uses 0..800 and every gate uses 800..1000. Without the
         # split the probe measures retrieval: at 524 MB of data every prompt in the 90,000-point
@@ -123,6 +125,26 @@ class SynthMathGenerator:
         self.seed_lo, self.seed_hi = seed_range if seed_range else (0, mod)
 
     def _seed(self, rng: random.Random) -> int:
+        """A starting value from the train or gate partition.
+
+        The split is STRATIFIED, not contiguous. A contiguous split (train 000-799, gate
+        800-999) also shifts the operand distribution - the model would never see a hundreds
+        digit of 8 or 9, so the gate would measure a distribution shift rather than
+        generalisation. Measured on the first ladder run: 72% of errors had the last two digits
+        exactly right and only the hundreds digit wrong, and every sampled error had an input
+        hundreds digit of 8 - out of distribution.
+
+        `seed_split="train"` draws seeds with seed % 5 != 0; `"gate"` draws seed % 5 == 0
+        (20% held out). Both partitions therefore span 000-999 uniformly, and every digit
+        position is in distribution on both sides.
+        """
+        if self.seed_split is None:
+            return rng.randrange(self.seed_lo, self.seed_hi)
+        want = self.seed_split == "gate"
+        for _ in range(1000):
+            v = rng.randrange(self.mod)
+            if (v % 5 == 0) == want:
+                return v
         return rng.randrange(self.seed_lo, self.seed_hi)
 
     # ------------------------------------------------------------------ dispatch
