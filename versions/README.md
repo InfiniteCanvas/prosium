@@ -14,6 +14,8 @@ network can learn.
 | [v3](v3-code-math/) | code and maths added to the corpus; curriculum: synthetic maths first, then the mixed corpus | partly run | stage 1 trained to step 916, synth bpb 0.41; the loop flattened by step 499 exactly as on prose |
 | [v4](v4-shallow-loop/) | 4 layers x 12 passes instead of 12 x 4, at equal 48 layer-applications | **dead end** | the shallow arm's pass curve gap is 70x larger (0.344 vs 0.002 nats) but flattens by step 749 |
 | [v5](v5-act/) | adaptive computation time: per-position halting in [min, loops] with a ponder cost | **dead end, decisive** | collapsed to 1.00 passes / std 0.00; price conditioning across five orders of magnitude left the loss identical to four decimals - an inert dial, not a saturated one |
+| [v7-recon](v7-recon/) | byte-reconstruction auxiliary loss on the stage-1 chunk, so the chunk the loop reads carries its bytes | **negative, closed** | four variants; the clean one (router held by a 1.0 anchor) reads the seed at R² 0.000 at step 1,000. Reconstruction is the wrong tool |
+| [v7-lookback](v7-lookback/) | a learned summary of the W bytes before each chunk boundary, added to the loop's input | **running** | the architectural alternative: the loop reads what the chunk *says* as well as what it *means* |
 | [v6](v6-scalar-stop/) | the stop parameter rides the loop as a counter, 0 to 1, with four poolings and a ramped floor; then convergence- and correctness-trained halting | **the answer** | every gating scheme reproduces the same flat pass curve; and separately, **depth in tokens works: 95% against 1%** |
 
 ## The conclusion, in one table
@@ -34,9 +36,14 @@ computation.
 
 So the capacity was never missing. It is present and unusable within a single forward pass at
 this scale, while being freely available across tokens. **Depth in weights compiles away;
-depth in tokens does not.** The loop was the wrong instrument, not an under-trained one, and
-the next step is the RLVR stage the premise always pointed at: the synthetic maths gives a
-verifier, 95% chain accuracy gives a behaviour to reinforce.
+depth in tokens does not.**
+
+Then the question moved upstream, and the answer is in `docs/findings.md` §13: **the chunk
+state the loop reads does not carry the bytes.** A linear probe recovers the seed from the
+loop's input at R² 0.025, an MLP at 0.001, while the same probe reads it at 0.984 from the byte
+embedding. The loop was never given the operands — which explains every flat pass curve above.
+Reconstruction could not fix it (v7-recon). The loop reads what the chunk *means*; it needs
+what the chunk *says*. v7-lookback gives it both.
 
 ## What every version must report
 

@@ -1,6 +1,6 @@
 # v7 — the loop, given a reason
 
-**Status: plan — UNDER REVISION after audit; see the audit block at the end.** Six versions established that our loop compiles away, and the last two
+**Status: superseded.** The audit found its central diagnostic was a measurement bug, and its stage 2 (byte-reconstruction) was run and failed — see `v7-recon/`. The direction that survives is `v7-lookback/`. Kept for the record. Six versions established that our loop compiles away, and the last two
 sessions established *why*. v7 keeps the architecture the user wants — H-Net chunking with a
 looped inner net between Inkling's pre and post blocks — and changes the one thing that was
 never right: the objective.
