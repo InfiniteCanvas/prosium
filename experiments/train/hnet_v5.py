@@ -522,7 +522,11 @@ class InnerLoopedNet(nn.Module):
                 acc = acc + halt_now * m_next
                 cum = cum + halt_now
                 remaining = (1.0 - cum).clamp_min(0.0)
-                passes_used = passes_used + remaining.detach()
+                # NOT detached: the ponder cost is what teaches the halting head to stop.
+                # Detached, it is a constant added to the loss whose gradient never reaches
+                # halt_head, and the model spends every pass available - which is exactly what
+                # happened at weight 0.01 and again at weight 0.1.
+                passes_used = passes_used + remaining
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta * \
                     (remaining > 1e-3).to(m.dtype)
             else:
@@ -540,8 +544,19 @@ class InnerLoopedNet(nn.Module):
             # extra pass costs something and is only worth it where it buys accuracy
             self.last_ponder = passes_used.mean()
             with torch.no_grad():
-                self.last_act = (float(passes_used.mean()),
-                                 float((cum < 1 - 1e-3).float().mean()))
+                # The mean alone cannot tell adaptive computation from a fixed R in a new
+                # costume: a model that halts at pass 11 for every position is just R=11.
+                # The spread is the thing that distinguishes them.
+                flat = passes_used.flatten()
+                self.last_act = {
+                    "mean": float(flat.mean()),
+                    "std": float(flat.std()) if flat.numel() > 1 else 0.0,
+                    "p10": float(flat.quantile(0.1)),
+                    "p50": float(flat.quantile(0.5)),
+                    "p90": float(flat.quantile(0.9)),
+                    "frac_at_min": float((flat <= self.act_min + 1e-3).float().mean()),
+                    "frac_at_max": float((flat >= n_passes - 1e-3).float().mean()),
+                }
             return self.out_norm(acc)[..., : self.d_parent]
         return self.out_norm(m)[..., : self.d_parent]
 

@@ -99,10 +99,54 @@ re-propose them:
   under test.
 - The **real** open question is Q3: **does the model consolidate invented names in
   context?** See `docs/architecture-sweep.md` Block C and `docs/findings.md`.
+- **Do not propose a fixed-R loop again without reading the finding below.** Looped depth at
+  this scale does not survive training as inference-time computation. The mechanism is known
+  and reproduced four times; more of the same is not an experiment.
 
 Target for the first model: **~80–150M params, looped depth, dynamic encoding, emergent
 entity awareness, byte-level.** Build the training harness first; keep the architecture
 minimal and make one change at a time so failures stay attributable.
+
+### The loop finding, and the versions that produced it
+
+The project's premise was that looping buys capacity for free: `L` shared layers applied `R`
+times cost `L` parameters and `L·R` compute, and this box has compute to spare. The premise
+is sound about *parameters*. It is wrong about *inference*.
+
+**A fixed-R loop is load-bearing while the rest of the network is immature, and then the
+model finds a one-pass circuit that does the same thing.** Measured four times, in four
+different settings, with two instruments that agree:
+
+| setting | loop ablation | what happened |
+| --- | --- | --- |
+| v1, 156.6M, prose | −4.12 nats at step 1,000 → **0.000** by step 5,000 | held-out bpb fell 2.37 → 1.41 while the loop went idle |
+| v2, 58M, empty latent state | −0.34 → −0.68, a third of v1's | **twice** the gradient share: used more, needed less |
+| recurrence task, exact answers | R=4 trained to 0.346 nats, R=1 to 1.214 | but R=4 predicted *identically* with 1 or 4 passes |
+| curriculum stage 1, verified maths | n1:0.458→n4:0.453 at step 227 | dead flat by step 499, at bpb 0.42 |
+
+Five mechanical fixes were applied first and all worked as designed without changing the
+outcome: tied router projections, gate init 1.0, 12 layers as three GGGA cycles, the middle
+stage's residual removed, and an orthogonal write with a write norm. They are why the
+architecture trains stably; they are not why the loop would matter.
+
+Two things *do* delay the collapse, and both are dead ends so far:
+
+- **Shallower passes.** Holding total work at 48 layer-applications but cutting each pass
+  from 12 layers to 4 (4×12 instead of 12×4) gives n1:0.798 → n4:0.454 at step 249 — a
+  0.344-nat gap against the deep version's 0.002, seventy times larger. It still flattens,
+  by step 749.
+- **Adaptive computation time** (`--inner-act`). Each position halts itself in
+  `[inner_act_min, inner_loops]` and a ponder cost charges for the passes used. This is the
+  current attempt. The ponder weight is a knife edge: 0.01 spends all 11 passes for every
+  position, 0.20 spends 1. Both are degenerate — a mean with no spread is a fixed R wearing
+  adaptive clothes, which is why `act` logs std and p10/p90 and not just the mean.
+
+**What this means for the next architecture proposal.** Buying serial depth in weights at
+58–157M has failed four times. The untested alternatives are depth in *tokens* (chain of
+thought; the synthetic maths generator already produces exactly-verifiable answers, which is
+the precondition for an RLVR stage) and plain scale. If you propose another loop variant, say
+which of those four measurements it overturns and how you will tell.
+
 
 ---
 
@@ -214,6 +258,91 @@ Do not "helpfully" add these:
   plausible assumptions and were wrong (e.g. `gutenberg_clean_en` is not clean; the "128 GB"
   reading; the corpus token estimate).
 - When a doc contradicts a measurement, **fix the doc**, including this one.
+---
+
+## Mistakes this project has already made
+
+Every one of these produced a confident, wrong result that was reported before it was caught.
+They are here because knowing the shape of an error is what lets you catch the next one.
+
+### Measurement errors, the expensive class
+
+- **An inverted sign, repeated for many rounds.** The ablation delta was documented as
+  "positive means the inner stack helps" when the arithmetic made negative the helpful
+  direction. Every ablation reading in the docs during that period was interpreted backwards.
+  *Guard:* when a metric is a difference, write the sign convention into the log line and the
+  docstring, and sanity-check the first value against the uniform floor.
+- **Reading a curve off too few points.** Three points showed -4.12, -0.34, -0.011 and were
+  called "a clean decay to zero". A fourth point, -0.056, contradicted it, and a correction
+  was issued saying "there may be a floor". A fifth point, -0.0000, plus an independent
+  checkpoint, showed the original reading was right and the *correction* was wrong. Two
+  corrections in two rounds, both from deciding on one new sample.
+  *Guard:* five points before calling a trend, and a single new point may not overturn an
+  established one - it may only raise a question.
+- **Ablating the path instead of the computation.** Zeroing the inner output, or replacing it
+  with its own input, hands the stage decoder input it never saw. Values past the uniform
+  floor of 5.5452 nats (8 bits over 256 bytes) mean the decoder broke, not that compute was
+  removed. The v1 "compute" ablation read -3.59 nats while the loop's gradient share was
+  0.2% - a decoder depending on the loop's output *shape*, not its work.
+  *Guard:* use the gate-zero ablation (path keeps its shape and scale) and the pass curve;
+  reject anything past uniform.
+- **Gradient share as proof of usefulness.** v2 doubled the inner net's share (5.8% vs 2.9%)
+  while halving the loss it was responsible for (-0.34 against -1.13 nats). Share measures
+  where gradient flows, not what the network needs.
+  *Guard:* significance needs a causal measure - ablation or the pass curve - never share
+  alone.
+- **A short arm is not a small experiment.** 600-step arms with `--warmup-frac 0.10` reach
+  full learning rate by step 60 and measure the wrong regime: the same architecture reads
+  -0.0007 there and -2.96 under a slow schedule. Two arms were also compared at different
+  steps and the difference attributed to the change.
+  *Guard:* match the regime (slow warmup or constant lr at the rate being compared), and
+  compare at matched steps only.
+
+### Silent bugs
+
+- **The ponder cost had no gradient.** `passes_used` was accumulated with `.detach()`, so
+  the ACT cost was a constant added to the loss whose gradient never reached the halting
+  head. Weight 0.01 spent 11 of 12 passes for every position; raising the weight tenfold to
+  0.1 changed nothing, and both runs were meaningless. The bug was found by asking why a
+  tenfold increase had no effect, not by reading the code.
+  *Guard:* for any loss term, check it is in the graph (`assert term.requires_grad`) and that
+  changing its weight changes behaviour.
+- **A launcher set flags it never passed.** `launch_v5_fixed_router.sh` set
+  `INNER_ORTHOGONAL_WRITE=1` and `INNER_WRITE_NORM=1` but only the *other* launcher forwarded
+  them, so a 2,000-step run trained the wrong architecture. Caught by diffing the run's
+  `config.json` against the intended config.
+  *Guard:* after launching, read `config.json` from the run directory and diff it against
+  what you meant to run. Never trust the launcher.
+- **A verifier that was wrong four times, blamed on the generator.** The sympy checker
+  compared `x^5/5!` against `x^5/5` by stripping the bang, read a correct `correct: no` as a
+  broken chain, failed to parse `6x` and `C exp(3x)`, and missed the `chain with rule` form.
+  Each looked like a 25% generator failure rate.
+  *Guard:* when a checker disagrees with a constructive generator, suspect the checker first,
+  and fix it rather than loosening the check.
+- **Real generator bugs the verifier did catch.** The rotation table was indexed one
+  quarter-turn off, so every generated rotation was wrong by 90 degrees; the camera
+  projection used floor division and printed coordinates that were not `f*x/z`.
+  *Lesson:* a second implementation is worth more than a careful first one.
+
+### Probes and process
+
+- **A probe whose prompt never appeared in training.** The chain-of-thought comparison
+  returned 0%/0% at every depth. Both causes were in the probe: the `seed ... k ... answer:`
+  format exists only in an earlier probe, not in the corpus, and generation was capped at 30
+  bytes so the last number was truncated (`361` read as `36`).
+  *Guard:* print three raw generations before believing any accuracy number, and verify the
+  prompt format is one the model has actually seen.
+- **Background jobs that die with the tool call.** `nohup ... &` inside a short-lived shell
+  was reaped when the call returned, leaving empty logs and "started" messages with nothing
+  behind them. Two launches were believed to be running and were not.
+  *Guard:* launch long jobs with `systemd-run --user --unit=... --collect`, then confirm with
+  `systemctl --user is-active` and a non-empty log.
+- **Argument order.** A rewritten launcher was not saved, so `run.sh 0.1 1500` fed `0.1` into
+  `--steps` and argparse exited 2 without writing a log. The unit showed
+  `status=2/INVALIDARGUMENT` and the run directory was empty.
+  *Guard:* a script that fails instantly leaves an empty output directory - check for the
+  first log line, not for the process.
+
 ---
 
 ## Smoke tests: never use a tiny corpus

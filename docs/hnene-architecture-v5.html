@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>H-NeNeNet v5 — adaptive loop depth</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js"></script>
+<style>
+  :root{
+    color-scheme: light dark;
+    --bg:#fbfbfa; --panel:#ffffff; --ink:#16181d; --muted:#63676f; --line:#e3e4e8;
+    --accent:#2f5bd7; --accent-soft:#e8eefc; --warn:#b4610c; --warn-soft:#fdf0e2;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,monospace;
+    --sans:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{ --bg:#14161a; --panel:#1b1e24; --ink:#e9eaee; --muted:#9aa0aa; --line:#2b2f37;
+           --accent:#7c9cf5; --accent-soft:#1d2740; --warn:#e0a25c; --warn-soft:#2e2417; }
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);
+       font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  main{max-width:1080px;margin:0 auto;padding:40px 24px 80px}
+  h1{font-size:24px;margin:0 0 4px;letter-spacing:-.01em}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:32px}
+  h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);
+     margin:40px 0 14px;font-weight:600}
+  .flow{display:flex;flex-wrap:wrap;gap:10px;align-items:stretch}
+  .stage{flex:1 1 160px;min-width:150px;background:var(--panel);border:1px solid var(--line);
+         border-radius:10px;padding:12px 14px}
+  .stage.loop{border-color:var(--accent);background:var(--accent-soft)}
+  .stage .nm{font-weight:600;font-size:13px;margin-bottom:3px}
+  .stage .meta{font-size:11.5px;color:var(--muted);line-height:1.5}
+  .stage .meta b{color:var(--ink);font-weight:600}
+  .arrow{align-self:center;color:var(--muted);font-size:15px}
+  .chips{display:flex;gap:3px;margin-top:8px}
+  .chip{width:10px;height:10px;border-radius:2px;background:var(--line)}
+  .chip.need{background:var(--accent)}
+  .chip.waste{background:var(--warn);opacity:.55}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin-top:10px}
+  .legend span{display:flex;align-items:center;gap:6px}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px}
+  .kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+  .kpi .v{font-size:22px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .kpi .l{font-size:11.5px;color:var(--muted);margin-top:2px}
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px}
+  .chartbox{height:300px;position:relative}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th,td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);
+        font-variant-numeric:tabular-nums}
+  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em}
+  td.num{text-align:right}
+  .neg{color:var(--accent);font-weight:600}
+  .pos{color:var(--warn);font-weight:600}
+  code{font-family:var(--mono);font-size:12px;background:var(--accent-soft);
+       padding:1px 5px;border-radius:4px}
+  .controls{display:flex;align-items:center;gap:14px;margin-bottom:14px;flex-wrap:wrap}
+  input[type=range]{flex:1 1 220px;accent-color:var(--accent)}
+  .readout{font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .readout b{color:var(--ink)}
+  .note{font-size:12px;color:var(--muted);margin-top:12px}
+  footer{margin-top:48px;padding-top:18px;border-top:1px solid var(--line);
+         font-size:11.5px;color:var(--muted)}
+</style>
+</head>
+<body>
+<main>
+  <h1>H-NeNeNet v5</h1>
+  <div class="sub">Two-stage dynamic chunking on GGGA, with a looped inner net whose depth is chosen per position. 32.8M parameters, synthetic mathematics.</div>
+
+  <h2>Pipeline</h2>
+  <div class="flow">
+    <div class="stage"><div class="nm">bytes</div><div class="meta">4096 per window<br>256-way, no tokeniser</div></div>
+    <div class="arrow">→</div>
+    <div class="stage"><div class="nm">stage 0</div><div class="meta">d <b>256</b> · 4 enc + 4 dec<br>GGGA · keep <b>1/4.57</b><br>→ 896 chunks</div></div>
+    <div class="arrow">→</div>
+    <div class="stage"><div class="nm">stage 1</div><div class="meta">d <b>448</b> · 5 middle + 4 dec<br>GGGA · keep <b>1/8</b><br>→ ~112 tokens</div></div>
+    <div class="arrow">→</div>
+    <div class="stage loop"><div class="nm">inner loop ⟲</div>
+      <div class="meta">d <b>480</b> · <b>4</b> layers per pass<br>up to <b>12</b> passes<br>halts per position</div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="arrow">→</div>
+    <div class="stage"><div class="nm">dechunk ×2</div><div class="meta">112 → 896 → 4096<br>byte head 256</div></div>
+  </div>
+  <div class="legend">
+    <span><i class="chip need" style="display:inline-block"></i> passes that buy accuracy (2)</span>
+    <span><i class="chip waste" style="display:inline-block"></i> passes the model spends (≈11)</span>
+    <span><i class="chip" style="display:inline-block"></i> unused headroom</span>
+  </div>
+
+  <h2>What the loop is worth</h2>
+  <div class="kpis">
+    <div class="kpi"><div class="v">0.062</div><div class="l">nats from pass 1 → 2</div></div>
+    <div class="kpi"><div class="v">2</div><div class="l">passes until the curve is flat</div></div>
+    <div class="kpi"><div class="v" id="kpi-mean">10.8</div><div class="l">passes the model chooses</div></div>
+    <div class="kpi"><div class="v">5.4×</div><div class="l">compute over-spend</div></div>
+  </div>
+
+  <h2>Pass curve, measured at step 249</h2>
+  <div class="panel">
+    <div class="controls">
+      <label for="r">passes</label>
+      <input id="r" type="range" min="1" max="12" step="1" value="2">
+      <div class="readout">loss <b id="out-loss">0.449</b> · <b id="out-apps">8</b> layer-applications · <b id="out-x">1.0×</b> the useful work</div>
+    </div>
+    <div class="chartbox"><canvas id="plot"></canvas></div>
+    <div class="note">The second pass earns 0.062 nats. Passes 3 through 12 change the loss by less than a thousandth each — the loop does its work once and then idles, which is why the ponder cost exists: without one the model takes all twelve.</div>
+  </div>
+
+  <h2>Why the loop keeps getting compiled away</h2>
+  <div class="panel">
+    <table>
+      <thead><tr><th>version</th><th>what changed</th><th class="num">loop ablation</th><th class="num">gradient share</th><th>pass curve</th></tr></thead>
+      <tbody>
+        <tr><td>v1 · 156.6M</td><td>the five fixes: tied router, open gate, 12 layers, no middle residual, orthogonal write</td><td class="num">−4.12 → <b>0.000</b><br><span class="note">step 1,000 → 5,000</span></td><td class="num">0.1–0.2%</td><td>flat after step 5,000</td></tr>
+        <tr><td>v2 · 58M</td><td>loop state starts empty, input read every pass</td><td class="num">−0.34 → <b>−0.68</b><br><span class="note">a third of v1's</span></td><td class="num"><b>5.8%</b></td><td>flat</td></tr>
+        <tr><td>v4 · 32.8M</td><td>4 layers per pass × 12 instead of 12 × 4, equal total work</td><td class="num">—</td><td class="num">1.25%</td><td class="neg">−0.344 at step 249</td></tr>
+        <tr><td><b>v5 · 32.8M</b></td><td>same, plus per-position halting and a ponder cost</td><td class="num">—</td><td class="num">—</td><td class="neg">−0.062, flat after 2</td></tr>
+      </tbody>
+    </table>
+    <div class="note">v2 is the warning in this table: it doubled the gradient share while halving the loss the loop was responsible for. Being used is not the same as being needed.</div>
+  </div>
+
+  <h2>The finding</h2>
+  <div class="panel">
+    <p style="margin:0 0 10px">A fixed-R loop is load-bearing while the rest of the network is immature, and then the model finds a one-pass circuit that does the same thing. Four independent settings show it: 156.6M on prose, 58M on prose, a synthetic recurrence task with exact answers, and a curriculum stage on verified mathematics where held-out bpb reached 0.42 while the pass curve went flat.</p>
+    <p style="margin:0">Making a pass too shallow to finish the job delays this — 4 layers per pass shows a 0.344-nat gap between one pass and four, seventy times the deep version's — but does not prevent it. Adaptive depth is the current attempt: charge for the passes used, so that spending one is only worth it where it buys accuracy.</p>
+  </div>
+
+  <footer>
+    Measurements from <code>runs/</code>; generators verified against sympy (2000 documents, 0 failures). Chart is the clean gate-zero ablation and the pass-count curve — the two instruments that survived contact with the data.
+  </footer>
+</main>
+
+<script>
+(function () {
+  var CURVE = {1:0.511, 2:0.449, 3:0.454, 4:0.448, 5:0.453, 6:0.448,
+               7:0.452, 8:0.448, 9:0.451, 10:0.448, 11:0.450, 12:0.448};
+  var MEAN = 10.8, NEEDED = 2;
+
+  var chips = document.getElementById('chips');
+  for (var i = 1; i <= 12; i++) {
+    var c = document.createElement('span');
+    c.className = 'chip' + (i <= NEEDED ? ' need' : (i <= Math.round(MEAN) ? ' waste' : ''));
+    chips.appendChild(c);
+  }
+
+  var css = getComputedStyle(document.documentElement);
+  var accent = css.getPropertyValue('--accent').trim() || '#2f5bd7';
+  var ink = css.getPropertyValue('--ink').trim() || '#16181d';
+  var muted = css.getPropertyValue('--muted').trim() || '#63676f';
+  var line = css.getPropertyValue('--line').trim() || '#e3e4e8';
+  var warn = css.getPropertyValue('--warn').trim() || '#b4610c';
+
+  var labels = Object.keys(CURVE).map(function (k) { return k; });
+  var data = Object.keys(CURVE).map(function (k) { return CURVE[k]; });
+
+  var ctx = document.getElementById('plot');
+  new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: labels,
+      datasets: [
+        { label: 'loss', data: data, borderColor: accent, backgroundColor: accent + '22',
+          fill: true, tension: 0.25, pointRadius: 4, pointHoverRadius: 6, borderWidth: 2 },
+        { label: 'the model halts here', data: labels.map(function (k) {
+            return Math.abs(Number(k) - MEAN) < 0.6 ? CURVE[k] : null; }),
+          borderColor: warn, backgroundColor: warn, pointRadius: 9, pointStyle: 'rectRot',
+          showLine: false }
+      ]
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      animation: { duration: 700 },
+      scales: {
+        y: { beginAtZero: false, title: { display: true, text: 'loss (nats)' },
+             grid: { color: line }, ticks: { color: muted } },
+        x: { title: { display: true, text: 'loop passes' },
+             grid: { display: false }, ticks: { color: muted } }
+      },
+      plugins: {
+        legend: { labels: { color: ink, boxWidth: 12, usePointStyle: true } },
+        tooltip: { callbacks: { label: function (c) {
+          return c.dataset.label + ': ' + c.parsed.y.toFixed(3) + ' nats'; } } }
+      }
+    }
+  });
+
+  var r = document.getElementById('r');
+  var outLoss = document.getElementById('out-loss');
+  var outApps = document.getElementById('out-apps');
+  var outX = document.getElementById('out-x');
+  function redraw() {
+    var n = Number(r.value);
+    outLoss.textContent = CURVE[n].toFixed(3);
+    outApps.textContent = (n * 4);
+    outX.textContent = (n / NEEDED).toFixed(1) + '×';
+  }
+  r.addEventListener('input', redraw);
+  redraw();
+})();
+</script>
+</body>
+</html>
