@@ -102,6 +102,47 @@ synth 2 GB) · 10,000 steps.
 `passes=` in the training log from step 0, and the eval record's `act` block: mean, std, p10,
 p50, p90, fraction at the minimum and at the maximum — over windows now, not positions.
 
+## The ramp postpones; it does not fix
+
+With the floor decaying 12 -> 1 over 1,200 steps, the pass count tracked it exactly:
+floor 11 -> passes 12, floor 10 -> 11, floor 9 -> 10, and at floor 1, **passes 2.00**. The
+counter halts at the first permitted pass every time. The `+1` is the counting convention, not
+a choice — one pass per forced iteration plus the first permitted one. The ramp buys the loop
+time to become useful; it does not make it useful.
+
+## Stopping on convergence (the deployable signal)
+
+The ponder cost cannot work: in training, skipping a useless loop lowers the loss, so the
+cheapest policy is always to stop; at deployment the loss does not exist at all. So the halt
+signal was retrained against **state convergence**, which is computable at inference from the
+loop alone.
+
+Measured, and the result is the important part: **the loop state never converges.** The
+relative per-pass delta is `1.0, 1.19, 1.11, 1.14, 1.17, 1.24, 1.29` — flat, not decaying.
+Every pass moves the state by as much as the first. There is no settled state to detect,
+which explains why no stopping rule has ever found a natural place to stop. Trained this way
+the head simply runs to the maximum (`frac_at_max = 1.0`).
+
+## Stopping on correctness (the user's rule)
+
+"Do not stop looping while the answer is wrong, and do not depend on loss for deployment."
+Implemented as: in training the target is whether the window is answered above threshold
+accuracy at full depth; the head learns to predict that from the loop state; at deployment the
+head fires alone, with no label and no loss term.
+
+Behaviour is exactly as specified — below 90% accuracy the target is "not done" and it runs
+all 12 passes. But the pass curve says why this cannot help:
+
+| step | n1 | n2 | n12 | gain from 11 extra passes |
+| --- | --- | --- | --- | --- |
+| 99 | 2.326 | 1.926 | 1.906 | 0.42 |
+| 199 | 0.742 | 0.719 | 0.718 | 0.024 |
+| 299 | 0.584 | 0.581 | 0.577 | **0.007** |
+
+Keeping the loop running while the answer is wrong spends twelve passes to change the loss by
+0.007 nats. The loop is not idle because it is allowed to stop — it is idle because additional
+passes no longer change the output.
+
 ## Success and failure
 
 - **Success:** `passes` settles above the minimum with a spread across windows, the pass curve

@@ -95,7 +95,8 @@ class SynthMathGenerator:
         ("fourier", 0.04),
         ("ode", 0.06),
         ("series", 0.09),
-        ("chain", 0.10),
+        ("chain", 0.06),
+        ("answer_pair", 0.12),
         ("verify", 0.07),
         ("vector", 0.11),
         ("matrix", 0.10),
@@ -317,6 +318,31 @@ class SynthMathGenerator:
         if name == "x*2+3":
             return (x * 2 + 3) % mod
         return (x * 4 + 1) % mod
+
+    def _answer_pair(self, rng: random.Random) -> str:
+        """The same recurrence in two forms, so direct-vs-chain can be compared.
+
+        Both variants share one prefix and differ in the operator that follows it:
+
+            series x*2+1 seed 13 n 05 ⇛ 447                  answer only
+            series x*2+1 seed 13 n 05 ⇝ 13→27→55→111→223→447   worked steps
+
+        A probe can supply either operator as the prompt and compare accuracies on the same
+        distribution. Without a bare-answer form in the corpus the comparison is impossible,
+        which is what made the earlier chain-of-thought probe return 0%/0% (a probe bug: the
+        prompt it used existed only in an earlier probe, not in training).
+        """
+        name, _ = self.RULES[rng.randrange(len(self.RULES))]
+        k = rng.randint(2, 10)
+        x = rng.randrange(self.mod)
+        parts = [x]
+        for _ in range(k):
+            x = self._apply(name, x, self.mod)
+            parts.append(x)
+        prefix = f"series {name} seed {parts[0]:03d} n {k:02d}"
+        if rng.random() < 0.5:
+            return prefix + f" ⇛ {parts[-1]}\n"
+        return prefix + " ⇝ " + "→".join(str(v) for v in parts) + "\n"
 
     def _chain(self, rng: random.Random) -> str:
         name, _ = self.RULES[rng.randrange(len(self.RULES))]

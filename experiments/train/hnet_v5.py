@@ -206,6 +206,18 @@ class HNetV5Config:
     # starts at the maximum and decays: the loop is forced to run while it learns to be worth
     # running, and only then is skipping allowed.
     act_min_final: int = 1
+    # Convergence-trained halting. The ponder cost cannot work in training (skipping a useless
+    # loop lowers the loss, so the cheapest policy is always to stop) and does not exist at
+    # deployment at all. So the halt signal is instead trained against a self-supervised
+    # target: the relative change in the loop state between this pass and the next. A state
+    # still moving has not converged, and that is measurable at inference from the loop alone.
+    # Correctness-gated halting, from the user: do not stop looping while the answer is wrong,
+    # and do not depend on the loss at deployment. In training the target comes from whether
+    # the window is actually answered correctly; at deployment the head predicts it from the
+    # loop state alone, so the deployed rule needs no labels and no loss.
+    inner_stop_correctness: bool = False
+    inner_stop_convergence: bool = False
+    conv_tau: float = 0.15
     act_poll_temp: float = 1.0
     act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
@@ -498,7 +510,14 @@ class InnerLoopedNet(nn.Module):
         self.stop_weighted = bool(getattr(cfg, "inner_stop_weighted", False))
         self.stop_argmax = bool(getattr(cfg, "inner_stop_argmax", False))
         self.poll_temp = float(getattr(cfg, "act_poll_temp", 1.0))
+        self.stop_conv = bool(getattr(cfg, "inner_stop_convergence", False))
+        self.stop_corr = bool(getattr(cfg, "inner_stop_correctness", False))
+        self.conv_tau = float(getattr(cfg, "conv_tau", 0.15))
+        self.last_conv = None
         if self.stop_scalar:
+            if self.stop_conv or self.stop_corr:
+                self.conv_head = nn.Linear(self.d, 1)
+                nn.init.zeros_(self.conv_head.bias)
             if self.stop_weighted or self.stop_argmax:
                 self.poll_head = nn.Linear(self.d, 1)      # learned voting power per token
             self.stop_head = nn.Linear(self.d, 1)
@@ -553,6 +572,7 @@ class InnerLoopedNet(nn.Module):
             # the stop parameter enters at the loop input as exactly 0; it is done at 1
             n_slots = 1 if self.stop_global else m.shape[1]
             stop = torch.zeros(m.shape[0], n_slots, 1, device=m.device, dtype=m.dtype)
+            hist, incs = [], []
             acc_s = torch.zeros_like(m)
             done = torch.zeros_like(stop)
             passes_s = torch.zeros_like(stop)
@@ -617,7 +637,16 @@ class InnerLoopedNet(nn.Module):
                         src = out.mean(dim=1, keepdim=True)
                     else:
                         src = out
-                    inc = torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
+                    if self.stop_conv or self.stop_corr:
+                        # the increment IS the predicted probability that the state has
+                        # converged. Trained against the relative state delta, which is
+                        # computable at deployment - no loss, no labels.
+                        inc = torch.sigmoid(self.conv_head(src))
+                    else:
+                        inc = torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
+                hist.append(m)
+                incs.append(inc)
+                self.last_incs = incs
                 new_stop = (stop + inc).clamp(max=1.0)
                 just = ((new_stop >= 1.0) & (done < 0.5)).to(m.dtype)
                 acc_s = acc_s + just * m
@@ -673,6 +702,27 @@ class InnerLoopedNet(nn.Module):
         for blk in self.post_blocks:
             m = blk(m)
         if self.stop_scalar and not self.act:
+            if self.stop_conv and len(hist) > 1:
+                # target_r = 1 when the state has stopped moving between r and r+1
+                tg, lo, rel_dbg = [], [], []
+                d0 = (hist[1] - hist[0]).norm(dim=-1) + 1e-6      # first pass sets the scale
+                for r in range(len(hist) - 1):
+                    d = (hist[r + 1] - hist[r]).norm(dim=-1)
+                    rel = d / d0
+                    rel_dbg.append(rel.detach())
+                    # global counter: the window has converged only if EVERY position has.
+                    # Erring toward quality - one position still moving keeps it running.
+                    conv = (rel < self.conv_tau).to(m.dtype)
+                    if self.stop_global or self.stop_weighted or self.stop_argmax:
+                        conv = conv.amin(dim=1, keepdim=True).unsqueeze(-1)
+                    else:
+                        conv = conv.unsqueeze(-1)
+                    tg.append(conv)
+                    lo.append(incs[r])
+                self.last_conv = (lo, tg)
+                self.last_conv_rel = rel_dbg
+            else:
+                self.last_conv = None
             acc_s = acc_s + (1.0 - done) * m
             self.last_ponder = passes_s.mean()
             with torch.no_grad():

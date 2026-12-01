@@ -149,6 +149,31 @@ def check_doc(doc: str) -> list[str]:
             fails.append(f"ode: residual {resid}")
         return fails
 
+    # ---------------------------------------------------------------- answer pair
+    mp = re.match(r"series (\S+) seed (\d+) n (\d+) (⇛|⇝) (.+)", doc.strip())
+    if mp:
+        rule, seed, k, op, body = mp.group(1), int(mp.group(2)), int(mp.group(3)), mp.group(4), mp.group(5)
+        f = RULE_FNS.get(rule)
+        if f:
+            want = seed
+            for _ in range(k):
+                want = f(want)
+            if op == "⇛":
+                got = int(re.findall(r"-?\d+", body)[-1])
+                if got != want:
+                    fails.append(f"answer_pair direct: {got} != {want}")
+            else:
+                vals = [int(v) for v in re.findall(r"-?\d+", body)]
+                if len(vals) != k + 1:
+                    fails.append(f"answer_pair chain length {len(vals)} != {k+1}")
+                elif vals[0] != seed:
+                    fails.append("answer_pair chain seed")
+                elif vals[-1] != want:
+                    fails.append(f"answer_pair chain end {vals[-1]} != {want}")
+                elif any(f(vals[i]) != vals[i+1] for i in range(len(vals)-1)):
+                    fails.append("answer_pair chain step")
+        return fails
+
     # ---------------------------------------------------------------- verify forms
     mv = re.search(r"check: (.+)\ncorrect: (yes|no)", doc)
     if mv:

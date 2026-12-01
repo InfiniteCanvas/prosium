@@ -71,6 +71,9 @@ def build_config(args) -> HNetV5Config:
                            inner_stop_global=args.inner_stop_global,
                            inner_stop_weighted=args.inner_stop_weighted,
                            inner_stop_argmax=args.inner_stop_argmax,
+                           inner_stop_convergence=args.inner_stop_convergence,
+                           inner_stop_correctness=args.inner_stop_correctness,
+                           conv_tau=args.conv_tau,
                            act_min_final=args.act_min_final,
                            act_poll_temp=args.act_poll_temp,
                            inner_act_cond=args.inner_act_cond,
@@ -109,6 +112,9 @@ def build_config(args) -> HNetV5Config:
                       inner_stop_global=args.inner_stop_global,
                       inner_stop_weighted=args.inner_stop_weighted,
                       inner_stop_argmax=args.inner_stop_argmax,
+                      inner_stop_convergence=args.inner_stop_convergence,
+                      inner_stop_correctness=args.inner_stop_correctness,
+                      conv_tau=args.conv_tau,
                       act_min_final=args.act_min_final,
                       act_poll_temp=args.act_poll_temp,
                       inner_act=args.inner_act, inner_act_min=args.inner_act_min,
@@ -495,6 +501,14 @@ def main():
                          "loss falls 5.5 -> 0.3 during training, so the same price becomes "
                          "relatively more expensive and the halting head flips regime. "
                          "Prefer --act-ponder-lambda.")
+    ap.add_argument("--inner-stop-correctness", action="store_true",
+                    help="halt on predicted correctness: trained on whether the window is "
+                         "answered right, predicted from the state at deployment")
+    ap.add_argument("--corr-tau", type=float, default=0.9)
+    ap.add_argument("--inner-stop-convergence", action="store_true",
+                    help="train the halt signal against state convergence instead of a ponder cost - convergence is measurable at inference, loss is not")
+    ap.add_argument("--conv-tau", type=float, default=0.15)
+    ap.add_argument("--conv-weight", type=float, default=1.0)
     ap.add_argument("--act-ramp-frac", type=float, default=0.5,
                     help="decay the forced pass floor from inner_loops to act_min_final "
                          "over this fraction of training, so the loop runs while it learns "
@@ -711,7 +725,7 @@ def main():
             lo = cfg.inner_loops - (cfg.inner_loops - args.act_min_final) * frac
             model.stage0.child.child.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
-        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = 0.0
+        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = 0.0
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
@@ -723,6 +737,29 @@ def main():
                                             chunk_rate_weight=args.chunk_rate_weight,
                                             chunk_rate_stages=chunk_rate_stages)
             total = loss + al
+            if args.inner_stop_correctness:
+                # target: was this window answered correctly at full depth? Free in training,
+                # unavailable at deployment - the head learns to predict it from the state.
+                with torch.no_grad():
+                    acc_t = (logits.argmax(-1) == y).float().mean(dim=1, keepdim=True)
+                    tgt = (acc_t >= args.corr_tau).float().unsqueeze(-1)
+                _incs = getattr(model.stage0.child.child, "last_incs", None)
+                if _incs:
+                    cl = sum(torch.nn.functional.binary_cross_entropy(
+                        p.float().clamp(1e-6, 1 - 1e-6),
+                        tgt.expand_as(p)) for p in _incs) / len(_incs)
+                    acc_conv += float(cl) / args.grad_accum
+                    total = total + args.conv_weight * cl
+            _conv = getattr(model.stage0.child.child, "last_conv", None)
+            if args.inner_stop_convergence and _conv is not None:
+                # supervised: the halt signal predicts whether the state has converged, which
+                # is computable at deployment from the loop alone - unlike the loss
+                lo, tg = _conv
+                cl = sum(torch.nn.functional.binary_cross_entropy(
+                    p.float().clamp(1e-6, 1 - 1e-6), t.float()) for p, t in zip(lo, tg))
+                cl = cl / max(len(lo), 1)
+                acc_conv += float(cl) / args.grad_accum
+                total = total + args.conv_weight * cl
             if args.inner_act or args.inner_stop_scalar:
                 # v5: charge for the loop passes actually used. Without this the halting head
                 # never halts; with a fixed nats price the charge is scale-dependent, which
@@ -825,7 +862,7 @@ def main():
                 rec["recall"] = recall_probe(
                     model, probe_prose, device,
                     distances=tuple(int(d) for d in args.recall_distances.split(",")))
-                if (step + 1) % args.entity_every == 0:
+                if args.entity_every > 0 and (step + 1) % args.entity_every == 0:
                     rec["entity"] = name_split(model, corpus.probe_docs, device)
             samples = None
             if args.samples_every and (step + 1) % args.samples_every == 0:
