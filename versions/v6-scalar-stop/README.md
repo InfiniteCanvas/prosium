@@ -187,6 +187,26 @@ those layers, so the loop was never the only serial resource. Isolating it would
 whose depth exceeds the outer stack, or a deliberately shallow outer stack — neither of which
 was run.
 
+## Training only on direct answers does not teach one-pass composition
+
+The 95%-vs-1% result left an obvious hole: the direct arm was never trained against, because
+the loss treats both formats identically. So a model was trained with **no worked chains at
+all** — direct answers only, 1,000 steps, bpb 0.576.
+
+It produces confident, well-formed, wrong answers:
+
+    k=2 want=181  got '973'
+    k=4 want=934  got '236'
+    k=8 want=189  got '937'
+
+Exact match: **0% at every depth**, including depth 2. The low bpb is the format being
+predictable — three digits and a newline — not the answer being right. This is why token
+accuracy and bpb must be measured separately: bpb 0.576 looks like a model that knows the task.
+
+So the 1% was not a training-pressure artifact. One-pass composition of a depth-2 recurrence
+fails even when it is the only thing trained on. The loop does not do it, and neither does the
+rest of the network.
+
 ## Success and failure
 
 - **Success:** `passes` settles above the minimum with a spread across windows, the pass curve
