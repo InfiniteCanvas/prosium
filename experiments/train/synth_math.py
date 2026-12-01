@@ -112,9 +112,18 @@ class SynthMathGenerator:
         ("visibility", 0.07),
     )
 
-    def __init__(self, mod: int = 1000, max_poly: int = 3):
+    def __init__(self, mod: int = 1000, max_poly: int = 3,
+                 seed_range: tuple[int, int] | None = None):
         self.mod = mod
         self.max_poly = max_poly
+        # Held-out prompt split. The graded recurrence task draws its starting value from
+        # [seed_lo, seed_hi); training uses 0..800 and every gate uses 800..1000. Without the
+        # split the probe measures retrieval: at 524 MB of data every prompt in the 90,000-point
+        # space has been seen ~19 times (docs/audit-scale.md B1).
+        self.seed_lo, self.seed_hi = seed_range if seed_range else (0, mod)
+
+    def _seed(self, rng: random.Random) -> int:
+        return rng.randrange(self.seed_lo, self.seed_hi)
 
     # ------------------------------------------------------------------ dispatch
     def doc(self, rng: random.Random) -> str:
@@ -325,6 +334,23 @@ class SynthMathGenerator:
             return (x * 2 + 3) % mod
         return (x * 4 + 1) % mod
 
+    def _depth_pair(self, rng: random.Random, k: int) -> str:
+        """One recurrence at a fixed depth, in the direct or chain form.
+
+        The curriculum's graded unit: (rule, seed, k) -> answer is deterministic, so a model
+        that memorises prompts gets 0 on a held-out seed range and only the algorithm
+        generalises."""
+        name, _ = self.RULES[rng.randrange(len(self.RULES))]
+        x = self._seed(rng)
+        parts = [x]
+        for _ in range(k):
+            x = self._apply(name, x, self.mod)
+            parts.append(x)
+        prefix = f"series {name} seed {parts[0]:03d} n {k:02d}"
+        if rng.random() < 0.5 or FORCE_DIRECT:
+            return prefix + f" ⇛ {parts[-1]}\n"
+        return prefix + " ⇝ " + "→".join(str(v) for v in parts) + "\n"
+
     def _answer_pair(self, rng: random.Random) -> str:
         """The same recurrence in two forms, so direct-vs-chain can be compared.
 
@@ -340,7 +366,7 @@ class SynthMathGenerator:
         """
         name, _ = self.RULES[rng.randrange(len(self.RULES))]
         k = rng.randint(2, 10)
-        x = rng.randrange(self.mod)
+        x = self._seed(rng)
         parts = [x]
         for _ in range(k):
             x = self._apply(name, x, self.mod)
@@ -355,7 +381,7 @@ class SynthMathGenerator:
             return self._answer_pair(rng)
         name, _ = self.RULES[rng.randrange(len(self.RULES))]
         k = rng.randint(2, 12)
-        x = rng.randrange(self.mod)
+        x = self._seed(rng)
         parts = [x]
         for _ in range(k):
             x = self._apply(name, x, self.mod)
@@ -371,7 +397,7 @@ class SynthMathGenerator:
     def _verify(self, rng: random.Random) -> str:
         name, _ = self.RULES[rng.randrange(len(self.RULES))]
         k = rng.randint(2, 9)
-        x = rng.randrange(self.mod)
+        x = self._seed(rng)
         parts = [x]
         for _ in range(k):
             x = self._apply(name, x, self.mod)

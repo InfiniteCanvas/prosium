@@ -510,6 +510,12 @@ def main():
     ap.add_argument("--synth-force-direct", action="store_true",
                     help="strip the token escape hatch: only bare answers, no worked "
                          "chains, so the inner loop is the only serial resource")
+    ap.add_argument("--curriculum-stage", type=int, default=-1,
+                    help="train one rung of the mastery ladder (see curriculum.py); "
+                         "replaces the synthetic source with that stage plus rehearsal")
+    ap.add_argument("--curriculum-rehearsal", type=float, default=0.15)
+    ap.add_argument("--gate-at-end", action="store_true",
+                    help="run the stage gate on the final checkpoint and log pass/fail")
     ap.add_argument("--inner-lookback", type=int, default=0,
                     help="window W: add a learned summary of the W bytes before each chunk "
                          "boundary to the loop input, so the loop reads what the chunk says")
@@ -659,15 +665,28 @@ def main():
     if total_corpus_bytes < 300_000_000 and not (args.allow_small_corpus or args.smoke):
         sys.exit("refusing <300 MB of corpus (AGENTS.md 'Smoke tests'); pass "
                  "--allow-small-corpus or --smoke and do not use the result as evidence")
-    corpus = MixedCorpus(
-        str(ROOT / "data/processed/fineweb_edu.jsonl"),
-        str(ROOT / "data/processed/gutenberg_norm.jsonl"),
-        str(ROOT / "data/processed/splits/gutenberg_split.json"),
-        fineweb_bytes=args.fineweb_bytes, gutenberg_bytes=args.gutenberg_bytes,
-        code_path=args.code_path, math_path=args.math_path,
-        code_bytes=int(args.code_bytes), math_bytes=int(args.math_bytes),
-        synth_bytes=int(args.synth_bytes),
-        cache_dir=args.cache_dir)
+    if args.curriculum_stage >= 0:
+        # The mastery ladder replaces the synthetic source entirely: one rung at a fixed depth
+        # and form, from a held-out seed split, plus rehearsal of every earlier rung so a later
+        # stage cannot erase an earlier one.
+        from curriculum import CurriculumSource, STAGES
+        _st = STAGES[args.curriculum_stage]
+        print(f"curriculum stage {_st.idx} {_st.name}: depths={_st.depths} form={_st.form} "
+              f"rehearsal={args.curriculum_rehearsal}", flush=True)
+        corpus = CurriculumSource(args.curriculum_stage,
+                                  rehearsal=args.curriculum_rehearsal,
+                                  seed=args.seed)
+        corpus.eval_buf = None
+    else:
+        corpus = MixedCorpus(
+            str(ROOT / "data/processed/fineweb_edu.jsonl"),
+            str(ROOT / "data/processed/gutenberg_norm.jsonl"),
+            str(ROOT / "data/processed/splits/gutenberg_split.json"),
+            fineweb_bytes=args.fineweb_bytes, gutenberg_bytes=args.gutenberg_bytes,
+            code_path=args.code_path, math_path=args.math_path,
+            code_bytes=int(args.code_bytes), math_bytes=int(args.math_bytes),
+            synth_bytes=int(args.synth_bytes),
+            cache_dir=args.cache_dir)
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
     rng = random.Random(args.seed)
