@@ -68,6 +68,8 @@ def build_config(args) -> HNetV5Config:
                            inner_gate_init=args.inner_gate_init,
                            inner_act=args.inner_act, inner_act_min=args.inner_act_min,
                            inner_stop_scalar=args.inner_stop_scalar,
+                           chunk_recon=args.chunk_recon,
+                           chunk_recon_weight=args.chunk_recon_weight,
                            inner_stop_global=args.inner_stop_global,
                            inner_stop_weighted=args.inner_stop_weighted,
                            inner_stop_argmax=args.inner_stop_argmax,
@@ -109,6 +111,8 @@ def build_config(args) -> HNetV5Config:
                       router_tie_middle=args.router_tie,
                       inner_gate_init=args.inner_gate_init,
                       inner_stop_scalar=args.inner_stop_scalar,
+                      chunk_recon=args.chunk_recon,
+                      chunk_recon_weight=args.chunk_recon_weight,
                       inner_stop_global=args.inner_stop_global,
                       inner_stop_weighted=args.inner_stop_weighted,
                       inner_stop_argmax=args.inner_stop_argmax,
@@ -504,6 +508,10 @@ def main():
     ap.add_argument("--synth-force-direct", action="store_true",
                     help="strip the token escape hatch: only bare answers, no worked "
                          "chains, so the inner loop is the only serial resource")
+    ap.add_argument("--chunk-recon", action="store_true",
+                    help="every byte decodable from its stage-1 chunk state + offset, so the "
+                         "chunk the loop reads carries its bytes (eighth finding)")
+    ap.add_argument("--chunk-recon-weight", type=float, default=0.5)
     ap.add_argument("--inner-stop-correctness", action="store_true",
                     help="halt on predicted correctness: trained on whether the window is "
                          "answered right, predicted from the state at deployment")
@@ -731,7 +739,7 @@ def main():
             lo = cfg.inner_loops - (cfg.inner_loops - args.act_min_final) * frac
             model.stage0.child.child.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
-        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = 0.0
+        acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = acc_recon = 0.0
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
@@ -788,6 +796,8 @@ def main():
             (total / args.grad_accum).backward()
             acc += loss.item() / args.grad_accum
             acc_aux += float(al) / args.grad_accum
+            if model.last_recon is not None:
+                acc_recon += float(model.last_recon) / args.grad_accum
             acc_anchor += float(sum(anchors)) / args.grad_accum
             for i, v in enumerate(keepl):
                 keeps[i].append(v)
@@ -800,6 +810,7 @@ def main():
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
             n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
             rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
+                   "recon": acc_recon,
                    "aux": acc_aux, "anchor": acc_anchor,
                    "grad_norm": acc_gnorm / args.grad_accum,
                    "keep0": round(km[0], 3), "keep1": round(km[1], 3),
@@ -816,6 +827,7 @@ def main():
                   f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} n1={n1:.0f} "
                   + (f"passes={acc_ponder:.2f} "
                      if (args.inner_act or args.inner_stop_scalar) else "")
+                  + (f"recon={rec['recon']:.3f} " if rec.get("recon") is not None else "")
                   + f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
                   flush=True)
             pass

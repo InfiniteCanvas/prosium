@@ -183,6 +183,15 @@ class HNetV5Config:
     # logit this cannot collapse to "always stop at the minimum" for free - stopping early
     # requires emitting large increments every pass, which is itself a visible choice.
     inner_stop_scalar: bool = False
+    # Byte-reconstruction on the stage-1 chunk state. Eighth finding: the chunk the loop reads
+    # does not carry its bytes (seed R-squared 0.025), because nothing ever required it to - the
+    # byte head reads digits from stage 0's byte-level path, so the chunked path only ever had
+    # to carry structure. This loss makes every byte in a chunk's span decodable from the chunk
+    # state, conditioned on its offset. Then the loop has the operands, and only then is a pass
+    # curve a measurement of the loop rather than of a reading failure upstream.
+    chunk_recon: bool = False
+    chunk_recon_weight: float = 0.5
+    chunk_recon_max_offset: int = 64
     # Global stop: one counter for the whole window instead of one per position. The state is
     # mean-pooled over the sequence before the increment head, so the loop stops for every
     # token at once. That is the version that actually saves compute - per-position halting
@@ -845,6 +854,7 @@ class Stage(nn.Module):
         residual = self.residual_of(h)      # fp32 stream, zero-init at the start, or None
         z, idx, _ = chunk_fast(h, b)
         self._last_idx = idx                     # byte -> chunk map, for diagnostics only
+        self._last_z = z                         # live chunk state; the loop reads stage 1's
         out = self.child(z)                      # back at d_stage after the child truncates
         d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
         y = d if residual is None else d + residual
@@ -870,6 +880,11 @@ class HNetV5ByteLM(nn.Module):
                        window=cfg.window, center=False,
                        router_tie=cfg.router_tie_outer)
         self.tok_emb = nn.Embedding(256, cfg.d_outer)
+        if cfg.chunk_recon:
+            self.recon_head = nn.Linear(cfg.d_middle, 256)
+            self.recon_pos = nn.Embedding(cfg.chunk_recon_max_offset, cfg.d_middle)
+            nn.init.normal_(self.recon_pos.weight, std=0.02)
+        self.last_recon = None
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
         self.router_ios = []
@@ -950,8 +965,31 @@ class HNetV5ByteLM(nn.Module):
         loss = None
         if targets is not None:
             loss = F.cross_entropy(logits.view(-1, 256), targets.view(-1))
+        if self.cfg.chunk_recon and self.training:
+            loss = self._chunk_recon_loss(idx, x, loss)
         self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
         return logits, loss
+
+    def _chunk_recon_loss(self, idx, x, loss):
+        """Every byte must be decodable from its stage-1 chunk state + offset within the chunk.
+
+        byte -> stage-0 chunk (idx0) -> stage-1 chunk (idx1); the stage-1 chunk state is what
+        the loop reads. Weighted into the LM loss so gradient reaches both chunkings."""
+        z1 = self.stage0.child._last_z                   # [B, T1, d_middle]
+        idx0 = self.stage0._last_idx                     # [B, T]   byte -> chunk0
+        idx1 = self.stage0.child._last_idx               # [B, T0]  chunk0 -> chunk1
+        B, T = idx.shape
+        c1 = idx1.gather(1, idx0.clamp(max=idx1.shape[1] - 1))   # [B, T] byte -> chunk1
+        T1 = z1.shape[1]
+        ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
+        start = torch.full((B, T1), T, device=idx.device, dtype=torch.long)
+        start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)
+        off = (ar - start.gather(1, c1)).clamp(0, self.cfg.chunk_recon_max_offset - 1)
+        state = z1.gather(1, c1.unsqueeze(-1).expand(-1, -1, z1.shape[-1])) + self.recon_pos(off)
+        lr = self.recon_head(state)
+        rec = F.cross_entropy(lr.view(-1, 256), idx.reshape(-1))
+        self.last_recon = rec.detach()
+        return rec * self.cfg.chunk_recon_weight + (loss if loss is not None else 0.0)
 
     # ---- instruments ----------------------------------------------------------
     @torch.no_grad()
