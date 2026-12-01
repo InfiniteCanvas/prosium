@@ -11,6 +11,32 @@ network can learn.
 | --- | --- | --- | --- |
 | [v1](v1-two-stage-pass-through/) | two-stage dynamic chunking on GGGA + a 12-layer looped inner net (R=4), tied routers, gate 1.0, middle residual off, orthogonal write | retired 2026-12-01 | chunking works (entity margin 0.004 → 0.37, bpb 2.37 → 1.41); the loop is decorative from step ~5,000 (clean ablation ~0.000, gradient share 0.1-0.2%) |
 | [v2](v2-latent-loop/) | the loop's state starts **empty** and the input is projected into every pass, so the representation must be built | **rejected** 2026-12-01 | loop takes 2x the gradient share (5.8% vs 2.9%) but its removal costs a third as much (-0.34 vs -1.13 nats); pass curve still flat |
+| [v3](v3-code-math/) | code and maths added to the corpus; curriculum: synthetic maths first, then the mixed corpus | partly run | stage 1 trained to step 916, synth bpb 0.41; the loop flattened by step 499 exactly as on prose |
+| [v4](v4-shallow-loop/) | 4 layers x 12 passes instead of 12 x 4, at equal 48 layer-applications | **dead end** | the shallow arm's pass curve gap is 70x larger (0.344 vs 0.002 nats) but flattens by step 749 |
+| [v5](v5-act/) | adaptive computation time: per-position halting in [min, loops] with a ponder cost | **dead end, decisive** | collapsed to 1.00 passes / std 0.00; price conditioning across five orders of magnitude left the loss identical to four decimals - an inert dial, not a saturated one |
+| [v6](v6-scalar-stop/) | the stop parameter rides the loop as a counter, 0 to 1, with four poolings and a ramped floor; then convergence- and correctness-trained halting | **the answer** | every gating scheme reproduces the same flat pass curve; and separately, **depth in tokens works: 95% against 1%** |
+
+## The conclusion, in one table
+
+The same checkpoint, the same distribution, one prefix from the `answer_pair` generator, two
+operators. Exact match over 100 problems at depths 2, 4, 6 and 8:
+
+| form | depth 2 | depth 4 | depth 6 | depth 8 | overall |
+| --- | --- | --- | --- | --- | --- |
+| direct (`⇛ 447`) | 0% | 4% | 0% | 0% | **1%** |
+| chain (`⇝ 13→27→...→447`) | 96% | 92% | 100% | 92% | **95%** |
+
+The model executes a depth-8 recurrence correctly 92% of the time when it spends tokens, and
+0% when it must compose the same recurrence inside one forward pass — with twelve inner-loop
+passes available. Trained on direct answers **only**, with no worked chains anywhere in the
+data, it still scores 0% at every depth while reaching bpb 0.576: it learns the format, not the
+computation.
+
+So the capacity was never missing. It is present and unusable within a single forward pass at
+this scale, while being freely available across tokens. **Depth in weights compiles away;
+depth in tokens does not.** The loop was the wrong instrument, not an under-trained one, and
+the next step is the RLVR stage the premise always pointed at: the synthetic maths gives a
+verifier, 95% chain accuracy gives a behaviour to reinforce.
 
 ## What every version must report
 
