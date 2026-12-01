@@ -1,0 +1,81 @@
+# v7-lookback — give the loop what the chunk says
+
+**Status: running** (2026-12-01). The A/B against `runs/v6-scalar-stop/direct`.
+
+## The finding it answers
+
+`docs/findings.md` §13. A linear probe on the loop's input at the seed's chunk recovers the
+seed at R² 0.025; an MLP at 0.001; the rule at chance. The same probe reads the seed at 0.984
+from the byte embedding. **The loop never received the operands.** The chunk state is the
+encoder's hidden at a boundary byte — what the chunk *means* — and the byte head gets the
+digits a shorter way round through stage 0's byte-level path, so nothing ever made the chunk
+carry them.
+
+Reconstruction could not fix it (`../v7-recon/`, four variants, the clean one at seed R² 0.000
+with the router held healthy). An auxiliary loss fights the hard-threshold router and loses.
+
+## The change
+
+Give the loop the bytes by construction. For every stage-1 chunk, a learned summary of the W
+bytes **before** its boundary is added to the loop's input:
+
+```
+byte -> stage-0 chunk (idx0) -> stage-1 chunk (idx1);  start[c] = first byte of chunk c
+window[c] = byte embeddings of [start[c] - W, start[c])      zeros before the sequence
+lookback[c] = Linear( depthwise_conv_over_W( window[c] ) )   -> d_middle, zero-initialised
+loop input = chunk_state + lookback
+```
+
+- **Causal-safe.** Only bytes behind the boundary, which the encoder has already seen.
+- **No loss to fight the router.** The router is untouched; the lookback is a skip from the
+  byte path to the loop, not a target.
+- **A no-op at init.** The pointwise is zero-initialised and restored after the generic init
+  pass; verified `max|diff| = 0.0` against the baseline at init. The model is unchanged until
+  it learns to use the lookback.
+- **Cheap.** Depthwise conv `d_outer × W` + pointwise `d_outer → d_middle` ≈ 15K params at
+  the test config, ~0.5%.
+- **The loop is the only route for it.** The lookback enters the loop's input and reaches the
+  byte head only through the loop's output. If byte content helps, it helps *through the loop*.
+
+Verified in a 60-step run: the lookback trains like every other parameter (the step-1 zero is
+the architecture's shared init saddle — `tok_emb` is 0.0 at step 1 and 11.0 at step 5; the
+lookback's pointwise is 1.53 at step 5).
+
+## The A/B
+
+| | baseline (`v6-scalar-stop/direct`) | this run |
+| --- | --- | --- |
+| model | 32.8M, d 160/288/480, 4/5/4, inner 4 × R=12 | identical |
+| data | direct-only synth, no worked chains | identical |
+| loop | fixed R=12, no gating, no ponder cost | identical |
+| router anchor | 0.1 | 0.1 |
+| **byte lookback** | off | **W = 32** |
+
+One difference. Fixed R, because the question is upstream of halting: does the loop compute
+once it can read?
+
+## Three instruments, in order
+
+1. **`probe_loop_reads.py`** — seed R² at the loop input. Baseline 0.025. *This must rise
+   first.* It should, because the lookback hands the loop the raw bytes; if it does not, the
+   probe is looking at the wrong position and must be fixed before anything else is read.
+2. **`probe_cot_pair.py`** — direct exact-match at depths 2–8. Baseline 0%.
+3. **`inner_pass_curve`** — baseline flat (n1 0.649 against n12 0.641).
+
+## What each outcome means
+
+| seed R² | direct acc | pass curve | reading |
+| --- | --- | --- | --- |
+| high | > 0 | falls with passes | the loop reads and computes: **the loop works** |
+| high | > 0 | flat | the answer is computed in one pass through the loop; depth still not needed |
+| high | 0 | flat | **the loop has the operands and cannot use them** — the clean negative the whole line of work has been waiting for |
+| low | — | — | the probe is wrong; fix it before interpreting anything |
+
+The third row is the one that would finally close the question, and it is only trustworthy
+after the first row's precondition is met.
+
+## Kill criteria
+
+- Seed R² does not rise above ~0.5 by step 1,000 → the lookback is not reaching the probe's
+  position; check the chunk-index mapping before touching the model.
+- bpb regresses badly against baseline → the lookback is fighting the LM; lower W or gate it.

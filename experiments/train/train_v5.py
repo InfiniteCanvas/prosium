@@ -69,6 +69,7 @@ def build_config(args) -> HNetV5Config:
                            inner_act=args.inner_act, inner_act_min=args.inner_act_min,
                            inner_stop_scalar=args.inner_stop_scalar,
                            chunk_recon=args.chunk_recon,
+                           inner_lookback=args.inner_lookback,
                            chunk_recon_weight=args.chunk_recon_weight,
                            inner_stop_global=args.inner_stop_global,
                            inner_stop_weighted=args.inner_stop_weighted,
@@ -112,6 +113,7 @@ def build_config(args) -> HNetV5Config:
                       inner_gate_init=args.inner_gate_init,
                       inner_stop_scalar=args.inner_stop_scalar,
                       chunk_recon=args.chunk_recon,
+                      inner_lookback=args.inner_lookback,
                       chunk_recon_weight=args.chunk_recon_weight,
                       inner_stop_global=args.inner_stop_global,
                       inner_stop_weighted=args.inner_stop_weighted,
@@ -508,6 +510,9 @@ def main():
     ap.add_argument("--synth-force-direct", action="store_true",
                     help="strip the token escape hatch: only bare answers, no worked "
                          "chains, so the inner loop is the only serial resource")
+    ap.add_argument("--inner-lookback", type=int, default=0,
+                    help="window W: add a learned summary of the W bytes before each chunk "
+                         "boundary to the loop input, so the loop reads what the chunk says")
     ap.add_argument("--chunk-recon", action="store_true",
                     help="every byte decodable from its stage-1 chunk state + offset, so the "
                          "chunk the loop reads carries its bytes (eighth finding)")

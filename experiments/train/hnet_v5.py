@@ -189,6 +189,13 @@ class HNetV5Config:
     # to carry structure. This loss makes every byte in a chunk's span decodable from the chunk
     # state, conditioned on its offset. Then the loop has the operands, and only then is a pass
     # curve a measurement of the loop rather than of a reading failure upstream.
+    # Byte lookback. Eighth finding: the chunk the loop reads does not carry its bytes, and
+    # reconstruction could not make it. So give the loop the bytes by construction: for every
+    # stage-1 chunk, a learned summary of the W bytes BEFORE its boundary is added to the loop's
+    # input. The chunk state is what the chunk means; the lookback is what it says. Causal-safe
+    # (only bytes behind the boundary), no auxiliary loss, nothing to fight the router.
+    # Zero-initialised, so the model is unchanged at init and learns to use it.
+    inner_lookback: int = 0
     chunk_recon: bool = False
     chunk_recon_weight: float = 0.5
     chunk_recon_max_offset: int = 64
@@ -894,6 +901,13 @@ class HNetV5ByteLM(nn.Module):
         self.supports_incremental = ((cfg.mixer_kind == "attn"
                                       or all(ch.upper() == "A" for ch in pattern))
                                      and all(ch.upper() == "A" for ch in inner_pattern))
+        self._last_emb = None
+        if cfg.inner_lookback > 0:
+            W = int(cfg.inner_lookback)
+            # depthwise conv over the window (sees position within it) then pointwise to d_middle
+            self.lookback_dw = nn.Conv1d(cfg.d_outer, cfg.d_outer, kernel_size=W, groups=cfg.d_outer)
+            self.lookback_pw = nn.Linear(cfg.d_outer, cfg.d_middle)
+            inner.register_forward_pre_hook(self._lookback_hook)
         self._init_weights(cfg)
 
     # ---- init -----------------------------------------------------------------
@@ -927,6 +941,9 @@ class HNetV5ByteLM(nn.Module):
                 nn.init.zeros_(st.residual_proj.weight)
             if st.residual_up is not None:
                 nn.init.zeros_(st.residual_up.weight)
+        if cfg.inner_lookback > 0:
+            nn.init.zeros_(self.lookback_pw.weight)     # lookback starts as a no-op
+            nn.init.zeros_(self.lookback_pw.bias)
 
         # 2. depth-scaled output projections per stack (reference counts residual additions;
         #    every block here has two: attention and FFN).
@@ -961,6 +978,7 @@ class HNetV5ByteLM(nn.Module):
     # ---- forward --------------------------------------------------------------
     def forward(self, idx, targets=None):
         x = self.tok_emb(idx)
+        self._last_emb = x
         h = self.stage0(x)
         logits = self.head(h)
         loss = None
@@ -970,6 +988,32 @@ class HNetV5ByteLM(nn.Module):
             loss = self._chunk_recon_loss(idx, x, loss)
         self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
         return logits, loss
+
+    def _lookback_hook(self, module, args):
+        """Forward pre-hook on the inner net: add a learned summary of the W bytes behind each
+        chunk boundary to the loop's input. byte -> stage-0 chunk -> stage-1 chunk; the first
+        byte of each stage-1 chunk is its boundary; the window is the W bytes before it."""
+        z = args[0]
+        emb = self._last_emb
+        if emb is None or emb.shape[0] != z.shape[0]:
+            return None                                    # stale or absent: leave the input alone
+        idx0 = self.stage0._last_idx                      # [B, T]   byte -> chunk0
+        idx1 = self.stage0.child._last_idx                # [B, T0]  chunk0 -> chunk1
+        B, T1, _ = z.shape
+        T = emb.shape[1]
+        c1 = idx1.gather(1, idx0.clamp(max=idx1.shape[1] - 1))
+        ar = torch.arange(T, device=z.device).unsqueeze(0).expand(B, T)
+        start = torch.full((B, T1), T, device=z.device, dtype=torch.long)
+        start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)
+        W = int(self.cfg.inner_lookback)
+        pos = start.unsqueeze(-1) - W + torch.arange(W, device=z.device)      # [B, T1, W]
+        valid = (pos >= 0).unsqueeze(-1)
+        D = emb.shape[-1]
+        win = emb.gather(1, pos.clamp(min=0).reshape(B, T1 * W).unsqueeze(-1).expand(-1, -1, D))
+        win = (win.reshape(B, T1, W, D) * valid.to(win.dtype))   # before the sequence: zero
+        x = win.permute(0, 1, 3, 2).reshape(B * T1, D, W)
+        x = self.lookback_dw(x).squeeze(-1).reshape(B, T1, emb.shape[-1])
+        return (z + self.lookback_pw(x).to(z.dtype),)
 
     def _chunk_recon_loss(self, idx, x, loss):
         """Every byte must be decodable from its stage-1 chunk state + offset within the chunk.
