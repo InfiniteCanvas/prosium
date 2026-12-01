@@ -512,6 +512,8 @@ def main():
     ap.add_argument("--resume", default=None)
     ap.add_argument("--fineweb-bytes", type=int, default=11_500_000_000)
     ap.add_argument("--gutenberg-bytes", type=int, default=11_500_000_000)
+    ap.add_argument("--synth-bytes", type=float, default=0,
+                    help="synthetic mathematics, generated on the fly (curriculum stage 1)")
     ap.add_argument("--code-bytes", type=float, default=0,
                     help="bytes of code in the mix (0 = prose only, the v1/v2 behaviour)")
     ap.add_argument("--math-bytes", type=float, default=0,
@@ -563,7 +565,10 @@ def main():
           f"| data={total_bytes/1e9:.2f} GB | target {args.target_bytes/1e9:.2f} GB",
           flush=True)
 
-    total_corpus_bytes = args.fineweb_bytes + args.gutenberg_bytes
+    # a synthetic source is unbounded - every batch is freshly generated - so its quota
+    # counts as corpus for this guard. A prose-only smoke run still has to clear 300 MB.
+    total_corpus_bytes = (args.fineweb_bytes + args.gutenberg_bytes +
+                          args.code_bytes + args.math_bytes + args.synth_bytes)
     if total_corpus_bytes < 300_000_000 and not (args.allow_small_corpus or args.smoke):
         sys.exit("refusing <300 MB of corpus (AGENTS.md 'Smoke tests'); pass "
                  "--allow-small-corpus or --smoke and do not use the result as evidence")
@@ -574,6 +579,7 @@ def main():
         fineweb_bytes=args.fineweb_bytes, gutenberg_bytes=args.gutenberg_bytes,
         code_path=args.code_path, math_path=args.math_path,
         code_bytes=int(args.code_bytes), math_bytes=int(args.math_bytes),
+        synth_bytes=int(args.synth_bytes),
         cache_dir=args.cache_dir)
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
@@ -692,15 +698,19 @@ def main():
             amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if use_amp \
                 else __import__("contextlib").nullcontext()
             with amp_ctx:
-                rec["heldout_fineweb"] = eval_bpb(model, corpus, "fineweb", device,
-                                                  args.eval_batches, args.batch_size,
-                                                  args.block_size)
-                rec["heldout_gutenberg"] = eval_bpb(model, corpus, "gutenberg", device,
-                                                    args.eval_batches, args.batch_size,
-                                                    args.block_size)
-                rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
-                rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
-                for extra in ("code", "math"):
+                # skip a source that is not in the mix: an empty buffer evaluates to 0.0,
+                # which reads as a perfect score in the log
+                if args.fineweb_bytes > 0:
+                    rec["heldout_fineweb"] = eval_bpb(
+                        model, corpus, "fineweb", device, args.eval_batches,
+                        args.batch_size, args.block_size)
+                    rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
+                if args.gutenberg_bytes > 0:
+                    rec["heldout_gutenberg"] = eval_bpb(
+                        model, corpus, "gutenberg", device, args.eval_batches,
+                        args.batch_size, args.block_size)
+                    rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
+                for extra in ("code", "math", "synth"):
                     if extra in corpus.eval_bufs:
                         rec[f"heldout_{extra}"] = eval_bpb(
                             model, corpus, extra, device, args.eval_batches,
@@ -742,10 +752,13 @@ def main():
             rc = rec["recall"].get("500", {})
             rp = rec["rep"]
             extra_str = "".join(
-                f" {k[9:13]}={rec[k]:.4f}" for k in ("heldout_code_bpb", "heldout_math_bpb")
+                f" {k[9:13]}={rec[k]:.4f}"
+                for k in ("heldout_code_bpb", "heldout_math_bpb", "heldout_synth_bpb")
                 if k in rec)
-            print(f"  EVAL step {step} bpb fw={rec['heldout_fineweb_bpb']:.4f} "
-                  f"gu={rec['heldout_gutenberg_bpb']:.4f}{extra_str} "
+            prose = "".join(
+                f" {k}={rec[k]:.4f}" for k in ("heldout_fineweb_bpb",
+                                               "heldout_gutenberg_bpb") if k in rec)
+            print(f"  EVAL step {step} bpb{prose}{extra_str} "
                   f"gates={gate} corr={rec['loop']['gate_corr_vs_0']} "
                   f"recall500={rc.get('margin', float('nan')):.3f} | "
                   f"rep s0cos={rp['stage0_cos_mean']:.2f} "

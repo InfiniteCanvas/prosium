@@ -57,6 +57,8 @@ def main() -> int:
             p = ROOT / pat
         if p.is_dir() and (p / "log.jsonl").exists():
             runs.append(p)
+        elif p.is_dir():                      # a directory of runs, e.g. runs/v2-ab
+            runs.extend(sorted(q for q in p.iterdir() if (q / "log.jsonl").exists()))
         else:
             runs.extend(sorted(q for q in ROOT.glob(pat) if (q / "log.jsonl").exists()))
     if not runs:

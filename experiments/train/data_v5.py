@@ -89,6 +89,7 @@ class MixedCorpus:
         math_path: str | Path | None = None,
         code_bytes: int = 0,
         math_bytes: int = 0,
+        synth_bytes: int = 0,
         eval_bytes: int = 64_000_000,
         min_doc_bytes: int = 2048,
         seed: int = 0,
@@ -121,8 +122,22 @@ class MixedCorpus:
         for name, path, quota in extras:
             self.bufs[name], self.eval_bufs[name] = self._jsonl_source(
                 name, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose)
-        total = float(sum(v for k, v in sizes.items() if k in self.bufs))
-        self.weights = {k: v / total for k, v in sizes.items() if k in self.bufs}
+
+        # v3 curriculum: synthetic mathematics, generated on the fly. There is no stored
+        # corpus and no buffer to sample: every batch is fresh documents from the generator,
+        # so a stage-1 run cannot memorise a fixed set or exhaust it. Only the evaluation
+        # buffer is materialised, from a fixed seed, so held-out numbers stay comparable.
+        self.synth = None
+        if synth_bytes > 0:
+            from synth_math import SynthMathSource
+            self.synth = SynthMathSource(seed=seed, eval_bytes=eval_bytes)
+            self.eval_bufs["synth"] = self.synth.eval_buf
+            sizes["synth"] = synth_bytes
+        available = set(self.bufs)
+        if self.synth is not None:
+            available.add("synth")
+        total = float(sum(v for k, v in sizes.items() if k in available))
+        self.weights = {k: v / total for k, v in sizes.items() if k in available}
         if verbose:
             print("MixedCorpus weights: " + " ".join(
                 f"{k}={v:.3f}" for k, v in self.weights.items()), flush=True)
@@ -354,6 +369,16 @@ class MixedCorpus:
             if r <= acc:
                 src = k
                 break
+        if src == "synth":
+            # fresh documents for this batch; slice windows out of them
+            need = block_size + 1 + batch_size * 64
+            buf = self.synth.sample_bytes(need, rng)
+            n = len(buf) - block_size - 1
+            starts = [rng.randrange(max(n, 1)) for _ in range(batch_size)]
+            x = np.stack([buf[s:s + block_size] for s in starts])
+            y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
+            return (torch.from_numpy(x.astype(np.int64)).to(device),
+                    torch.from_numpy(y.astype(np.int64)).to(device))
         buf = self.bufs[src]
         n = len(buf) - block_size - 1
         if n <= 0:
