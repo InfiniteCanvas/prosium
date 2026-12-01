@@ -1,6 +1,6 @@
 # v7-lookback — give the loop what the chunk says
 
-**Status: running** (2026-12-01). The A/B against `runs/v6-scalar-stop/direct`.
+**Status: closed, partial** (2026-12-01). The A/B against `runs/v6-scalar-stop/direct`.
 
 ## The finding it answers
 
@@ -53,6 +53,46 @@ lookback's pointwise is 1.53 at step 5).
 
 One difference. Fixed R, because the question is upstream of halting: does the loop compute
 once it can read?
+
+## Result: it helps, and not enough
+
+First, a correction to the probe. `probe_loop_reads.py` originally read the loop input at the
+chunk containing the seed's first byte. That position **cannot** contain the seed: the chunk
+state is the hidden at that chunk's start and its lookback covers the bytes *before* that
+start. Both the baseline and this run measured ~0 there by construction. The meaningful
+position is where the answer is produced, and that is where the numbers below are taken.
+
+At the answer position, 400 sequences, depth 4:
+
+| | seed R² at the answer position | first-answer-digit accuracy |
+| --- | --- | --- |
+| baseline (no lookback) | +0.011 | 0% |
+| **lookback W=32** | **+0.049** | 0% |
+
+End of training, 2,400 steps, both arms direct-only synth:
+
+| | direct exact match |
+| --- | --- |
+| baseline | 0–1% |
+| **lookback W=32** | **3.1%** |
+
+And the pass curve at step 2,399:
+
+```
+n1 0.403  n2 0.403  n3 0.403  n4 0.403  n5 0.403  n6 0.403
+n7 0.403  n8 0.403  n9 0.403  n10 0.403  n11 0.403  n12 0.403
+```
+
+**The lookback moves the bottleneck and does not clear it.** Seed readability at the answer
+position improves 4.3× and direct accuracy goes from ~0% to 3.1% — real, repeatable, and far
+from the ~50% the chain form achieves. The extra passes still buy exactly nothing.
+
+What this says: putting the bytes into the loop's *input* is necessary but not sufficient. The
+seed enters at the chunk near the seed and must then travel to the answer chunk through twelve
+passes of GDN and windowed attention. That path is long, and nothing in the training signal
+teaches the loop to use it — the same reason the pass curve stays flat. The remaining problem
+is not "the loop cannot read" but "the loop cannot route": a single chunk's lookback carries
+information, and the answer is produced many chunks later.
 
 ## Three instruments, in order
 
