@@ -512,6 +512,12 @@ def main():
     ap.add_argument("--resume", default=None)
     ap.add_argument("--fineweb-bytes", type=int, default=11_500_000_000)
     ap.add_argument("--gutenberg-bytes", type=int, default=11_500_000_000)
+    ap.add_argument("--code-bytes", type=float, default=0,
+                    help="bytes of code in the mix (0 = prose only, the v1/v2 behaviour)")
+    ap.add_argument("--math-bytes", type=float, default=0,
+                    help="bytes of mathematics in the mix")
+    ap.add_argument("--code-path", default=str(ROOT / "data/processed/code.jsonl"))
+    ap.add_argument("--math-path", default=str(ROOT / "data/processed/math.jsonl"))
     ap.add_argument("--cache-dir", default=str(ROOT / "data/processed/v5cache"))
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--arch", choices=["small", "tiny"], default="small")
@@ -566,6 +572,8 @@ def main():
         str(ROOT / "data/processed/gutenberg_norm.jsonl"),
         str(ROOT / "data/processed/splits/gutenberg_split.json"),
         fineweb_bytes=args.fineweb_bytes, gutenberg_bytes=args.gutenberg_bytes,
+        code_path=args.code_path, math_path=args.math_path,
+        code_bytes=int(args.code_bytes), math_bytes=int(args.math_bytes),
         cache_dir=args.cache_dir)
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
@@ -692,6 +700,12 @@ def main():
                                                     args.block_size)
                 rec["heldout_fineweb_bpb"] = rec["heldout_fineweb"] / math.log(2)
                 rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
+                for extra in ("code", "math"):
+                    if extra in corpus.eval_bufs:
+                        rec[f"heldout_{extra}"] = eval_bpb(
+                            model, corpus, extra, device, args.eval_batches,
+                            args.batch_size, args.block_size)
+                        rec[f"heldout_{extra}_bpb"] = rec[f"heldout_{extra}"] / math.log(2)
                 model.eval()   # eval_bpb toggles train() at its end; keep probes in eval
                 rec["loop"] = model.loop_instrument()
                 xb, _ = corpus.get_batch(2, args.block_size, random.Random(step + 7), device)
@@ -727,8 +741,11 @@ def main():
             gate = rec["loop"]["gate_means"]
             rc = rec["recall"].get("500", {})
             rp = rec["rep"]
+            extra_str = "".join(
+                f" {k[9:13]}={rec[k]:.4f}" for k in ("heldout_code_bpb", "heldout_math_bpb")
+                if k in rec)
             print(f"  EVAL step {step} bpb fw={rec['heldout_fineweb_bpb']:.4f} "
-                  f"gu={rec['heldout_gutenberg_bpb']:.4f} "
+                  f"gu={rec['heldout_gutenberg_bpb']:.4f}{extra_str} "
                   f"gates={gate} corr={rec['loop']['gate_corr_vs_0']} "
                   f"recall500={rc.get('margin', float('nan')):.3f} | "
                   f"rep s0cos={rp['stage0_cos_mean']:.2f} "

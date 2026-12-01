@@ -85,13 +85,16 @@ class MixedCorpus:
         split_path: str | Path | None,
         fineweb_bytes: int = 11_500_000_000,
         gutenberg_bytes: int = 11_500_000_000,
+        code_path: str | Path | None = None,
+        math_path: str | Path | None = None,
+        code_bytes: int = 0,
+        math_bytes: int = 0,
         eval_bytes: int = 64_000_000,
         min_doc_bytes: int = 2048,
         seed: int = 0,
         cache_dir: str | Path | None = None,
         verbose: bool = True,
     ):
-        self.weights = {"fineweb": 0.5, "gutenberg": 0.5}
         self.bufs: dict[str, np.ndarray] = {}
         self.eval_bufs: dict[str, np.ndarray] = {}
         self.probe_docs: list[bytes] = []
@@ -103,6 +106,26 @@ class MixedCorpus:
          self.probe_docs) = self._gutenberg(
             gutenberg_path, split_path, gutenberg_bytes, eval_bytes, min_doc_bytes,
             cache_dir, verbose)
+
+        # v3: code and mathematics. Weights come from the requested byte counts, so the
+        # mixture is set by the quota rather than a constant, and a run that asks for none
+        # of them behaves exactly as before.
+        sizes = {"fineweb": fineweb_bytes, "gutenberg": gutenberg_bytes}
+        extras = []
+        if code_path and code_bytes > 0:
+            sizes["code"] = code_bytes
+            extras.append(("code", code_path, code_bytes))
+        if math_path and math_bytes > 0:
+            sizes["math"] = math_bytes
+            extras.append(("math", math_path, math_bytes))
+        for name, path, quota in extras:
+            self.bufs[name], self.eval_bufs[name] = self._jsonl_source(
+                name, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose)
+        total = float(sum(v for k, v in sizes.items() if k in self.bufs))
+        self.weights = {k: v / total for k, v in sizes.items() if k in self.bufs}
+        if verbose:
+            print("MixedCorpus weights: " + " ".join(
+                f"{k}={v:.3f}" for k, v in self.weights.items()), flush=True)
 
     # ------------------------------------------------------------------ sources
     def _fineweb(self, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose):
@@ -195,6 +218,48 @@ class MixedCorpus:
         self._probe_to_cache(cache_dir, name, probe)
         return train, ev, probe
 
+    def _jsonl_source(self, name, path, quota, eval_bytes, min_doc_bytes, cache_dir,
+                      verbose):
+        """A {id, text} JSONL corpus, cached like the two prose sources.
+
+        0.2% of documents are held out by a hash of the id, so the split is stable across
+        runs and across cache rebuilds.
+        """
+        cache = self._cache(cache_dir, f"{name}_{quota // 1_000_000}mb")
+        if cache is not None:
+            train, ev = cache
+            if verbose:
+                print(f"MixedCorpus {name}: cache {train.nbytes/1e9:.2f} GB, "
+                      f"eval {ev.nbytes/1e6:.0f} MB", flush=True)
+            return train, ev
+        docs: list[bytes] = []
+        evdocs: list[bytes] = []
+        total = ev_total = 0
+        n_docs = n_eval = 0
+        for r in _read_jsonl(path):
+            b = (r.get("text") or "").encode("utf-8")
+            if len(b) < min_doc_bytes:
+                continue
+            h = _hash_id(str(r.get("id", "")))
+            if h % 1000 < 2:
+                if ev_total < eval_bytes:
+                    evdocs.append(b)
+                    ev_total += len(b) + len(DOC_SEP)
+                    n_eval += 1
+                continue
+            docs.append(b)
+            total += len(b) + len(DOC_SEP)
+            n_docs += 1
+            if total >= quota:
+                break
+        train = np.frombuffer(DOC_SEP.join(docs), dtype=np.uint8)
+        ev = np.frombuffer(DOC_SEP.join(evdocs), dtype=np.uint8)
+        if verbose:
+            print(f"MixedCorpus {name}: {n_docs} docs, {train.nbytes/1e9:.2f} GB | "
+                  f"heldout {n_eval} docs, {ev.nbytes/1e6:.0f} MB", flush=True)
+        self._cache_write(cache_dir, f"{name}_{quota // 1_000_000}mb", train, ev)
+        return train, ev
+
     @staticmethod
     def _probe_from_source(path, split_path, n=48, cap=16384):
         """Heldout Gutenberg excerpts for the probes, read directly from the corpus.
@@ -281,7 +346,14 @@ class MixedCorpus:
     def get_batch(self, batch_size, block_size, rng: random.Random, device="cuda"):
         """One batch, drawn from one source (50/50) — the mixture is by batch."""
         import torch
-        src = "fineweb" if rng.random() < self.weights["fineweb"] else "gutenberg"
+        r = rng.random()
+        acc = 0.0
+        src = "fineweb"
+        for k, w in self.weights.items():
+            acc += w
+            if r <= acc:
+                src = k
+                break
         buf = self.bufs[src]
         n = len(buf) - block_size - 1
         if n <= 0:
