@@ -1,6 +1,8 @@
 # v5 — adaptive computation time
 
-**Status: running** (2026-12-01). The finding so far is about economics, not architecture.
+**Status: closed, dead end** (2026-12-01). The finding is about economics, not architecture:
+the pass count collapsed to 1.00 with std 0.00, and price conditioning across five orders of
+magnitude left the loss identical to four decimals — an inert dial, not a saturated one.
 
 ## The hypothesis
 

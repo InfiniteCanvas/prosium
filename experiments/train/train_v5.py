@@ -136,6 +136,13 @@ def build_config(args) -> HNetV5Config:
                       inner_latent_init=args.inner_latent_init,
                       inner_input_each_pass=args.inner_input_each_pass,
                       inner_write_norm=args.inner_write_norm,
+                      stage0_pattern=args.stage0_pattern,
+                      stage0_window=args.stage0_window,
+                      stage0_encoder_layers=args.stage0_encoder_layers,
+                      stage0_decoder_layers=args.stage0_decoder_layers,
+                      next_chunk_head=args.next_chunk_head,
+                      next_chunk_bytes=args.next_chunk_bytes,
+                      next_chunk_weight=args.next_chunk_weight,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -156,20 +163,17 @@ class _ZeroOut(torch.nn.Module):
 
 
 @torch.no_grad()
-@torch.no_grad()
 def inner_pass_curve(model, x) -> dict:
-    """Loss as a function of how many loop passes run.
+    """Loss (nats) as a function of how many loop passes run, first n gates kept.
 
-    The right instrument for a latent-state loop (v2), where the state starts empty. There,
-    zeroing the gates makes the output identically zero - which measures "the path is gone",
-    the same conflation the gate-zero ablation was introduced to avoid. Keeping pass 0 and
-    dropping the later passes keeps a real representation and asks the question the objective
-    actually poses: does iterating improve the model?
+    `x` is one [B, T] tensor or a LIST of them (the fixed 64 KB buffer); the loss is averaged
+    over the windows. This is an ABLATION-style curve (gates after n are zeroed), not a
+    count of passes used. Keeping pass 0 and dropping later passes keeps a real
+    representation and asks whether iterating improves the model.
 
-    Returns {"n1": loss, ..., "nR": loss} with the loss for each pass count. A version where
-    the loop reasons deeper shows the loss falling as passes are added; one where it does not
-    shows a flat curve.
+    Returns {"n1": loss, ..., "nR": loss}. Flat means extra passes buy nothing.
     """
+    batches = list(x) if isinstance(x, (list, tuple)) else [x]
     inner = model.stage0.child.child
     was_training = model.training
     model.eval()
@@ -181,9 +185,12 @@ def inner_pass_curve(model, x) -> dict:
             with torch.no_grad():
                 inner.gate.zero_()
                 inner.gate[:n].copy_(saved[:n])
-            logits, _ = model(x)
-            curves[f"n{n}"] = float(torch.nn.functional.cross_entropy(
-                logits[:, :-1].reshape(-1, 256).float(), x[:, 1:].reshape(-1)))
+            tot = 0.0
+            for xb_ in batches:
+                logits, _ = model(xb_)
+                tot += float(torch.nn.functional.cross_entropy(
+                    logits[:, :-1].reshape(-1, 256).float(), xb_[:, 1:].reshape(-1)))
+            curves[f"n{n}"] = tot / len(batches)
     finally:
         with torch.no_grad():
             inner.gate.copy_(saved)
@@ -222,7 +229,12 @@ def inner_grad_share(model, x):
         model.zero_grad(set_to_none=True)
         share = gi / max(gi + go, 1e-12) * 100.0
         return gi, go, share
-    except Exception:
+    except Exception as e:
+        # A bare `except` here hid a real TypeError for a whole 5,000-step run: the aux head
+        # made model(x) raise when called without targets, and every eval logged gshare=nan
+        # with no traceback. Name the exception instead of swallowing it silently.
+        import sys as _sys
+        print(f"  !! inner_grad_share failed: {type(e).__name__}: {e}", file=_sys.stderr)
         return float("nan"), float("nan"), float("nan")
     finally:
         model.zero_grad(set_to_none=True)
@@ -231,6 +243,29 @@ def inner_grad_share(model, x):
 
 
 @torch.no_grad()
+def build_abl_buffer(corpus, nbytes: int, block: int, device):
+    """A fixed held-out buffer for the ablations: drawn once, reused by every eval."""
+    src = "fineweb" if "fineweb" in corpus.eval_bufs and len(corpus.eval_bufs["fineweb"]) > 0 \
+        else next(k for k, v in corpus.eval_bufs.items() if len(v) > 0)
+    buf = corpus.eval_bufs[src]
+    have = min(int(nbytes), len(buf))
+    n_win = have // block
+    assert n_win >= 1, f"abl buffer too small: {len(buf)} bytes"
+    sel = np.asarray(buf[: n_win * block], dtype=np.int64)
+    return [torch.from_numpy(sel[i * block:(i + 1) * block]).unsqueeze(0).to(device)
+            for i in range(n_win)]
+
+
+def abl_on_buffer(model, batches, fn) -> float:
+    """Average one of the ablation deltas over the fixed buffer (negative = path helps)."""
+    was = model.training
+    model.eval()
+    with torch.no_grad():
+        vals = [fn(model, x.to(next(model.parameters()).device)) for x in batches]
+    model.train(was)
+    return float(np.mean(vals))
+
+
 def inner_gate_zero_delta(model, x) -> float:
     """Loss with the loop's per-pass gates zeroed, minus the loss as trained.
 
@@ -306,7 +341,8 @@ def inner_compute_delta(model, x) -> float:
 
 
 def inner_ablation_delta(model, x) -> float:
-    """bpb with the inner stack minus bpb without it, in nats.
+    """Loss with the inner stack minus loss without it, in NATS (a difference of
+    F.cross_entropy; divide by ln 2 for bits per byte). The logged key still says "bpb".
 
     SIGN: negative means the inner stack HELPS. Removing it (zeroing out_norm) raises the
     loss, so `full - abl` is negative for a useful second stage. This docstring said the
@@ -392,12 +428,17 @@ def eval_bpb(model, corpus: MixedCorpus, source: str, device, batches=20, bs=8,
     return tot / max(n, 1)
 
 
-def save_ckpt(model, opt, out: Path, step: int, cfg: HNetV5Config, args):
+def save_ckpt(model, opt, out: Path, step: int, cfg: HNetV5Config, args,
+              data_rng=None, pass_rng=None):
     cu = out / f"ckpt_{step:07d}.pt"
     tmp = out / f".ckpt_{step:07d}.pt.tmp"
     torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step,
                 "hcfg": asdict(cfg), "arch": "hnet_v8", "args": vars(args),
-                "rng": torch.get_rng_state()}, tmp)
+                "rng": torch.get_rng_state(),
+                # review 4: the python RNGs that draw the batches and the pass count were
+                # not saved, so a resume replayed the first batches from step 0
+                "data_rng": data_rng.getstate() if data_rng is not None else None,
+                "pass_rng": pass_rng.getstate() if pass_rng is not None else None}, tmp)
     os.replace(tmp, cu)                      # atomic on POSIX: never a half-written ckpt
     return cu
 
@@ -425,6 +466,10 @@ def rotate_ckpts(out: Path, keep_last: int, milestone_every: int):
 
 
 def main():
+    # v10 / review A1: a FIXED held-out buffer for the loop ablations. The in-training
+    # ablations used to run on a single 2 x 2048 batch, where the noise is +/-0.003 nats
+    # - larger than the -0.002 bar they were read against. Drawn once, reused every eval.
+    _abl_batches = None
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="runs/v5-small")
     ap.add_argument("--target-bytes", type=float, default=16.3e9,
@@ -473,8 +518,9 @@ def main():
     ap.add_argument("--inner-post-blocks", type=int, default=0,
                     help="blocks at the inner resolution applied once AFTER the loop")
     ap.add_argument("--inner-frame-pattern", default="GGGA",
-                    help="mixer cycle for the pre/post groups (the outer stack's GGGA = "
-                         "3 GDN + 1 attention is the smallest building block)")
+                    help="mixer cycle for the pre/post groups. NOTE: --inner-pre-blocks N "
+                         "builds N blocks, taking the pattern's first N kinds, so N=1 with "
+                         "GGGA is ONE GDN layer, not a GGGA cycle (use N=4 for a cycle)")
     ap.add_argument("--inner-gate-init", type=float, default=0.0,
                     help="initial value of the inner loop's per-dimension gate. 0 keeps "
                          "the loop an exact identity at start, which also scales the inner "
@@ -514,6 +560,12 @@ def main():
                     help="train one rung of the mastery ladder (see curriculum.py); "
                          "replaces the synthetic source with that stage plus rehearsal")
     ap.add_argument("--curriculum-rehearsal", type=float, default=0.15)
+    ap.add_argument("--prog-task", action="store_true",
+                    help="replace the synthetic source with the v9 program task: every document "
+                         "states its own function, prime modulus, seed and depth, drawn fresh "
+                         "(synth_prog.py). Mixed distribution, no rungs, no held-out split")
+    ap.add_argument("--prog-form", default="direct", choices=["direct", "chain"])
+    ap.add_argument("--prog-max-depth", type=int, default=8)
     ap.add_argument("--gate-at-end", action="store_true",
                     help="run the stage gate on the final checkpoint and log pass/fail")
     ap.add_argument("--inner-lookback", type=int, default=0,
@@ -574,6 +626,23 @@ def main():
                          "(0 = full rank). The residual is what lets the inner net stay "
                          "decorative: measured cos(inner, residual) 0.78 at stage 1 and an "
                          "inner gradient 0.03%% of stage0's.")
+    # ---- v10 (external review §4C): give the chunked path a consumer ----
+    ap.add_argument("--stage0-pattern", default="",
+                    help="mixer pattern for stage 0 only ('' = inherit --mixer-pattern)")
+    ap.add_argument("--stage0-window", type=int, default=-1,
+                    help="attention window for stage 0 only (-1 = inherit --window)")
+    ap.add_argument("--stage0-encoder-layers", type=int, default=-1)
+    ap.add_argument("--stage0-decoder-layers", type=int, default=-1)
+    ap.add_argument("--next-chunk-head", action="store_true",
+                    help="v10-b: forward next-J-bytes head on the stage-1 output")
+    ap.add_argument("--next-chunk-bytes", type=int, default=8)
+    ap.add_argument("--next-chunk-weight", type=float, default=0.2)
+    ap.add_argument("--random-passes", default="",
+                    help="v11: draw the pass count uniformly from LO,HI per step, so the pass "
+                         "curve is in-distribution (e.g. '1,3'). Empty = always use every gate.")
+    ap.add_argument("--abl-bytes", type=int, default=65536,
+                    help="fixed held-out buffer for the loop ablations (review A1: >= 64 KB)")
+
     ap.add_argument("--middle-residual-off", action="store_true",
                     help="drop the middle stage's residual entirely, so the inner path is "
                          "the only route for stage-1 information to reach the outer decoder")
@@ -617,6 +686,11 @@ def main():
                     help="tiny model + 20 MB corpora + probes every few steps (CPU check only)")
     ap.add_argument("--allow-small-corpus", action="store_true")
     args = ap.parse_args()
+    _rand_passes = None
+    if args.random_passes:
+        _lo, _hi = (int(v) for v in args.random_passes.split(","))
+        _rand_passes = (_lo, _hi)
+        print(f"pass count drawn uniformly from {_lo}..{_hi} per micro-batch", flush=True)
     if args.synth_force_direct:
         import synth_math as _sm
         _sm.FORCE_DIRECT = True
@@ -665,7 +739,17 @@ def main():
     if total_corpus_bytes < 300_000_000 and not (args.allow_small_corpus or args.smoke):
         sys.exit("refusing <300 MB of corpus (AGENTS.md 'Smoke tests'); pass "
                  "--allow-small-corpus or --smoke and do not use the result as evidence")
-    if args.curriculum_stage >= 0:
+    if args.prog_task:
+        # The v9 program task: one distribution, drawn fresh per document. No rungs and no
+        # held-out split - the support is ~10^9, so a fresh draw is novel by construction.
+        from prog_curriculum import ProgSource
+        from synth_prog import DEFAULT_MODULI
+        print(f"program task: form={args.prog_form} moduli={DEFAULT_MODULI} "
+              f"max_depth={args.prog_max_depth} (mixed distribution, no rungs)", flush=True)
+        corpus = ProgSource(form=args.prog_form, moduli=DEFAULT_MODULI,
+                            max_depth=args.prog_max_depth, seed=args.seed)
+        corpus.eval_buf = None
+    elif args.curriculum_stage >= 0:
         # The mastery ladder replaces the synthetic source entirely: one rung at a fixed depth
         # and form, from a held-out seed split, plus rehearsal of every earlier rung so a later
         # stage cannot erase an earlier one.
@@ -690,6 +774,9 @@ def main():
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
     rng = random.Random(args.seed)
+    # review 4: the pass count used to be drawn from the DATA rng, so a run with random passes
+    # saw a different batch stream from its R=1 control. Own stream now.
+    pass_rng = random.Random(args.seed + 100003)
     print(f"stability recipe: fixed cos<0 routing, smoothing dechunk, "
           f"ratio loss {cfg.ratio_loss_weight}, residual_fp32={cfg.residual_fp32}",
           f"chunk-rate anchor: weight={args.chunk_rate_weight} stages={chunk_rate_stages}",
@@ -720,11 +807,27 @@ def main():
         if ck.get("rng") is not None:
             torch.set_rng_state(ck["rng"].cpu())
             print(f"restored RNG state from {args.resume}", flush=True)
+        if ck.get("data_rng") is not None:
+            rng.setstate(ck["data_rng"])
+            print("restored data RNG state", flush=True)
+        if ck.get("pass_rng") is not None:
+            pass_rng.setstate(ck["pass_rng"])
         print(f"resumed {args.resume} at step {start}", flush=True)
 
-    (out / "config.json").write_text(json.dumps({"args": vars(args), "model": asdict(cfg)},
-                                                indent=1))
-    log_f = open(out / "log.jsonl", "a", encoding="utf-8")
+    try:
+        import subprocess
+        _commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                          stderr=subprocess.DEVNULL).decode().strip()
+    except Exception:
+        _commit = None
+    _group_lrs = [{"lr": g["lr"], "mult": g["_mult"], "wd": g["weight_decay"],
+                   "n_params": sum(p.numel() for p in g["params"])} for g in groups]
+    (out / "config.json").write_text(json.dumps(
+        {"args": vars(args), "model": asdict(cfg), "git_commit": _commit,
+         "n_params": n_params, "param_group_lrs": _group_lrs}, indent=1))
+    # review 4: append only when resuming; a fresh launch into an old directory used to
+    # append to the previous launch's log (v10-b carries two launches in one file)
+    log_f = open(out / "log.jsonl", "a" if args.resume else "w", encoding="utf-8")
 
     stop = {"flag": False}
 
@@ -735,7 +838,7 @@ def main():
     signal.signal(signal.SIGINT, _sig)
     signal.signal(signal.SIGTERM, _sig)
 
-    warmup = max(10, int(steps * args.warmup_frac))
+    warmup = int(steps * args.warmup_frac)    # review 4: 0 means no warmup (true constant LR)
     ratio_w = cfg.ratio_loss_weight
     use_amp = device == "cuda"
     if not getattr(model, "supports_incremental", True) and args.samples_every:
@@ -767,10 +870,15 @@ def main():
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
+            if _rand_passes is not None:
+                # v11: draw the pass count per micro-batch, so the pass curve is measured in
+                # distribution. Reset to None so eval/diagnostics still use every gate.
+                model.stage0.child.child._passes_override = pass_rng.randint(*_rand_passes)
             with torch.autocast("cuda" if use_amp else "cpu",
                                 dtype=torch.bfloat16 if use_amp else torch.float32,
                                 enabled=use_amp):
                 logits, loss = model(x, y)
+            model.stage0.child.child._passes_override = None
             al, keepl, anchors = ratio_loss(model, cfg, ratio_w,
                                             chunk_rate_weight=args.chunk_rate_weight,
                                             chunk_rate_stages=chunk_rate_stages)
@@ -834,7 +942,12 @@ def main():
             last = time.time()
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
             n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
-            rec = {"step": step, "loss": acc, "bpb": acc_lm / math.log(2), "lr": lr,
+            # `acc` accumulates the model's LM cross-entropy only: the ratio, anchor, ponder
+            # and recon terms all go to their own accumulators. So acc/ln2 IS the LM bpb and
+            # always matches the console print. It previously read `acc_lm`, which is only
+            # accumulated when --chunk-recon is on, so every other run logged bpb=0.0 while
+            # printing the right number — the structured log and the console disagreed.
+            rec = {"step": step, "loss": acc, "bpb": acc / math.log(2), "lr": lr,
                    "recon": acc_recon,
                    "aux": acc_aux, "anchor": acc_anchor,
                    "grad_norm": acc_gnorm / args.grad_accum,
@@ -884,16 +997,29 @@ def main():
                 model.eval()   # eval_bpb toggles train() at its end; keep probes in eval
                 rec["loop"] = model.loop_instrument()
                 xb, _ = corpus.get_batch(2, args.block_size, random.Random(step + 7), device)
+                if _abl_batches is None:
+                    _abl_batches = build_abl_buffer(corpus, args.abl_bytes, args.block_size, device)
+                    print(f"  ablations run on a fixed {sum(x.numel() for x in _abl_batches):,}"
+                          f"-byte buffer ({len(_abl_batches)} batches)", flush=True)
                 rec["scale"] = model.scale_trace(xb)
                 rec["rep"] = model.representation_stats(xb)
                 # Is the inner stack load-bearing? Ablate it on one held-out batch and
                 # compare. Measured on the 4 KB run: -0.04% at step 60,000 (n1=110) and
                 # -0.10% at step 69,570 (n1=1) - i.e. the second stage was never carrying
                 # the loss, which is what let the stage-1 collapse go unnoticed.
-                rec["inner_ablation_bpb_delta"] = inner_ablation_delta(model, xb)
-                rec["inner_compute_delta"] = inner_compute_delta(model, xb)
-                rec["inner_gate_zero_delta"] = inner_gate_zero_delta(model, xb)
-                rec["inner_pass_curve"] = inner_pass_curve(model, xb)
+                rec["inner_ablation_bpb_delta"] = abl_on_buffer(model, _abl_batches,
+                                                                inner_ablation_delta)
+                # the key above says bpb but the value is NATS (a difference of F.cross_entropy);
+                # kept so old logs and tools still parse. This is the honest name.
+                rec["inner_ablation_delta_nats"] = rec["inner_ablation_bpb_delta"]
+                rec["inner_compute_delta"] = abl_on_buffer(model, _abl_batches,
+                                                           inner_compute_delta)
+                rec["inner_gate_zero_delta"] = abl_on_buffer(model, _abl_batches,
+                                                             inner_gate_zero_delta)
+                if model.last_next is not None:
+                    rec["next_chunk_nats"] = float(model.last_next)
+                    model.last_next = None
+                rec["inner_pass_curve"] = inner_pass_curve(model, _abl_batches)   # fixed 64 KB buffer
                 if args.inner_act or args.inner_stop_scalar:
                     with torch.no_grad():
                         model(xb)      # one forward to fill last_act
@@ -938,9 +1064,10 @@ def main():
                   f"p1_at_thr={rp['p1_frac_thr']:.3f} | "
                   f"inner cos={rec['scale'].get('inner_cos', float('nan')):.4f} "
                   f"delta={rec['scale'].get('inner_delta_rel', float('nan')):.4f} | "
+                  f"[nats, neg=helps] "
                   f"abl={rec.get('inner_ablation_bpb_delta', float('nan')):+.4f} "
                   f"compute={rec.get('inner_compute_delta', float('nan')):+.4f} "
-                  f"loop={rec.get('inner_gate_zero_delta', float('nan')):+.4f} "
+                  f"loop(gate0)={rec.get('inner_gate_zero_delta', float('nan')):+.4f} "
                   f"gshare={rec.get('inner_grad_share_pct', float('nan')):.3f}% "
                   f"passes=" + ",".join(
                       f"{k}:{v:.3f}" for k, v in rec.get("inner_pass_curve", {}).items()),
@@ -990,7 +1117,7 @@ def main():
             model.train()
 
         if (step + 1) % args.ckpt_every == 0 or stop["flag"] or step == steps - 1:
-            cu = save_ckpt(model, opt, out, step + 1, cfg, args)
+            cu = save_ckpt(model, opt, out, step + 1, cfg, args, data_rng=rng, pass_rng=pass_rng)
             rotate_ckpts(out, args.ckpt_keep, args.milestone_every)
             print(f"  saved {cu}", flush=True)
             if stop["flag"]:

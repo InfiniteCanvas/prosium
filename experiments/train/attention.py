@@ -4,11 +4,20 @@ The reference H-Net uses `flash_attn` with `window_size=(W, -1)`, i.e. each posi
 attends to at most the previous W positions (plus itself), causally. PyTorch's
 `scaled_dot_product_attention` has no window argument, so the mask is built explicitly.
 
-Why this matters architecturally: in the 2-stage layout the *outer* and *middle* stages use
-a bounded window (`window_size: 1023`) and only the innermost main network is global
-(`-1`). The outer stages therefore cannot see the whole sequence, which is what makes their
-chunking a genuinely local judgement. If the outer stages were global, the "hierarchy"
-would be decorative.
+**Correction 2026-12-01, against the paper (arXiv:2507.07955 §2.1.2 and its config).** An
+earlier version of this note claimed "the outer and middle stages use a bounded window and only
+the innermost main network is global, which is what makes their chunking a genuinely local
+judgement". That is wrong twice over:
+
+- in the *reference*, `window_size` applies only to the attention layers (`t`/`T` in the layout
+  string). The outer stages are dominated by Mamba-2 (`m`/`M`), whose recurrent state has no
+  window at all, so the reference's encoders are not local either;
+- in *our* GGGA blocks, three of every four layers are gated DeltaNet, which is also unbounded.
+  Only the single attention layer per block honours `window`.
+
+So neither model's outer stage is a local judgement. The window is a property of one layer type,
+not of a stage, and the "hierarchy is local" intuition does not survive contact with the
+architectures. Nothing about `window` needs to change; the *claim* about what it buys does.
 
 We substitute this for the reference's Mamba-2 blocks (see docs/hnet-2stage.md). It is not
 equivalent - attention is O(W) per position rather than O(1) state, and it has no SSM

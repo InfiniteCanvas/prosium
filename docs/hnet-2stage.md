@@ -55,9 +55,19 @@ sm_121a build risk. So every `m`/`M` becomes an attention block. Concretely:
 | `m4T1` | 5 sliding-window attention layers | as above |
 
 **This is not a like-for-like comparison with the paper and must never be quoted as one.**
-What it does preserve is the property that matters for our question: the outer and middle
-stages see only a **local window**, and only the innermost main network sees the full
-sequence. That is the structural reason multi-word/phrase chunks can form — the outer
+
+**Correction 2026-12-01: this section previously claimed that what survives the substitution is
+that "the outer and middle stages see only a local window, and only the innermost main network
+sees the full sequence". That is wrong for both models.** `window_size` in the reference config
+applies only to the `t`/`T` attention layers; the outer stages are mostly Mamba-2 (`m`/`M`),
+whose recurrent state has no window. Our GGGA blocks are three gated-DeltaNet layers plus one
+attention layer, so three of four layers are likewise unbounded. Neither outer stage is a local
+judgement, and the intuition that locality is what makes outer-stage chunking meaningful does
+not survive contact with either architecture.
+
+What the substitution actually preserves is the *stage structure* — encoder, chunk, main,
+dechunk, decoder, with the main network operating on a compressed sequence — not any locality
+property. The copied sentence continued:
 router cannot cheat by looking at everything — so the *experiment* is still meaningful even
 though the *numbers* are not comparable.
 

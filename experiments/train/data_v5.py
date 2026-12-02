@@ -35,6 +35,41 @@ import numpy as np
 
 DOC_SEP = b" "
 
+ROOT = Path(__file__).resolve().parents[2]
+
+# The corpora live on an external drive behind `data/processed`. If that symlink is broken (drive
+# mounted elsewhere, or unmounted) every caller fails with a bare FileNotFoundError that names a
+# relative path and explains nothing. This is the fallback list: if `data/processed/<name>` does
+# not exist, the first existing `<dir>/<name>` here is used instead. `tools/collect/check_mount.sh`
+# is still the guard for anything that WRITES under data/; this only rescues reads.
+_DATA_ROOTS = [
+    ROOT / "data/processed",
+    Path("/media/chaana/Data1/prosium/data/processed"),
+]
+
+
+def data_path(name: str) -> str:
+    """Resolve a corpus file under `data/processed`, falling back to a mounted copy."""
+    for root in _DATA_ROOTS:
+        cand = root / name
+        if cand.exists():
+            return str(cand)
+    raise FileNotFoundError(
+        f"{name} not found under any of {[str(r) for r in _DATA_ROOTS]}; "
+        f"is the external drive mounted at data/processed? (see tools/collect/check_mount.sh)")
+
+
+def _resolve(path, name: str):
+    """If the caller's path does not exist, try `data_path(name)`; else keep the path."""
+    if path is None or not Path(path).exists():
+        return data_path(name)
+    return path
+
+
+def cache_path(file: str) -> Path:
+    """Resolve a cached buffer under `data/processed/v5cache` (same fallback as data_path)."""
+    return Path(data_path(f"v5cache/{file}"))
+
 # the shared typography table lives with the collectors
 _TOOLS = Path(__file__).resolve().parents[2] / "tools" / "collect"
 sys.path.insert(0, str(_TOOLS))
@@ -153,6 +188,7 @@ class MixedCorpus:
 
     # ------------------------------------------------------------------ sources
     def _fineweb(self, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose):
+        path = _resolve(path, "fineweb_edu.jsonl")
         cache = self._cache(cache_dir, f"fineweb_{quota // 1_000_000}mb")
         if cache is not None:
             train, ev = cache
@@ -198,6 +234,8 @@ class MixedCorpus:
 
     def _gutenberg(self, path, split_path, quota, eval_bytes, min_doc_bytes,
                    cache_dir, verbose):
+        path = _resolve(path, "gutenberg_norm.jsonl")
+        split_path = _resolve(split_path, "splits/gutenberg_split.json")
         name = f"gutenberg_{quota // 1_000_000}mb"
         cache = self._cache(cache_dir, name)
         if cache is not None:
@@ -359,8 +397,12 @@ class MixedCorpus:
         if not cache_dir:
             return
         d = Path(cache_dir)
-        d.mkdir(parents=True, exist_ok=True)
         try:
+            # mkdir is INSIDE the try: with the data drive missing, `data/processed` is a symlink
+            # to a nonexistent target, and mkdir(parents=True) fails with FileExistsError on the
+            # broken link. The cache is optional - never let it kill the run, and never let it
+            # create `data/processed` as a real directory on the SSD.
+            d.mkdir(parents=True, exist_ok=True)
             np.save(d / f"{name}.train.npy", train)
             np.save(d / f"{name}.eval.npy", ev)
         except Exception as e:                       # cache is optional, never fatal
@@ -380,10 +422,11 @@ class MixedCorpus:
                 break
         if src == "synth":
             # fresh documents for this batch; slice windows out of them
-            need = block_size + 1 + batch_size * 64
-            buf = self.synth.sample_bytes(need, rng)
-            n = len(buf) - block_size - 1
-            starts = [rng.randrange(max(n, 1)) for _ in range(batch_size)]
+            # Independent windows - see the note in curriculum.py. The old form gave every
+            # example the same ~2.3 KB of text at four offsets.
+            stride = block_size + 1 + 64
+            buf = self.synth.sample_bytes(batch_size * stride, rng)
+            starts = [i * stride + rng.randrange(64) for i in range(batch_size)]
             x = np.stack([buf[s:s + block_size] for s in starts])
             y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
             return (torch.from_numpy(x.astype(np.int64)).to(device),

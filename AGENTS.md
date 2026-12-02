@@ -129,12 +129,13 @@ outcome: tied router projections, gate init 1.0, 12 layers as three GGGA cycles,
 stage's residual removed, and an orthogonal write with a write norm. They are why the
 architecture trains stably; they are not why the loop would matter.
 
-Two things *do* delay the collapse, and both are dead ends so far:
+Two things *did* delay the collapse, and both are dead ends:
 
 - **Shallower passes.** Holding total work at 48 layer-applications but cutting each pass
   from 12 layers to 4 (4×12 instead of 12×4) gives n1:0.798 → n4:0.454 at step 249 — a
-  0.344-nat gap against the deep version's 0.002, seventy times larger. It still flattens,
-  by step 749.
+  0.344-nat gap against the deep version's 0.002, seventy times larger. It still flattened,
+  by step 749. **Do not cite this as "delaying the collapse" as if it were a fix**: it moved
+  the floor and not the outcome, and v11 closed the question directly (below).
 - **Adaptive computation time** (`--inner-act`). Each position halts itself in
   `[inner_act_min, inner_loops]` and a ponder cost charges for the passes used. This is the
   current attempt. The ponder weight is a knife edge: 0.01 spends all 11 passes for every
@@ -184,6 +185,27 @@ large to be a compute accounting artifact. And the direct arm may be recoverable
 aimed at it specifically; it was never trained on, because the loss does not distinguish the
 two forms.
 
+**Third caveat, resolved 2026-12-01 by finding 15.** The 1% was measured on a direct arm that
+had never been trained on, with prompts from seeds the model had seen. With pressure aimed at
+the direct form and a correctly split gate, the same question reads:
+
+| arm | held-out accuracy (n=800) |
+| --- | --- |
+| trained on chain, depth 2 | **100.0%** |
+| trained on direct, depth 2 | **97.1%** (two attempts: 97.5%, 97.1%) |
+| trained on chain, asked in **direct** form | 0.2% — **retracted, invalid test** |
+
+Direct composition of two steps is **learnable**: 97.1%, missing a 99% mastery bar on
+arithmetic slips (293 of 300 exact, 4 within ±9, no echoed seeds, none applied once).
+
+**The "chain does not transfer" row is retracted.** A stage-1 checkpoint was asked `n 02 ⇛`, a
+format it had never seen — its training contains `n 02 ⇝` 7,727 times, `n 01 ⇛` 1,362 times and
+`n 02 ⇛` **zero** times — so `⇛` meant "apply once" to it, and it answered the one-step value in
+four of five sampled prompts (141/565, 820/833, 485/455, 224/261). The 0.2% measures operator
+semantics, not transfer. Zero-shot transfer needs a savings curve, which has not been run.
+
+What the original 1% figure measured was still a direct arm that had never been trained on.
+
 **An eighth finding, and it is upstream of the loop: the chunk state does not carry the
 bytes. The loop never received the operands.** A linear probe on the loop's *input* at the
 seed's chunk, trained to recover the seed value: R² 0.025. A nonlinear MLP probe: R² 0.001.
@@ -212,14 +234,14 @@ router is doing the right thing for entities and the wrong thing for numbers, an
 the same mechanism.
 
 **What this means for the next architecture proposal.** Buying serial depth in weights at
-58–157M has now failed nine ways: fixed R at two depths, an empty latent state, three router
+58–157M has now failed in every variant tried: fixed R at two depths, an empty latent state, three router
 and gate fixes, ACT with a free halting head, ACT with price conditioning, a scalar counter
 with four different poolings, a ramped floor, convergence-trained halting, and
 correctness-gated halting. Every one reproduces the same pass curve: load-bearing early, flat
 within a few hundred steps, then either idling or running to maximum while changing nothing.
 
 Depth in tokens is measured and works — 95% against 1%. **Do not build another loop
-variant** — ten failed, and the eighth finding says why: they were all reasoning over a state
+variant** — every variant above failed, and the eighth finding says why: they were all a state
 that did not contain the question. Fix the bottleneck before the loop. Until then every loop
 measurement is confounded by a reading failure one stage upstream.
 
@@ -233,12 +255,39 @@ again. The untested alternative is architectural: a byte lookback, a learned sum
 bytes before each boundary given to the loop alongside the chunk state, so the loop reads what
 the chunk *says* as well as what it *means*.
 
-The one loop experiment still worth running is the opposite of everything above: strip the
-token escape hatch. On a task where the model may only emit the final answer and the data
-contains no worked chains, the inner loop is the only serial resource available. If the pass
-curve stays non-flat there, the loop can be load-bearing when it is the only option — which
-would be the first thing this project has found that makes the loop matter, and would say the
-earlier failures were about competing mechanisms rather than about loops.
+**The one loop experiment still worth running was run, and it worked** (`versions/flat-pointer/`,
+findings §20). Strip the token escape hatch: a model with no chunkers and no residual bypass, so
+the shared block applied R times is the only trunk, on k-hop pointer chasing with R drawn per
+batch. The loop is load-bearing there. The strongest form, replicated on **five seeds** at
+200,000 steps (`runs/flat-pointer-ext/seed-*/`): because `k` and `R` are drawn independently,
+`acc(k=1)` against `R` is a pass-count sweep at fixed depth, and it reads
+**0.167–0.199 at R=1 against 0.993–1.000 at R >= 2, in all five seeds.** Two corrections to the
+first reading of that result:
+
+- **The ceiling was a one-byte layout offset, not the loop.** The answer position held `k=` right
+  before the letter to predict, so one attention hop was spent fetching the operand.
+  `--prompt-format start_at_end` removes it and the ceiling goes 0.83 → 0.99 at the same pass
+  count. What the layout fixed was the ceiling, not the cost: one-short accuracy is
+  0.34 / 0.61 / 0.73 at 200k across five seeds (`R = k+1` at 0.96–0.99), cheaper with training than
+  at 40k and never free. **`acc(4,R=4) >= 0.85` is met on 3/5 seeds with a spread of 0.55–0.85 —
+  report "passes compile into fewer" as *not established*, not as a pass.**
+- **The gates vary by seed and predict the results.** Final gates run from
+  `[0.03,0.08,0.17,0.35,0.69,0.35]` to `[0.05,0.12,0.32,0.76,1.53,1.36]`; the weakest-gate seed has
+  the lowest `R = k+1` cells. Accuracy at a given `R` measures gate configuration as well as pass
+  count, so report the gates with any pass-count claim. Revisit documents explain only 0–33% of
+  the `R >= k+1` errors, so the residual ceiling is not cycles.
+- **"0.9 at the matching pass count" was a `n = 400` artifact.** At `n = 4,000` the one-short
+  diagonal is 0.19 / 0.40 / 0.39 and the R=1 floor is mostly an *echo of the neighbouring token*
+  (59–95% of predictions), not a chance level.
+
+**v11 closed the extra-passes question directly** (`versions/v11-extra-passes/`, findings §22).
+Extending a load-bearing inner stage from R=1 to R=3, with the new gates zero-initialised so they
+are an exact no-op: the gates opened to **1.2%** of pass 1's magnitude and stopped, and two extra
+passes bought nothing. The run-to-run noise bar was measured with a second control seed
+(**0.0020 bpb mean, 0.0046 max**); the treatment differs from the control by 0.0024 / 0.0082 — a
+measured tie. The 64 KB pass curve reads `n2−n1 = +0.00004 ± 0.00003` nats. So: **a load-bearing
+loop does not become more useful by being given more passes at 50M params on prose.** That is a
+different claim from "loops cannot be load-bearing", which flat-pointer falsifies.
 
 
 ---
@@ -343,6 +392,16 @@ Do not "helpfully" add these:
 
 ---
 
+## Say where it came from
+
+Every borrowed component — dynamic chunking, the mixers, the loop, the loop's framing — is
+tabulated in **`docs/provenance.md`** with its source, its status (**faithful** / **adapted** /
+**inspired only** / **not used**) and the file it lives in. Do not describe something as "H-Net
+style" or "GLM-style" in a doc without naming which of those three it is; the distinction is
+the difference between a result that can be compared with the source and one that cannot.
+`provenance.md` §9 lists the borrowings that have *not* been checked against their sources,
+which is the list to read before trusting a comparison.
+
 ## Verify before you claim
 
 - Numbers in `docs/` are **measured**, with the method stated. If you add a number, say how
@@ -390,6 +449,100 @@ They are here because knowing the shape of an error is what lets you catch the n
   steps and the difference attributed to the change.
   *Guard:* match the regime (slow warmup or constant lr at the rate being compared), and
   compare at matched steps only.
+
+- **A held-out split keyed on a numeric residue is a split on a digit — made twice.** The
+  curriculum gate needs operands the training set never saw, so the seed split has to be
+  disjoint without shifting the operand distribution. The first split was contiguous
+  (train 000-799, gate 800-999) and removed the hundreds digit 8-9 from training: the first
+  ladder gate read 21.0%, and 72% of the errors had the last two digits exactly right with
+  only the hundreds digit wrong, every sampled error on an input whose hundreds digit was 8.
+  The fix was `seed % 5`, which *is* the units digit — `s % 5 == 0` means the last digit is
+  0 or 5 — so the gate became 100% seeds ending in 0 or 5 and training saw neither. The
+  second ladder gate read 2.6% and 5.4%, with 58% of answers ending in 0 against 15% of
+  targets and 40% equal to the correct answer rounded to the nearest ten.
+  *Guard:* any split keyed on a residue is a split on a digit. Use a frozen fixed-seed random
+  assignment (`GATE_SPLIT_SEED = 778899`), and check the digit histogram of both partitions
+  before running anything. Both defects were caught by printing raw prompts, not by the
+  summary number.
+- **A gate can be out of distribution while looking strict.** Both bad splits produced a
+  held-out number that read as *partial competence* (21%, 2.6%, 5.4%) rather than as a
+  nonsense reading, because the model interpolates smoothly from what it saw. A held-out
+  accuracy between chance and 99% is not automatically evidence of learning; it must first be
+  shown that the held-out distribution is the same distribution.
+- **The invariance prompt was missing a space, so the guard read 53% on one rung and 99.6%
+  on another.** The gate's invariance check builds its second prompt in code:
+  `comp = f"series x+{b} seed {x2:03d} n {k:02d}"` then `+ " ⇛ "`. It was `+ "⇛ "`, one
+  character short, so the model was asked `... n 02⇛ ` where every training document reads
+  `... n 02 ⇛ `. Every invariance number on that instrument measured robustness to a
+  malformed prompt: stage 0 read 99.6%, stage 2 read 53%, and stage 1 passed its 95% bar off the
+  same broken signal. Accuracy was unaffected, because the primary decode builds its prompt on
+  the correct path.
+  *Guard:* when a probe composes a prompt in code, assert the composed string matches the corpus
+  format before the run, not after. `gate()` now asserts the trailing operator. A guard that
+  reads *plausible but wrong* is worse than no guard: 99.6% looked like success and 53% looked
+  like a real finding, and both were the same formatting error.
+- **A batch of four copies of the same 2 KB.** `get_batch` on the synthetic paths asked for
+  `block_size + 1 + batch_size * 64` bytes and then cut `batch_size` windows of `block_size`
+  out of it. With `batch_size=4, block_size=2048` that is a 2,305-byte buffer, so every window
+  start landed in `[0, 256)` and all four "examples" were the same ~2.3 KB of text shifted by a
+  few dozen bytes. Measured: **9,220 distinct bytes per step** where the log printed
+  `bytes/step=32768`, and each document was processed about 3.5 times redundantly. Every
+  synthetic and curriculum run before 2026-12-01 trained this way.
+  *Guard:* the buffer must hold one stride per example - `stride = block_size + 1 + 64`,
+  `need = batch_size * stride`, window `i` starting at `i * stride + jitter`. Verify by
+  measuring the longest shared run between two windows of a real batch, not by reading the
+  code: after the fix it is < 10 bytes, before it was ~2,000.
+- **The structured log said bpb = 0.0 while the console printed the right number.** The JSONL
+  record wrote `"bpb": acc_lm / ln2`, and `acc_lm` is only accumulated when `--chunk-recon` is
+  on (`if model.last_recon is not None: ... acc_lm += ...`). Every run without reconstruction —
+  which is almost all of them — wrote `bpb: 0.0` into `runs/*/log.jsonl` while `print()` used
+  `acc / ln2` and was correct. `acc` accumulates the model's LM cross-entropy only (ratio,
+  anchor, ponder and recon go to their own accumulators), so `acc / ln2` *is* the LM bpb.
+  *Guard:* a structured log and a console line that compute the same quantity from different
+  variables will drift. Have the print read the dict it just wrote, not its own expression.
+  Existing `log.jsonl` files from before this fix have `bpb: 0`; the `EVAL` lines in the journal
+  are the record for those runs.
+### Launch and wiring errors, found the same day (2026-12-01)
+
+Four in one evening, all in new v10/v11 code. Each was caught by a cheap check rather than by
+reasoning, and three of them would have produced a confident wrong result.
+
+- **A launcher ran an all-attention stack for 2,900 steps.** `run_v10.sh` set the architecture
+  through `--inner-pattern GGGA` but never passed `--mixer-kind gdn` or `--mixer-pattern GGGA`,
+  and the config defaults to `attn`. With `mixer_kind = attn`, every `G` in the pattern resolves
+  to attention, so the run was labelled GGGA and contained no GDN at all. Worse, v10-a's whole
+  treatment is "demote stage 0 to attention-only", which is a no-op if the control is already
+  attention-only.
+  *Guard:* after every launch, read `config.json` and diff it against intent — the same guard this
+  file already states for a different bug. It was honoured the second time and the run was
+  restarted. Do not trust a launcher, including one written minutes earlier.
+- **A head of the wrong width.** `Stage.forward` returns `y[..., :self.d_parent]`, so the child's
+  output is already truncated to `d_outer`. The next-chunk head was built at `d_middle` and
+  crashed on the first forward. Caught by a 6-step smoke test, which is what smoke tests are for.
+- **A bare `except Exception` hid a real TypeError for a whole 5,000-step run.** `_next_chunk_loss`
+  did `loss + aux` where `loss` is `None` when `model(x)` is called without targets. The
+  gradient-share probe calls exactly that, inside `except Exception: return nan`, so every v10-b
+  eval logged `gshare=nan` with no traceback. The bug was found by calling the probe outside the
+  try block and reading the traceback.
+  *Guard:* a bare `except` around a measurement is a silenced instrument. Catch, name the
+  exception in the log, and return nan — never swallow silently.
+- **Arms that "finished" in four seconds.** `--steps 3000` was passed to a run resumed from
+  step 5,001, so the training loop `range(5001, 3000)` never executed and both arms exited
+  immediately with status 0. The log said "done in 0.0 min" and looked like a fast success.
+  *Guard:* `--steps` is an absolute target, not a delta. After a resume, check the first logged
+  step number is above the resume step and advancing.
+
+And one measurement error, the same class as the others in this file:
+
+- **A positive control that could not have passed.** To check whether the next-chunk head was
+  broken, the trained head was fed the byte embedding instead of the chunk state. It failed —
+  but the head had never trained on that input, so failure was guaranteed and the control
+  measured nothing. The valid control was to fit a *fresh* head on the source in question and
+  see whether any head could beat the marginal. It also failed, and that time the failure was
+  informative.
+  *Guard:* a positive control must be something the instrument could plausibly succeed at.
+  Feeding a trained probe a distribution it never saw is a negative result by construction, not
+  a control.
 
 ### Silent bugs
 
@@ -503,9 +656,20 @@ the sample count alongside it, or do not report it.
   declared invalid. Details in `docs/audit-summary.md`.
 - **Every seed is written down in `docs/seeds.md`.** Training seed, eval-buffer seed (fixed
   `999_999`, identical for every run so held-out numbers are comparable), gate seed (fixed
-  `1234`), and the held-out prompt split. The split only holds for curriculum runs: pre-ladder
-  runs drew seeds 0–999, so 19% of the gate's "held-out" seeds were in their training data.
-  Never call the gate a held-out instrument for a v1–v7 checkpoint.
+  `1234`), and the held-out prompt split (`GATE_SPLIT_SEED = 778899`, a frozen random 20% of
+  seeds — see `docs/seeds.md`). The split only holds for curriculum runs: pre-ladder runs drew
+  seeds 0–999, so 19% of the gate's "held-out" seeds were in their training data. Never call
+  the gate a held-out instrument for a v1–v7 checkpoint.
+- **Decompose the bpb floor before interpreting an accuracy number.** The v9 program task
+  scores 0.4% exact, which reads as "the model cannot do it". Its loss decomposes into 25.78
+  bits of random inputs plus 9.97 bits of answer over 87.9 bytes, so a model that computes
+  floors at **0.293 bpb** and a model that cannot compute floors at **0.407**. Measured:
+  **0.412**. The model has learned the document perfectly and recovered none of the answer —
+  it has not started solving, which is a statement about the training budget, not about
+  capacity. Exact match is blind between "0% because it cannot" and "0% because it has not
+  begun"; the gap between the two bpb floors says which, and moves continuously.
+  *Guard:* for any generated task, compute both floors (inputs-only vs inputs+answer) from the
+  generator's own distributions before reading an accuracy number.
 - **Archive probe outputs.** For most of this project the measurements existed only in markdown
   and commit messages, so an auditor could not reproduce them. Write probe output to
   `runs/<name>/probe_*.json`, not just into a report.

@@ -4,6 +4,13 @@ Small prose-specialised LM for roleplay (SillyTavern). One GB10 box (ASUS Ascent
 
 This file records verified facts, with sources. `design.md` holds the arguments built on them.
 
+> **Note on section numbers.** This file grew over weeks and three numbers are used twice:
+> **§6** is both "Prose quality" and "Image input"; **§7** is both "Data — the binding
+> constraint" and "Scaling up"; **§8** is both "Environment" and "Retrofitting a pretrained
+> base". §1–§5 and §9–§16 are unique. Where another document cites §6/§7/§8, read the title in
+> context — `AGENTS.md`'s "§7" means the data budget, while `v4-spec.md`'s "§8" means the
+> retrofit. Renumbering was rejected because it would silently repoint existing citations.
+
 ---
 
 ## 1. Hardware (official)
@@ -254,6 +261,35 @@ match the *roleplay register* far better but have unclear licensing.
 - Project at `~/repos/prosium`, git-initialised.
 - Scratch venv/caches from the exploration pass were removed; nothing was installed system-wide.
 - `uv` 0.11.3 at `~/.local/bin/uv`. Host python is PEP-668 externally managed; use venvs.
+
+### The data drive's mountpoint name moves (2026-12-01 -> 02)
+
+`data/raw` and `data/processed` are symlinks to **`/media/chaana/Data/prosium/data/`**. On
+2026-12-02 00:02 the drive came back mounted at **`/media/chaana/Data1`** instead (udisks2
+automount; `sda1`, NTFS, the same volume). `/media/chaana/Data` was then a root-owned, near-empty
+directory *on the SSD*, so every corpus path resolved to a nonexistent file and every job died
+with a bare `FileNotFoundError: data/processed/fineweb_edu.jsonl`. `tools/collect/check_mount.sh`
+detected it correctly (exit 1); nothing was written to the SSD.
+
+Repaired by the user at ~05:48, mounting `sda1` back at `/media/chaana/Data`. Verified: guard
+exits 0 (`ok: drive mounted, 60G free`), `data/processed/v5cache/` shows 21 buffers, and a real
+mmap read of `fineweb_400mb.eval.npy` returns `(3156544,) uint8` of valid prose.
+
+**Two code fixes came out of it, both worth keeping:**
+
+- `data_v5.data_path()` / `cache_path()` fall back to `/media/chaana/Data1/prosium/data/processed`
+  when the primary path is absent, so a renamed mount degrades to a working read instead of a
+  confusing error. With the mount correct, root[0] wins and the fallback is dormant (verified:
+  every corpus path now realpaths into `/media/chaana/Data/...`). The mount guard still governs
+  anything that *writes* under `data/`.
+- **`MixedCorpus._cache_write` had `d.mkdir()` outside its `try`**, so with a broken symlink it
+  raised `FileExistsError` on the dangling link and **killed the run**, despite the comment that
+  the cache is "optional, never fatal". Moved inside the `try`. This is the same class as the
+  bare-`except` lesson in `AGENTS.md`: a best-effort path must not be able to abort the job.
+
+Still open: the mount is held by udisks2 (`uhelper=udisks2`), so the placement may not survive
+the next unplug/reboot. An fstab entry by UUID would make it persistent (the drive is `sda1`;
+its UUID was not recorded here).
 ### Thermal / power throttling (recurring, 2026-11-25)
 
 This box has been observed running at **~80% of max SM clock** (idle 2398 MHz vs 3003 MHz
@@ -1411,8 +1447,1012 @@ collapses the router unless the anchor holds it.
 
 ### What follows
 
-The loop reads only what the chunk *means*. It needs what the chunk *says*. The untested fix
-is architectural: a **byte lookback** — a learned summary of the W bytes before each boundary,
-handed to the loop alongside the chunk state — so the loop has both. Then re-probe for the
-seed, and only then re-measure the pass curve: only once the loop can read does a flat curve
-mean anything about the loop.
+The loop reads only what the chunk *means*. It needs what the chunk *says*. The architectural
+fix is a **byte lookback** — a learned summary of the W bytes before each boundary, handed to
+the loop alongside the chunk state — so the loop has both.
+
+**It has now been tested (`versions/v7-lookback/`, closed 2026-12-01) and it moves the needle
+but not enough.** A ridge probe at n=2,000 reads the seed at R² **−0.004** (baseline) and
+**+0.014** with the lookback: a real, reproducible improvement that is still three orders of
+magnitude below the R² = 0.984 the same probe reaches from the byte embedding. The all-attention
+control in that run was ill-conditioned (−0.487) and should not be quoted.
+
+So the lookback is not the answer either, but it is the only intervention to date that moved the
+reading in the right direction. The remaining untested step is the one that matters: re-measure
+the pass curve once the loop can read — a flat curve only means something about the loop when
+the loop has the operands.
+
+---
+
+## 14. The mastery ladder: stage 0 clears, once the gate stops measuring a distribution shift
+
+Added 2026-12-01. `versions/v8-ladder/` has the full run log; this is the finding.
+
+### The result
+
+Stage 0 of the curriculum — apply one rule once to a three-digit seed, emit the answer only —
+**passes its gate** at 32.8M parameters, 65 MB of curriculum data, 2,000 steps:
+
+| checkpoint | exact, 800 held-out problems | Wilson 95% | invariance | verdict |
+| --- | --- | --- | --- | --- |
+| step 1,000 | 782/800 = 97.75% | 96.5–98.6% | 100% (n=247) | below the 99% bar |
+| step 2,000 | **796/800 = 99.5%** | 98.7–99.8% | **99.6%** | **passed** |
+
+`runs/ladder2/gate_stage0_step1000.json`, `.../gate_stage0_step2000.json`,
+checkpoint `runs/ladder2/stage0-a0/ckpt_0002000.pt`.
+
+The byte path can read three-digit operands out of a prompt and compute a one-step modular
+arithmetic rule, on operands it has never seen. That is the first positive capability
+measurement in this line of work, and it is the prerequisite every later rung needs.
+
+### It took three splits to measure, and the first two were silent
+
+The gate's whole job is to distinguish computing from remembering. Both early splits made that
+distinction impossible while still returning a plausible number.
+
+| split | what it removed from training | gate read | how it actually showed |
+| --- | --- | --- | --- |
+| contiguous 000–799 / 800–999 | hundreds digit 8–9 | 21.0% (CI 15.9–27.2) | 72% of errors correct on the last two digits, wrong only on the hundreds; every sampled error on an input with hundreds digit 8 |
+| `seed % 5` | units digit 0 and 5 (`s % 5 == 0` *is* the units digit) | 2.6% (CI 1.7–4.0) and 5.4% (CI 4.0–7.2) | 58% of answers ended in 0 against 15% of targets; 40% were the correct answer rounded to the nearest ten |
+| frozen random 20% | nothing structural | **99.5%** | — |
+
+The second split was itself a fix for the first, which is the part worth remembering: the
+correction reproduced the error one digit over, and read *more* convincing than the original
+because its wrongness was smaller. A held-out accuracy between chance and the pass bar is not
+evidence of learning until the held-out distribution has been shown to be the same
+distribution.
+
+Evidence files: `runs/ladder/probe_stage0_a0_errors.json`,
+`runs/ladder/probe_stage0_a1_gate_errors.json`, `runs/ladder/probe_stage0_a1_train_errors.json`
+(n=300 each, partitioned gate/train, per-example rows).
+
+### Memorisation and generalisation are both real here
+
+On the invalid split's checkpoint, the training partition read **300/300 exact** while the gate
+read 5.4%. That pair is what a lookup table looks like — and it was also what a mis-split gate
+looks like, so it could not be interpreted until the split was fixed. With the split fixed, the
+same architecture reads 99.5% on held-out operands. Both statements hold: the model has
+memorised the 8,000 training prompts *and* it computes on prompts it has not seen. Only the
+second one is a capability, and only a correctly split gate can see it.
+
+### The invariance test had the same problem, in the other direction
+
+It compared `x+a n k` with `x+(a*k) n 01` — equal by construction, but at a depth-1 rung the
+second form is a depth-3 chain that was never trained. Stage 0 read inv 0% for a structural
+reason and would have failed the gate at 99.5% accuracy. The pair was changed to the same depth
+and form as the rung trains (`x+7 seed S n k` vs `x+13 seed S-6k n k`), which is the right
+instrument.
+
+**That replacement shipped with a bug that invalidated every invariance number taken with it.**
+The second prompt was composed as `... n 02⇛ ` instead of `... n 02 ⇛ ` — one missing
+space — so the model was shown a format it had never seen. The readings were 99.6% at stage 0,
+97% at stage 1 and 53% at stage 2, and none of them measured what they claimed: the first is
+tolerance of a typo, the last two are that tolerance varying by rung. No valid invariance
+measurement exists for v8 yet; the check is fixed and asserts its own format, and every
+checkpoint has to be re-gated.
+
+Both instrument defects — the split and the invariance pair — were found by printing raw
+prompts and asking whether the prompt was in distribution, not by reading the accuracy number.
+
+---
+
+## 15. The v8 ladder: direct depth-2 composition reaches 97%, and does not transfer from chains
+
+Added 2026-12-01. Raw record: `runs/ladder2/ladder.json`; consolidated:
+`runs/ladder2/verdict.json`. Every number below is a gate at n=800 on the frozen-random
+20% held-out seed split (`GATE_SPLIT_SEED = 778899`), with the invariance check on a
+shifted-operand pair at the rung's own depth and form.
+
+### The result
+
+| rung | task | accuracy (Wilson 95%) | invariance | verdict |
+| --- | --- | --- | --- | --- |
+| 0 | one-step direct | 796/800 = **99.5%** (98.7–99.8) | 100% | passed |
+| 1 | two-step **chain** | 800/800 = **100.0%** (99.5–100.0) | 100% | passed |
+| 2 | two-step **direct** | 780/800 = 97.5% (96.2–98.4), retry 777/800 = **97.1%** (95.7–98.1) | 100% | **failed twice** |
+
+Stalled at stage 2 after two attempts, which stops the ladder by its own rule. Rungs 3 and 4
+never ran.
+
+### What the failure is made of
+
+Error taxonomy at the failing rung, 300 held-out depth-2 problems
+(`runs/ladder2/probe_stage2a1_gate_errors.json`):
+
+| category | count |
+| --- | --- |
+| exact | **293** |
+| near miss (within ±9) | 4 |
+| other | 3 |
+| echoed the seed | 0 |
+| applied the rule once instead of twice | 0 |
+
+So the four hundred or so failures per thousand are arithmetic slips on a computation the model
+is otherwise performing. This is not the failure the ladder was built to detect — it is not
+"cannot compose two steps in one pass".
+
+### The transfer test, and why it does not say what it was read as saying
+
+**RETRACTED 2026-12-01, after an external review.** The numbers are real but the test is
+invalid, and it is invalid in a way this project had already catalogued.
+
+The checkpoint was asked `n 02 ⇛` — depth 2 in the *direct* form. It had never seen that
+combination: stage 1 trains on `n 02 ⇝` (chain) plus 15% rehearsal of stage 0, which is
+`n 01 ⇛`. Counted directly in the stage-1 training stream: **`n 02 ⇛` occurs 0 times**,
+`n 02 ⇝` 7,727 times, `n 01 ⇛` 1,362 times. So `⇛` in this checkpoint's experience means
+"apply the rule once", and it answered exactly that:
+
+| prompt | model | one step | two steps |
+| --- | --- | --- | --- |
+| `x*4+1 seed 035 n 02` | 141 | **141** | 565 |
+| `x+13 seed 807 n 02` | 820 | **820** | 833 |
+| `x*3 seed 495 n 02` | 485 | **485** | 455 |
+| `x+37 seed 187 n 02` | 224 | **224** | 261 |
+| `x+13 seed 007 n 02` | 21 | 20 | 33 |
+
+Four of five are the exact one-step answer. The model is not failing to transfer; it is
+answering the question that operator meant in its training data. This is the defect class in
+`AGENTS.md` — *a probe whose prompt never appeared in training* — and it removes the support for
+"the two are separate circuits".
+
+**Zero-shot transfer cannot be tested this way.** The fair version is a savings curve: how many
+direct examples a chain-pretrained model needs to reach a given accuracy, against a model that
+never saw chains. That has not been run.
+
+What survives: trained *directly*, depth-2 composition reaches 97.1% (§15 table). Nothing in
+this section establishes what chains do or do not give it.
+
+### What this revises
+
+Finding 7 reported **direct 1%, chain 95%** and was read as a capacity statement. The direct arm
+there had never been trained on, and its prompts came from seeds the model had seen. With
+pressure aimed at it, and a correctly split gate, the direct arm reaches **97.1%**, with perfect
+invariance. So:
+
+- **The direct form is not unable to compose two steps.** It reaches 97% and misses a 99%
+  mastery bar on arithmetic precision.
+- **But the capability does not transfer.** Training on chains produces a chain executor that
+  scores 0.2% in direct form. The two are separate circuits, and only one of them was ever
+  cheap to learn.
+
+The pair of facts together is the interesting result: direct composition is *learnable but not
+free*. It has to be trained for specifically, and it lands just short of mastery at this scale
+and budget.
+
+### Instrument corrections applied during this run
+
+Three defects, all in the measurement rather than the model, all documented in `AGENTS.md`:
+
+1. the seed split was contiguous, which removed the hundreds digit 8–9 from training (gate read
+   21.0%);
+2. the "fix" used `seed % 5`, which is a partition of the units digit (gate read 2.6% / 5.4%);
+3. the invariance prompt was composed without a space before the operator, so every invariance
+   reading on it measured tolerance of a malformed prompt (99.6% / 97% / 53%).
+
+After all three were fixed: 99.5%, 100%, 97.1%, all with 100% invariance. The invariance column
+in particular inverted twice — it read 0% for a structural reason at stage 0 under the old pair,
+and 53% for a formatting reason at stage 2 under the new one — and both times it would have
+supported the wrong conclusion.
+
+### What the ladder cannot settle, and what to build next
+
+The task family is affine, so depth-k composition has a closed form
+(`f^k(s) = a^k·s + b·(a^k−1)/(a−1)`): a direct pass at depth k may be computing the closed form
+rather than iterating, and the ladder cannot tell those apart. And the prompt never states the
+function or the modulus — both must be induced — so the rule table remains memorisable and the
+task is not a program-execution test.
+
+Both are addressed by `versions/v9-prog/`: the prompt writes out the recurrence, the modulus and
+every step (`n1=f(n0)%1000`), and the modulus is a prime near 100, 1000 or 10000 chosen per
+document, so base-ten structure cannot be exploited and no two problems repeat.
+
+---
+
+## 16. v9 program task: 0.4% at 2,000 steps, and the failure is not about depth
+
+Added 2026-12-01. Run `runs/v9-prog/run0` (2,000 steps, 65.5 MB, 32.8 M params, mixed
+distribution over `a∈2..9, b∈0..99`, prime `M` from 9 values near 100 / 1000 / 10000, `n0<M`,
+`k∈1..8`, direct form, fixed sampler). Gate file `runs/v9-prog/gate_step2000.json`.
+
+### The result
+
+**3/800 = 0.4%** exact on freshly drawn programs (Wilson 95% 0.1–1.1%). Per modulus band:
+0.011 at `M≈100`, 0.000 at `M≈1000` and `M≈10000`. Per depth: 0.000 at k=1, 2, 3, 6, 7; 0.011
+at k=4 and k=5; 0.009 at k=8 — all of which are three or fewer hits and therefore noise.
+
+The important cell is **k=1 at 0.0%**. With one step there is no composition to fail, so the
+shortfall is in reading the program and evaluating `a*x+b mod M` once. This is not a depth
+finding.
+
+Taxonomy over the 800 draws:
+
+| class | count |
+| --- | --- |
+| other | 745 |
+| near miss (within `a`) | 25 |
+| echoed an intermediate value | 15 |
+| consistent with using a different modulus | 12 |
+| exact | 3 |
+
+So the model emits numbers of the right shape and almost never the right number. The
+`wrong_modulus` count of 12 is the only weak signal of structure: those are cases where the
+emitted value is exactly what the right recurrence would produce under a different modulus,
+which is a plausibility artefact at this accuracy rather than evidence of reading the modulus.
+
+### The bpb floor says exactly where the model is
+
+The exact-match number is nearly uninformative at 0.4%. The loss is much sharper, because the
+document's entropy decomposes cleanly. For the generator's own distributions:
+
+| component | bits/document |
+| --- | --- |
+| `a ∈ 2..9` | 3.00 |
+| `b ∈ 0..99` | 6.64 |
+| `M` (9 primes, average `log2 M`) | 13.30 |
+| `n0 < M` | included above |
+| `k ∈ 1..8` | 3.00 |
+| **inputs only** | **25.78** |
+| **final residue** (the only thing a computing model would have to work out) | **9.97** |
+
+Mean document length is 87.9 bytes, so:
+
+| | bpb |
+| --- | --- |
+| floor if the model **computes** the answer (inputs only) | **0.293** |
+| floor if the model **cannot** compute (inputs + answer) | **0.407** |
+| measured at step 2,000 | **0.412** |
+
+The model is sitting on the "cannot compute" floor to within 0.005 bpb. It has modelled the
+document perfectly — every random input byte at its entropy — and recovered **none** of the
+answer's 9.97 bits. The 0.4% exact matches are noise around that: three hits in 800.
+
+This is the useful instrument to carry forward. Exact match only becomes informative above a
+few percent; bpb against a 0.293 floor moves continuously and tells you the moment the model
+starts solving rather than formatting.
+
+### Why this is still not a verdict on the task
+
+2,000 steps at 65.5 MB is 2 bytes/parameter. The gap between 0.412 and 0.293 is large enough
+that a longer run would either close it or fail to, and either answer is decisive. Concluding
+"the model cannot execute a written program" from a run that has not yet started solving would
+repeat the error this project keeps making in the other direction: reading a training-budget
+artefact as a capacity statement.
+
+### The loop, on a task where the operands are in the prompt
+
+Ablation deltas (nats, negative = the path helps) and the inner stack's gradient share, from
+the evaluation steps of this run:
+
+| step | `abl` (delete everything above stage 0) | `compute` (loop → input) | `loop` (gate-zero, the clean one) | gradient share |
+| --- | --- | --- | --- | --- |
+| 199 | −0.0192 | −2.487 | −0.0011 | 3.03% |
+| 399 | −0.0002 | −0.976 | −0.0005 | 1.49% |
+| 599 | −0.0000 | −3.131 | −0.0070 | 1.06% |
+| 799 | −0.0010 | −0.167 | +0.0001 | 0.45% |
+| 999 | −0.0005 | −0.020 | +0.0000 | 0.28% |
+| 1,399 | −0.0003 | −0.001 | −0.0000 | 0.24% |
+| 1,799 | +0.0003 | −0.007 | +0.0000 | 0.26% |
+| 1,999 | +0.0007 | −0.003 | −0.0001 | 0.24% |
+
+Same shape as every previous loop result: load-bearing for the first few hundred steps
+(`compute` = −2.49 nats at step 199, i.e. replacing the loop with its own input was expensive
+then), then a passthrough by step ~1,000 and flat to the end. Gradient share falls 3.03% →
+0.24%.
+
+This is the first task in the project where the loop's input *does* contain the operands — they
+are written in the prompt — and it still idles.
+
+**This section originally read the `compute` = −2.49 at step 199 as "load-bearing early". That
+was wrong, and an external review caught it.** The three logged deltas are:
+
+| label | what it actually does | in-distribution? |
+| --- | --- | --- |
+| `abl` | zero the inner output — with the middle residual off, this deletes stage 1 *and* the loop | no, the decoder sees zeros |
+| `compute` | replace the inner output with its raw input `z` | no |
+| `loop` | zero the per-pass gates, output still passes through `out_norm` at the trained scale | **yes** |
+
+So `compute` = −2.49 against `abl` = −0.019 and gate-zero = −0.001 does not mean the loop was
+worth two and a half nats. It means handing the stage-1 decoder raw `z` is 130× worse than
+handing it zeros — an out-of-distribution intervention measured, not lost computation. On this
+run the loop was never load-bearing at any logged step: the gate-zero column moves −0.0011 →
+−0.0001 over the whole run.
+
+The `abl` column is the more important one. It is ~0 from step 399 onward and *positive* by the
+end (+0.0007 at step 1,999): **the entire capped hierarchy — stage 1 and all twelve loop passes —
+can be deleted for free.** That is the project's real open problem, and it is upstream of every
+loop question. §15's headline is the same fact seen from another angle.
+
+### What it does establish
+
+- The task, the sampler fix and the gate all work end to end, with no held-out split needed
+  (the support is ~10⁹; 400 draws gave 400 distinct problems).
+- Nothing above stage 0 is in use by the end: `abl` is +0.0007 at step 1,999 (deleting stage 1
+  and the loop *lowers* the loss slightly), against −0.0192 at step 199. The inner loop
+  specifically never was: gate-zero moves −0.0011 → −0.0001.
+- The program task gives the loop visible operands and it still does not use them. But see the
+  section above for why this is not yet interpretable: the model has not learned the task
+  either, so the loop was never given a working task to help with.
+
+---
+
+## 17. External review: nothing above stage 0 is in use, and the loop findings were measuring a discarded path
+
+Added 2026-12-01, after a read-only review of the package (`docs/external-review.md`,
+`docs/provenance.md`, `measurements/`). The reviewer had no GPU and no checkpoints; every claim
+below was re-verified here against the code and the logs before being accepted.
+
+### The defect the review found first
+
+**The three logged ablation columns were mislabelled in this document and in
+`docs/external-review.md` §5.** The code (`train_v5.py:962-964`) maps them:
+
+| printed | JSON key | actually does | in-distribution? |
+| --- | --- | --- | --- |
+| `abl` | `inner_ablation_bpb_delta` | zero the inner output — with the middle residual off this deletes stage 1 *and* the loop | no |
+| `compute` | `inner_compute_delta` | replace the inner output with its raw input `z` | no |
+| `loop` | `inner_gate_zero_delta` | zero the per-pass gates; output still goes through `out_norm` at the trained scale | **yes** |
+
+The two were swapped in the write-ups. That is not cosmetic: `abl` is *delete everything above
+stage 0*, while `loop` is *the clean loop ablation*. Read correctly, the logs say something much
+stronger than "the loop idles".
+
+### What the corrected reading shows
+
+v9 run0, the same numbers previously read as "load-bearing early":
+
+| step | `abl` (delete above stage 0) | `compute` | `loop` (gate-zero) |
+| --- | --- | --- | --- |
+| 199 | −0.0192 | −2.487 | −0.0011 |
+| 399 | −0.0002 | −0.976 | −0.0005 |
+| 999 | −0.0005 | −0.020 | +0.0000 |
+| 1,999 | **+0.0007** | −0.003 | −0.0001 |
+
+Two things follow. First, the loop was **never** load-bearing here: the gate-zero delta is
+−0.0011 at its best, and the pass curve is flat to four decimals from the first eval. Second,
+by step 400 the *entire capped hierarchy* can be deleted for free, and by the end deleting it
+slightly lowers the loss. `abl` ≈ 0 from step 399 onward is the same in the ladder run.
+
+The `compute` = −2.49 at step 199 was previously read as "load-bearing early". It is 130× worse
+than handing the decoder zeros, which is the signature of an out-of-distribution intervention,
+not of lost computation. `abl` at that same step is −0.019: the loop cannot have been worth 2.5
+nats when removing everything above stage 0 costs 0.019.
+
+**So the project's central narrative — "load-bearing early, compiled away later" — was never
+measured.** The early large numbers are damage from a broken decoder. What is measured is that a
+path which is never listened to stops mattering, which is not the same claim.
+
+### The v1 headline is invalid by the project's own rule
+
+`versions/v1-two-stage-pass-through/README.md` reports **−4.1191** nats at step 999 with held-out
+bpb 2.3658. The ablated loss is therefore 1.640 + 4.119 = **5.759 nats**, above the uniform floor
+of ln(256) = **5.5452**. `versions/README.md` states the rule: a reading past the uniform floor
+means the decoder broke, not that compute was removed. The first row of the loop-finding table is
+that class of reading. The v1 run directories no longer exist, so it cannot be re-derived — it
+can only be marked invalid.
+
+### Three more code defects the review found, all confirmed
+
+1. **The chain→direct "transfer" test is a prompt artifact.** The stage-1 checkpoint was asked
+   `n 02 ⇛`; its training stream contains `n 02 ⇛` **zero** times, `n 02 ⇝` 7,727 and `n 01 ⇛`
+   1,362. It answered the one-step value in four of five sampled prompts (141/565, 820/833,
+   485/455, 224/261). This is `AGENTS.md`'s "probe whose prompt never appeared in training", and
+   the claim it supported is retracted in §15.
+2. **The pre/post framing blocks are one GDN layer each, not GGGA.**
+   `inner_block_kinds("GGGA", "gdn", 1)` returns `["gdn"]`. They also miss the depth-scaled init.
+3. **Per-stage LR multipliers were compounded.** `m *= lr_multipliers[i]` turns
+   `(3.0, 1.7, 0.9)` into 3.0 / 5.1 / 4.59, inverting the intended ordering so the inner net
+   trained at 4.59× base while the outer stack trained at 3.0×. The reference's `λ^s` is a
+   stage label, not an exponent. **Fixed 2026-12-01**; every run before that date used the
+   compounded version.
+
+### Two further corrections, from the review's §5
+
+**The pass curve cannot be flat-by-construction and evidence at the same time.** The loop's write
+is renormalised to unit RMS (`write_norm`), so the size of each pass's increment is fixed by
+construction — it cannot shrink. A convergence criterion built on "the increment stopped
+shrinking" is therefore measuring a normalisation constant, and the pass-curve flatness reported
+in §13 was read as evidence of convergence while `abl` was already ≈ 0. Once the model ignores the
+inner stage, the pass curve says nothing about the loop. Every v3/v4/v5/v6 pass curve postdates
+`abl` ≈ 0 and inherits that problem.
+
+**The ablation instrument tests either computation or connectivity, never both.** Zeroing the
+inner output removes the *path*, not the loop's arithmetic; replacing the output with its input
+removes the arithmetic but hands the decoder something out of distribution. There is no single
+ablation of this shape that isolates "what the loop computes". A resample ablation — permute the
+inner outputs across positions, which keeps the distribution and destroys the correspondence —
+is the missing instrument and has **not** been implemented.
+
+### What follows
+
+The loop is not the problem to solve first. **Everything above stage 0 is optional to this model**,
+and each loop experiment was a modification to a component whose output the decoder had already
+stopped using. The next version's success criterion should be `abl` moving away from zero on
+prose at R = 1 — with no loop at all — before any further loop work.
+
+The review's proposed remedy list is recorded in the review document itself; the first three
+things to run are (a) re-report `abl` correctly on a ≥64 KB eval buffer, (b) the boundary-timing
+audit (does a stage-1 boundary ever fall between the last operand and the first answer byte?), and
+(c) zero the inner output and re-run the v8 gates, which would confirm that the 97.1% depth-2
+result and the 0.4% v9 result are statements about an eight-block byte transformer.
+
+---
+
+## 18. Paper audit: the chunking maths is faithful; the window and LR claims were not
+
+Added 2026-12-01 after an external review pointed out that our transcriptions had been checked
+against the *repository* by eye rather than against the *paper*.
+
+`experiments/train/verify_paper_equations.py` now re-implements every equation from
+arXiv:2507.07955v2 independently and diffs it against our code. Current state: **13/13 checks
+exact to floating-point tolerance.**
+
+| paper | our code | status |
+| --- | --- | --- |
+| Eq. 4 `p_t = ½(1 − cos(q_t, k_{t−1}))`, `p_1 = 1`, `b_t = 1[p ≥ 0.5]` | `hnet.Router` | **was wrong**, now exact — see below |
+| Eq. 5 smoothing EMA | `hnet_v5.smooth_chunks` | exact |
+| Eq. 6 `c_t = p_t` if boundary else `1 − p_t` | `dechunk` | exact |
+| Eq. 7 `STE(c) = c + stopgrad(1−c)` → forward 1 | `ste_weight` | exact |
+| Eq. 8 `z̃_t = z̄_{Σ b}` | `chunk_fast` index | exact |
+| Eq. 9 confidence-weighted upsampler | `dechunk` | exact |
+| Eq. 10 ratio loss | `load_balancing_loss` | exact |
+| Appendix C `λ^s` multiplies the base rate directly | `lr_multiplier_for` | **was compounded**, fixed |
+| §2.1.2 `D^s → D^{s+1}` = append one shared trainable vector | `PadTo` | correct (single parameter) |
+| §2.3 RMSNorm at the end of each component | `enc_norm`/`dec_norm`/`out_norm` | correct |
+
+### Three deviations the eye missed
+
+1. **Eq. 4's time index.** The paper compares the *current* query with the *previous* key:
+   `cos(q_t, k_{t−1})`. Ours computed `cos(q_{t−1}, k_t)`. Under tied projections — every
+   shipped run — this is invisible, because cosine is symmetric and `W_q = W_k`. It is wrong for
+   any untied router, and it is exactly the kind of error that stays invisible because the
+   configuration hides it. Fixed.
+2. **Appendix C's `λ^s`.** The superscript is a stage label, not an exponent:
+   `λ^0 = 2.0, λ^1 = 1.5, λ^2 = 1.0`, outer highest. We compounded the multipliers, getting
+   3.0 / 5.1 / 4.59 — **inner highest**, the ordering inverted, so the inner net trained at
+   4.59× base while the outer stack trained at 3.0×. Fixed; every run before 2026-12-01 used
+   the compounded version.
+3. **The aux-loss weight is published.** Section 2.2.3: "We fixed α = 0.03 in all experiments."
+   Our weight matches; a code comment claimed the reference published none.
+
+### And one claim that was wrong about both models
+
+The docs asserted that the outer and middle stages "see only a local window, which is what makes
+their chunking a genuinely local judgement". That is false twice:
+
+- in the **reference**, `window_size` applies only to the `t`/`T` attention layers; the outer
+  stages are mostly Mamba-2, whose state is unbounded;
+- in **ours**, three of every four layers in a GGGA block are gated DeltaNet, also unbounded.
+
+The window is a property of one layer type, not of a stage. Nothing in the code needed to
+change — the *claim* about what the window buys was simply wrong, and it was load-bearing in the
+argument that outer-stage chunking is local.
+
+### The lesson
+
+Three of these were invisible to a code review and one was invisible to a paper skim: the first
+because the configuration masked it, the second because `λ^s` reads as an exponent, the third
+because the code comment asserted the opposite of the paper, and the fourth because it was a
+plausible-sounding consequence of a real config value. The runnable diff is the guard: it fails
+loudly if any equation drifts again.
+
+---
+
+## 19. The hierarchy is not merely unused — it is architecturally unable to contribute
+
+Added 2026-12-01, implementing the two free checks from the external review (§4 A2 and A3).
+
+### A2: deleting everything above stage 0 costs 0.2% accuracy
+
+The gate was re-run with the inner net's output replaced by zeros. With `middle_residual_off`,
+that removes every route for stage-1 information to reach the stage-0 decoder, so what remains is
+stage 0 alone. Same n, same prompts, same instrument that produced the headline numbers.
+
+| rung | checkpoint | full model | stage 0 alone | lost |
+| --- | --- | --- | --- | --- |
+| 1 two-step **chain** | `stage1-a0/ckpt_0002000` | 399/400 = **99.8%** | 399/400 = **99.8%** | **0.000** |
+| 2 two-step **direct** | `stage2-a1/ckpt_0002000` | 392/400 = 98.0% | 391/400 = 97.8% | **0.002** |
+
+`runs/ladder2/gate_stage1_no_hierarchy.json`, `.../gate_stage2_no_hierarchy.json` (n=400 each;
+the full-model column is the same checkpoint re-gated, and matches the n=800 numbers within
+sampling error).
+
+So the loss ablation (`abl` ≈ 0) was telling the truth, and it now holds in accuracy terms: **the
+99.8% chain result and the 97.8% direct result are both produced by an eight-block byte
+transformer at d=160.** The v8 ladder's headline is not a statement about the H-Net hierarchy.
+
+### A3: and here is why — the loop computes once, before it sees the question
+
+`probe_boundary_timing.py` asks the reviewer's question directly: for gate prompts, does a stage-1
+boundary fall between the last operand byte and the position that predicts the first answer digit?
+
+200 gate prompts, stage-2 checkpoint:
+
+| | |
+| --- | --- |
+| stage-0 boundary in the answer window | **82%** (163/200) |
+| **stage-1 boundary in the answer window** | **0%** (0/200) |
+| bytes since the last stage-1 boundary at the prediction position | median **29** (the whole prompt) |
+| stage-1 boundaries per prompt | median **1** |
+
+A 30-byte prompt becomes **one** stage-1 chunk, whose boundary is at byte 0. The inner net
+therefore runs exactly once per prompt — before any operand has been read — and its output serves
+the entire prompt. The loop cannot contribute to the answer at *any* training budget on this task,
+because by the time the question is complete its computation is 29 bytes stale.
+
+That closes the loop on the last three findings. The decoder ignores the chunked path (`abl` ≈ 0),
+deleting the path costs 0.2% (A2), and the reason is structural: nothing asks for a boundary where
+the answer begins (A3). The 0.2% is not a training failure that more steps would fix.
+
+### What this means for the project's reports
+
+- The v8 chain/direct comparison is a **byte-transformer** result. It says nothing about H-Net,
+  depth in weights, or the loop. Both "depth in tokens works" and "depth in weights partially
+  works" must be re-attributed to stage 0 until a configuration exists where the hierarchy is
+  load-bearing.
+- The v9 program task has the same problem in a stronger form: its documents are 88 bytes, so a
+  stage-1 boundary at byte 0 is even further from the answer.
+- Every loop experiment in the project ran on a task where the loop's output was computed before
+  the operands arrived. The ten "failed" variants were not ten tests of looping; they were ten
+  variations tested against a path that could not be used.
+
+The review's ordering is therefore right and now has evidence behind it: make the chunked path
+carry loss at R = 1, on a task where a boundary can fall where the answer begins, before any
+further loop work.
+
+---
+
+## 20. The loop is load-bearing where it cannot be bypassed: first positive loop result
+
+Added 2026-12-01, implementing the external review's §4B ("test a loop where path and compute
+cannot be separated"). Run: `runs/flat-pointer/`, 40,000 steps, 6.7 min, 1.1M params.
+
+### The control model
+
+Every loop result before this one is confounded, because the H-Net's decoder has a residual route
+that does not pass through the loop — and §19 shows it takes it. This model removes the bypass
+rather than arguing about it:
+
+```
+x = embed(tokens) + pos
+for r in range(R):  x = x + gate[r] * block(norm(x))     # the only trunk; no chunkers, no skip
+logits = head(norm(x))
+```
+
+Path and compute are the same thing: delete the block and there is no model. The question is not
+"does ablation show the loop matters" (it trivially would) but **does more passes buy accuracy**.
+
+### The task
+
+k-hop pointer chasing over a permutation table written in the prompt, one letter per node:
+
+```
+a>k b>o c>f d>g ... p>m
+s=j k=2 r=l
+```
+
+One hop is one attention lookup, so the sequential depth of the task is exactly `k`. Answer
+position is a single letter; `k` is drawn per document, and **the pass count `R` is drawn per
+batch**, so the pass curve is measured in distribution rather than by ablation.
+
+### Result: passes needed = hops + 1
+
+Accuracy at the answer position, 400 held-out documents, final checkpoint:
+
+| hops `k` | R=1 | R=2 | R=3 | R=4 | R=5 | R=6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.16 | **1.00** | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2 | 0.13 | 0.24 | **0.90** | 0.88 | 0.88 | 0.88 |
+| 3 | 0.15 | 0.15 | 0.36 | **0.89** | 0.89 | 0.89 |
+| 4 | 0.16 | 0.16 | 0.15 | 0.40 | **0.88** | 0.88 |
+| **overall** | 0.15 | 0.38 | 0.58 | 0.78 | **0.91** | 0.91 |
+
+*The table above is `n = 400` and is superseded by the `n = 4,000` reading below.*
+
+The staircase is exact: each additional pass buys exactly one hop, and accuracy jumps from chance
+(1/16 = 0.06, and 0.15 as the marginal over the four depths) to ~0.9 at the pass count matching
+the depth. One pass cannot do even one hop; two are needed for k=1, three for k=2, five for k=4.
+Passes above `k+1` buy nothing.
+
+### Correction (review 4): three of the statements above are wrong at `n = 4,000`
+
+Re-evaluating the same 40k checkpoint at `n = 4,000` (the first 400 documents are the original
+eval set, same seed) and printing the per-(k, R) cells broke three readings
+(`runs/review4-checks/flat_pointer_40k_n4000/final_eval.json`):
+
+| hops `k` | R=1 | R=2 | R=3 | R=4 | R=5 | R=6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 0.19 | **1.00** | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2 | 0.10 | 0.19 | **0.95** | 0.95 | 0.95 | 0.95 |
+| 3 | 0.12 | 0.15 | 0.40 | **0.89** | 0.89 | 0.89 |
+| 4 | 0.18 | 0.18 | 0.39 | 0.83 | **0.83** | 0.83 |
+| **overall** | 0.18 | 0.39 | 0.58 | 0.78 | **0.89** | 0.89 |
+
+- **"jumps from chance"** is wrong as written. Chance is 1/16 = 0.0625 for a uniform letter, but
+  the model emits `k` (the token that follows the start letter in the prompt) 59–95% of the time
+  at R = 1, so the R=1 numbers are an *echo of a neighbouring token*, not a guess between 16
+  nodes. The echo rate rises with `k` (0.174 / 0.589 / 0.645 / 0.949 for k = 1..4), so the R=1
+  floor is a layout artifact, not chance.
+- **"the staircase is exact"** holds only up to k = 2. The one-short diagonal
+  `acc(k, R=k)` is 0.19 / 0.40 / 0.39 for k = 2, 3, 4, not the near-chance 0.15 the `n = 400`
+  table implies.
+- **"~0.9 at the matching pass count"** is not flat: it is 1.00 / 0.95 / 0.89 / 0.83 for
+  k = 1..4. The ceiling decays with `k`, and because the revisit share of the R = k+1 errors is
+  only 4% / 11% / 20%, "the model revisits a node it has already seen" does not explain it.
+
+### The offset, not the loop, was setting the ceiling — `start_at_end`
+
+The review's diagnosis: the answer position holds `k=` immediately before the letter to predict,
+so one attention hop is spent fetching the operand and the arithmetic needs `k+1`. `--prompt-format
+start_at_end` ends the document on the start letter itself (`... s=j k=2 j`), removing the lag.
+Same model, same 40,000 steps, same seed, same training distribution (both layouts appear in the
+corpus):
+
+| hops `k` | R=1 | R=2 | R=3 | R=4 | R=5 | R=6 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
+| 2 | 0.12 | **1.00** | 1.00 | 1.00 | 1.00 | 1.00 |
+| 3 | 0.12 | 0.54 | **1.00** | 1.00 | 1.00 | 1.00 |
+| 4 | 0.17 | 0.17 | 0.58 | **0.99** | 0.99 | 0.99 |
+| **overall** | 0.35 | 0.68 | 0.90 | **1.00** | 1.00 | 1.00 |
+
+`runs/flat-pointer-ext/start-at-end-s1337/`, `n = 4,000`, 40,000 steps, seed 1337. **`acc(4, R=4) =
+0.99`, against 0.83 in the standard layout and against 0.39 one pass short.** The pass staircase is
+unchanged — `acc(k, R=k)` is 0.12 / 0.54 / 0.58, so passes still cost one more than the number of
+hops — but the *ceiling* is gone: at `R >= k+1` the model is at 99.6–100% for every depth.
+
+That is the pre-registered "passes compiled into fewer" criterion, and it passes in the direction
+opposite to the one the section title claims: with the operand one hop nearer, **four hops are
+reached in four passes at 99%, not five passes at 88%.** The residual failures at `R >= k+1` are
+16/4,000 documents, and 5 of those 16 are on revisit documents (4/8 at k = 4). The `n = 400`
+"staircase offset unexplained" caveat is answered: one pass per hop, plus one pass the layout
+charged for.
+
+### What this settles
+
+- **"Loops compile away" is not a general fact.** With no bypass, the loop is the mechanism by
+  which the model gets sequential depth, and the number of passes required tracks the task's
+  sequential depth. The premise of the project — buy depth with passes — holds here.
+- **Passes do not compile into fewer passes here.** The review's competing hypothesis — that a
+  trained loop would learn to do `k` hops in fewer than `k+1` passes once it had a reason to —
+  is not what happened, at either budget. What the layout fixed was the *ceiling*
+  (0.83 → 0.99 at `R >= k+1` at 40k), not the *cost*; and at 200k the one-short cells rise to
+  0.24 / 0.61 / 0.84 with `R = k+1` at a clean 1.00, so being one short is *cheaper* with training
+  and still a real cost. The two claims are distinct and the review's thresholds test them
+  separately for exactly this reason. See the 200k addendum below.
+- **The problem is located in the hierarchy, not in looping.** In the H-Net the same block was
+  applied twelve times to a path the decoder could ignore (§19: 0.2% accuracy cost to delete it).
+  Ten failed variants were not ten tests of looping; they were ten variations on a component with
+  no consumer.
+- This is the first positive loop result in the project and the first clean one in either
+  direction. It also validates the review's ordering: build a setting where the loop must be used
+  before measuring whether it is.
+
+### Caveats
+
+Single seed, 1.0M params (961,542 — not 1.1M), synthetic task, run register: the `standard`-layout
+staircase tops out at 0.83 for k = 4 at `R = k+1`; the `start_at_end` layout reaches 0.99–1.00 at
+the same pass count. The `n = 400` table's 0.88 ceiling was the layout, not the model. Nothing here
+says anything about prose, or about the H-Net, until item C gives the H-Net's chunked path a
+consumer.
+
+**Correction, 2026-12-01 (review 4).** This section originally read "0.88 for k ≥ 2" off a single
+`n = 400` cell per k and called the offset unexplained. Per AGENTS.md, five points before a trend:
+the per-(k, R) table at `n = 4,000` (above) is the record now, and the offset is measured, not
+hypothesised.
+
+### Addendum: 200,000 steps — the one-short cells were undertrained, the offset was not
+
+The `start_at_end` arm was read at 40,000 steps, the same budget as the original run. The
+pre-registered 5-seed sweep runs the `standard` layout for **200,000** steps, and at that budget the
+one-short cells move:
+
+| cell | `standard` 40k | `start_at_end` 40k | `standard` **200k** |
+| --- | --- | --- | --- |
+| `acc(2, R=2)` | 0.19 | 1.00 | 0.24 |
+| `acc(3, R=3)` | 0.40 | 1.00 | **0.61** |
+| `acc(4, R=4)` | 0.39 | 0.99 | **0.84** |
+| `acc(k, R=k+1)`, k=2,3,4 | 0.95 / 0.89 / 0.83 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 |
+
+(`runs/flat-pointer-ext/seed-1337/`, n = 4,000, seed 1337, 200,000 steps.) Two distinct effects, and
+they must not be conflated:
+
+- **The cost of being one short falls with training but is still real.** At 200k the `standard`
+  layout reads 0.24 / 0.61 / 0.84 one short. That is not "passes compiled into fewer": 84% is the
+  *one-short* cell matching the old *one-past* ceiling, and `R = k+1` is a clean 1.00.
+- **The offset was not undertraining.** `start_at_end` is at 1.00 / 1.00 / 0.99 one short at only
+  40k, while the `standard` layout at 5× the training is at 0.24 / 0.61 / 0.84. The layout does
+  the work; steps do not substitute for it.
+
+**A caution about the gates.** The final pass gates are `[0.048, 0.119, 0.317, 0.762, 1.527, 1.356]`
+and a full six-pass forward reads `acc(1, R=6) = 0.998`, against `0.996` at R=2. Repeated passes
+on a state that is already solved are **confirmed not to corrupt it**, so the six-pass forward is a
+valid inference setting for this model. But the accuracy at `R` mixes "passes used" with "gate
+magnitude", so `acc(4, R=4) = 0.84` is a statement about *this gate configuration*, not a law about
+four passes.
+
+### The 5-seed sweep (the `standard` layout, 200,000 steps)
+
+The `standard`-layout staircase is now replicated on seeds 1337–1341
+(`runs/flat-pointer-ext/seed-*/`, `n = 4,000`, ~34 min per seed). One-short and one-past cells:
+
+| seed | acc(2,2) | acc(3,3) | acc(4,4) | acc(2,3) | acc(3,4) | acc(4,5) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1337 | 0.24 | 0.61 | 0.84 | 1.00 | 1.00 | 1.00 |
+| 1338 | 0.41 | 0.66 | 0.76 | 1.00 | 1.00 | 1.00 |
+| 1339 | 0.58 | 0.61 | 0.63 | 1.00 | 0.99 | 0.97 |
+| 1340 | 0.21 | 0.64 | 0.85 | 0.99 | 1.00 | 0.99 |
+| 1341 | 0.24 | 0.53 | 0.55 | 0.97 | 0.91 | 0.84 |
+| **mean ± sd** | **0.34 ± 0.16** | **0.61 ± 0.05** | **0.73 ± 0.13** | **0.99 ± 0.01** | **0.98 ± 0.04** | **0.96 ± 0.07** |
+
+**The cleanest statement of load-bearing is not in this table, because `k` and `R` are drawn
+independently**: `acc(k=1)` as a function of `R` is a pass-count sweep at fixed task depth.
+
+```
+seed     k=1, R=1   R=2    R=3    R=4    R=5    R=6
+1337       0.199   1.000  1.000  1.000  1.000  1.000
+1338       0.192   1.000  1.000  1.000  0.998  0.998
+1339       0.196   1.000  1.000  1.000  1.000  1.000
+1340       0.182   1.000  1.000  1.000  1.000  1.000
+1341       0.167   0.998  0.999  0.993  0.993  0.993
+```
+
+**0.167–0.199 at R=1 against 0.993–1.000 at R >= 2, in all five seeds**, with the same
+checkpoint, the same documents and the same forward pass count as the only variable. That is the
+strongest and least confounded form of the result.
+
+What the sweep **does not** establish, stated because the earlier single-seed text leaned on it:
+
+- **"Passes compile into fewer passes" is not established.** `acc(4, R=4) >= 0.85` holds in 3 of 5
+  seeds (0.838 / 0.763 / 0.635 / 0.849 / 0.550), which is exactly the 3/5 the criterion allowed, and
+  the spread (0.55–0.85) is larger than the margin. Report it as inconclusive, not as a pass.
+- **One short gets *harder* with k**, not easier: 0.34 / 0.61 / 0.73 for k = 2 / 3 / 4. The
+  40k reading of 0.19 / 0.40 / 0.39 was undertrained — more training moved the k=4 one-short cell
+  from 0.39 to 0.73.
+- **The residual ceiling is not cycles.** Revisit documents explain 0–33% of the `R >= k+1`
+  errors across seeds, well below the pre-registered 80% bar, so the error taxonomy does not
+  explain what the model misses.
+- **The gates vary by seed and predict the outcome.** Final gates run from
+  `[0.03, 0.08, 0.17, 0.35, 0.69, 0.35]` (seed 1341) to `[0.05, 0.12, 0.32, 0.76, 1.53, 1.36]` (seed
+  1337). 1341 has the lowest `R = k+1` cells and is the only seed whose final gate is below its
+  fifth. Accuracy at a given `R` therefore measures gate configuration as well as pass count, and
+  any pass-count claim must report the gates next to it.
+
+---
+
+## 21. v10: removing the bypass holds the path, and the forward aux head fails its floor
+
+Added 2026-12-01. Three arms, 5,000 steps each, prose (400 MB FineWeb cache), **51.54M / 50.00M /
+51.58M params** (160/288/480, 12 inner layers, R=1), ablations on a fixed 64 KB held-out buffer.
+`runs/v10-0`, `runs/v10-b`, `runs/v10-a`. (The exact counts are in
+`runs/review4-checks/param_counts.json`; this section previously said 42.1M, which was wrong —
+recounted from the checkpoints.)
+
+Common configuration: no loop, no write norm, no orthogonal write, `--middle-residual-off`
+(which removes *stage 1's* residual — stage 0 keeps its own byte-level residual, so `abl` is
+still "what the chunked path adds on top of stage 0"), and a rate anchor on both stages.
+Without the anchor stage 0 collapses to keep0 = 0 within a few steps, stage 1 receives a single
+vector, and there is no chunked path to measure.
+
+### The three arms
+
+| arm | change | bpb @5k | `abl` @3k | `abl` @5k | verdict |
+| --- | --- | --- | --- | --- | --- |
+| v10-0 | control | **1.6098** | −0.0515 | −0.0603 | baseline |
+| v10-b | forward next-8-bytes head on the stage-1 output | 1.6409 | −0.2605 | −0.2826 | **instrument failed** |
+| v10-a | stage 0 demoted to a local codec (attn-only, window 16, 2+2 layers) | 1.7509 | −0.1587 | −0.2024 | passes, still growing |
+
+For reference, the same instrument on v9 read **−0.0002**. Removing stage 1's residual is the
+change that took the chunked path's contribution from ~0 to −0.06 / −0.20 / −0.28 across the three
+arms, and it holds there instead of decaying to nothing.
+
+**Correction (review 4).** This paragraph previously read "−0.05 — a **300×** change". The 300×
+mixed two instruments: v9's −0.0002 was measured on a single 2 × 2,048-byte batch (the noise there
+is ±0.003 nats), while the v10 numbers are the 64 KB fixed-buffer means above. −0.0603 ± 0.0018
+against −0.06 is not a ratio worth quoting, and −0.0002 against −0.2023 is a ratio between two
+different measurements. Read the four 64 KB deltas in the table instead; they are same-instrument
+and carry SEMs.
+
+**Correction (review 4), the `compute` / `gate_zero` claim.** The paragraph below ("past the
+uniform floor for most of training in all three arms ... only become readable near step 5,000")
+was asserted, not measured at step 5,000 for all three. Measured at step 5,000 on the shared 64 KB
+buffer:
+
+| arm | `gate_zero` | `compute` |
+| --- | --- | --- |
+| v10-0 | **−2.8235 ± 0.198** — past the floor | **−1.7733 ± 0.170** — past the floor |
+| v10-a | −0.0217 ± 0.0018 | −0.0190 ± 0.0016 |
+| v10-b | −0.0101 ± 0.0010 | −0.0079 ± 0.0008 |
+
+So the degradation is **specific to the control arm**: in v10-0 both instruments break the decoder
+at step 5,000 (a `gate_zero` reading of −2.8 nats means the gate is no longer doing what the
+path's scale requires — the decoder had trained to depend on it), while in v10-a and v10-b they
+are readable and small. The earlier sentence hid this by generalising across the three.
+
+### v10-b's aux head cannot see the future from the chunk state
+
+The head was the review's §4C.2 idea: predict the next J = 8 bytes after each chunk boundary
+from the vector stage 1 returns for that chunk, weight 0.2, fixed horizon. Its training loss
+never moved: **3.09 nats at step 499, 3.06 at step 4,999.**
+
+The review's sanity floor is that the head must beat the offset-conditional byte marginal, or
+else the head is broken and `abl` may not be read. It does not:
+
+| offset | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| head CE | 2.655 | 3.124 | 3.006 | 3.009 | 3.036 | 3.024 | 3.022 | 3.027 |
+| marginal | 2.529 | 3.002 | 2.888 | 2.888 | 2.929 | 2.915 | 2.919 | 2.930 |
+
+**Correction (review 4).** The table above is the old probe, whose marginal was a *histogram fitted
+on the same 400 MB buffer the head was scored on* — so the head need not have lost to it by much
+for that reason. The corrected instrument fits the marginal on a disjoint 1 MB slice and scores
+both out of sample (`runs/v10-b/probe_next_head_oos.json`, `--align next_chunk`):
+
+| offset | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| head CE | 2.655 | 3.124 | 3.006 | 3.009 | 3.036 | 3.024 | 3.022 | 3.027 |
+| marginal (out of sample) | 2.670 | 3.155 | 3.027 | 3.034 | 3.062 | 3.050 | 3.044 | 3.048 |
+| gain | +0.015 | +0.031 | +0.021 | +0.024 | +0.026 | +0.025 | +0.022 | +0.021 |
+
+The head now *beats* the out-of-sample marginal at every offset, by 0.015–0.031 nats
+(7,178–7,203 positions per offset). **Both readings say the same thing and the verdict does not
+change:** gains of two to three hundredths of a nat against a model whose next-byte loss is 1.143
+nats are noise-level information. The head is not broken — it is decoration, and the review's rule
+stands: `abl` may not be read for v10-b as a measure of the chunked path's value.
+
+The first control attempt was invalid: it fed the *trained* head the byte embedding, a source the
+head had never trained on, so its failure said nothing. The decisive test was to fit a fresh
+MLP head on the stage-1 output with its own optimiser — 29,005 (state, target) pairs, 80/20
+split, 1,500 steps, held-out scored:
+
+```
+offset-conditional marginal (best constant predictor): 3.0740 nats
+  step 1500   train 3.0556   held-out 3.0868   ABOVE marginal
+```
+
+It converges **to** the marginal and never through it. The state genuinely does not contain the
+next eight bytes; the head was not undertrained or under-capacity. That is the forward-direction
+twin of §16 and of v7-recon's backward failure — asking the chunk state for the future fails the
+same way as asking it for the past. The review's hypothesis was that the *direction* was the
+problem. It is not.
+
+v10-b's `abl` is therefore unreadable and is not counted as a success anywhere.
+
+### v10-a passes, at a price
+
+Crippling stage 0 — attention-only, window 16, two encoder and two decoder layers, ~64-byte
+reach — moves `abl` to −0.20 and it is still growing at step 5,000 (−0.1587 → −0.1757 →
+−0.1907 → −0.2024 over the last four evals). It costs 0.14 bpb against the control.
+
+**Confound, stated plainly — corrected and dropped.** This said v10-a is "50.0M parameters against
+the control's 42.1M, because attention layers carry more weights than the GDN layers they
+replace". Both halves were wrong, and the parameter recount above is what caught it:
+
+- the control is 51,535,790 (51.54M) and v10-a is 50,002,070 (50.00M), so v10-a has **1.53M fewer**
+  parameters, not ~7.9M more — the direction was backwards;
+- **a GDN layer is the heavier mixer, not the lighter one.** Per layer at d = 160 (v10-0's
+  `dec.0`/`enc.0` against v10-a's), GDN is 5 projections (q 20,480 + k 20,480 + v 40,960 + g 40,960
+  + o 40,960 = 204,800 weights + norm), while attention is a fused qkv 76,800 + o 25,600. The 1.53M
+  saving comes from **4 layers → 2+2 layers per stack** (a quarter of the depth), which is worth
+  more than the mixer swap.
+
+So v10-a reaches `abl` −0.20 *smaller* and *shallower* than the control. There is no parameter
+confound to explain away; if anything the comparison is unfair in the other direction.
+
+### The instruments degrade in **the control arm**
+
+In v10-0, `compute` and `gate_zero` are past the uniform floor for most of training (−9.6 and
+−10.9 at step 1,499) and are still past it at step 5,000 (−1.77, −2.82; table above). Per the rule
+in `versions/README.md` those mean the decoder broke, not that computation was removed.
+
+In v10-a and v10-b they are readable at step 5,000 and small (−0.008 to −0.022). So the
+degradation is a property of the control, not of the arm design: v10-0's decoder learned to
+depend on the inner path's exact output, and deleting it — even keeping shape and scale — breaks
+the model. That is consistent with `abl` being small there (−0.06): the path is *cheap to remove
+at the margin* but *load-bearing in distribution*. In v10-a, where stage 0 was demoted, the
+path is readable on all four instruments.
+
+The limitation is narrower than stated above and worse in a different way: for the control arm,
+the instrument that survives is the crude one (`abl`), because the two refined ones are measuring
+a broken decoder.
+
+---
+
+## 22. v11: the added passes open, plateau, and buy nothing
+
+Extended v10-a's checkpoint from R = 1 to R = 3 with `extend_passes.py`: `gate[0]` and
+`loop_pos[0]` copied, `gate[1:]` zero-initialised, everything else loaded exactly. The review's
+assertion holds:
+
+```
+loss at R=1 (original checkpoint)   : 1.52745795
+loss at R=3 (extended, gates zeroed) : 1.52745795
+|difference| = 0.000e+00
+```
+
+So the new passes are an exact no-op and can only open if they pay. Trained on with the pass
+count drawn uniformly from 1..3 per micro-batch, against a control continuing at R = 1 from the
+same checkpoint.
+
+### The gates opened
+
+| step | gate[0] | gate[1] | gate[2] | bpb | `abl` |
+| --- | --- | --- | --- | --- | --- |
+| 5,499 | 0.986 | 0.0053 | 0.0048 | 1.8106 | −0.1811 |
+| 5,999 | 0.984 | 0.0101 | 0.0082 | 1.7950 | −0.1933 |
+| 6,499 | 0.980 | 0.0117 | 0.0105 | 1.7799 | −0.1946 |
+| 6,999 | 0.979 | 0.0121 | 0.0115 | 1.7488 | −0.2142 |
+| 7,499 | 0.979 | 0.0124 | 0.0113 | 1.7200 | −0.2300 |
+| 7,999 | 0.979 | — | — | 1.7006 | −0.2439 |
+
+This is the first time an added pass has moved off zero in this project — the mechanism the
+review proposed for avoiding the old zero-gate failure (gate 0.02 → 2% gradient) works: while
+pass `r` was the only pass it trained freely, and the new ones started at exactly zero.
+
+But they **plateau at ~1.2%** of pass 1's magnitude. They opened over the first 1,500 steps and
+then stopped. Whether they contribute anything is the open question, and at 1.2% of the
+increment they are small by construction.
+
+### bpb against the control: a tie
+
+Both arms resumed from the same checkpoint at step 5,001 and ran 3,000 steps on the same data.
+
+| step | R=3 (random passes) | R=1 (control) | difference |
+| --- | --- | --- | --- |
+| 5,499 | 1.8106 | **1.8025** | +0.0081 |
+| 5,999 | 1.7950 | **1.7932** | +0.0018 |
+| 6,499 | 1.7799 | **1.7794** | +0.0005 |
+| 6,999 | **1.7488** | 1.7499 | −0.0011 |
+| 7,499 | **1.7200** | 1.7203 | −0.0003 |
+| 7,999 | 1.7006 | **1.6983** | +0.0023 |
+
+Final `abl`: R=3 −0.2439 against the control's −0.2546.
+
+**Two extra passes, opened and trainable, buy nothing.** The differences oscillate within
+±0.008 bpb and the control wins three of six evals including the last one. The gap is smaller
+than the noise between adjacent evals of a single run.
+
+### Why this is the negative the review asked for
+
+Every earlier loop failure was confounded: the path was ignored (§19: deleting it costs 0.002
+accuracy), so "the loop idles" could always be answered with "it was never used". Here the inner
+stage is load-bearing underneath (`abl` −0.24, against −0.0002 in v9), the new passes started as
+an exact no-op and were free to open, and they opened to 1.2% of pass 1 — then stopped, and the
+loss did not care.
+
+So the statement is narrow and, this time, attributable: **at 50M parameters on prose, adding
+passes to a load-bearing inner stage does not buy held-out performance.** It is not "loops can
+never work" — §20 shows a loop carrying sequential depth where it cannot be bypassed. It is that
+the extra passes here had nothing left to compute, which is what the flat pass curve says.
+
+**Caveats.** Single seed per arm; 3,000 steps after a resume, with a fresh optimiser (Adam
+moments reset, so both arms start the segment at the same disadvantage — it cancels, but the
+segment is not a continuation in the strict sense); and the gates plateaued rather than
+collapsing, so a longer run could in principle open them further. What is measured is that they
+had not opened usefully by step 8,000.
+
+### Correction (review 4): the noise bar, measured with a second control
+
+The paragraph above compared **one** run (R=3) against **one** control (R=1) and read a 0.008 bpb
+spread as the noise. One replicate per arm cannot estimate a noise bar. `runs/v11-r1-s2` is the
+same configuration as `runs/v11-r1` with `--seed 1338` (script:
+`experiments/train/run_v11_r1_s2.sh`; 50,002,070 params, same as v11-r1):
+
+| step | v11-r1 (R=1) | v11-r1-s2 (R=1, seed 1338) | v11-r3 (R∈{1,3}) | diff(r1, r1-s2) | diff(r1, r3) |
+| --- | --- | --- | --- | --- | --- |
+| 5,499 | 1.8025 | 1.8033 | 1.8106 | 0.0009 | 0.0082 |
+| 5,999 | 1.7932 | 1.7954 | 1.7950 | 0.0022 | 0.0018 |
+| 6,499 | 1.7794 | 1.7840 | 1.7799 | 0.0046 | 0.0005 |
+| 6,999 | 1.7499 | 1.7516 | 1.7488 | 0.0018 | 0.0011 |
+| 7,499 | 1.7203 | 1.7211 | 1.7200 | 0.0008 | 0.0003 |
+| 7,999 | 1.6983 | 1.7003 | 1.7006 | 0.0020 | 0.0023 |
+| **mean / max** | | | | **0.0020 / 0.0046** | **0.0024 / 0.0082** |
+
+The measured run-to-run bar is **0.002 bpb mean, 0.005 max** across the last 3,000 steps. The R=3
+arm differs from the control by 0.0024 mean / 0.0082 max — the same size as two controls differ
+from each other. **The "tie" above was right, and it is now a measured tie rather than an
+assumed one.** No claim in this section should be quoted as a difference smaller than ~0.005 bpb.
+
+`run_v11_r1_s2.sh` also states the resume convention explicitly: `start = ck["step"] + 1` is
+deliberately unchanged from v11-r1 so the two runs share resume dynamics. That is a known
+asymmetry with a fresh run — both arms carry it, so it cancels in the comparison and does not
+cancel in the absolute bpb.

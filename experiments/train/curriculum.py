@@ -38,9 +38,11 @@ from synth_math import SynthMathGenerator  # noqa: E402
 
 RULE_NAMES = [n for n, _ in SynthMathGenerator.RULES]
 
-# The split is stratified on seed % 5, not contiguous. See SynthMathGenerator._seed: a
-# contiguous split shifts the operand distribution (the gate's hundreds digits would be ones
-# training never saw), so it measures a distribution shift rather than generalisation.
+# The split is a frozen random 80/20 assignment, not a numeric residue. See
+# SynthMathGenerator._seed for why both earlier splits failed: contiguous (000-799 / 800-999)
+# removed the hundreds digit 8-9 from training, and seed % 5 is a partition of the *units*
+# digit (s % 5 == 0 means the units digit is 0 or 5), which removed 0 and 5 instead. A residue
+# split is always a split on a digit; a fixed-seed sample is uniform in every digit.
 TRAIN_PARTITION = "train"
 GATE_PARTITION = "gate"
 gen_mod = SynthMathGenerator()
@@ -159,10 +161,14 @@ class CurriculumSource:
         """Same contract as MixedCorpus.get_batch: fresh documents, windows sliced out of them."""
         import numpy as np
         import torch
-        need = block_size + 1 + batch_size * 64
-        buf = self.sample_bytes(need)
-        n = len(buf) - block_size - 1
-        starts = [rng.randrange(max(n, 1)) for _ in range(batch_size)]
+        # Independent windows. The old form requested `block_size + 1 + batch_size * 64`
+        # bytes and then cut `batch_size` windows of `block_size` out of that one buffer, so
+        # every start landed inside the first `64 * batch_size` bytes and the whole batch was
+        # the same ~2.3 KB of text shifted by a few dozen bytes. Measured: 9,220 distinct bytes
+        # per step against the 32,768 the log printed, and a batch with one example's diversity.
+        stride = block_size + 1 + 64
+        buf = self.sample_bytes(batch_size * stride)
+        starts = [i * stride + rng.randrange(64) for i in range(batch_size)]
         x = np.stack([buf[s:s + block_size] for s in starts])
         y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
         return (torch.from_numpy(x.copy()).long().to(device),
@@ -192,11 +198,12 @@ def _parse_last_number(txt: str) -> int | None:
 def gate(model, stage: Stage, n: int = 800, device: str = "cuda", seed: int = 1234) -> dict:
     """Exact-match accuracy on held-out seeds, plus the invariance check.
 
-    Invariance: two prompts that are equal by construction must get the same answer.
-        series x+7  seed S n 03   ->  S + 21
-        series x+21 seed S n 01   ->  S + 21
-    A model that computes agrees; a model keying on surface form does not. This is the check
-    that a memorising model cannot pass, and it costs one extra decode per problem.
+    Invariance: two prompts that are equal by construction must get the same answer, at the
+    same depth and in the same form as the stage trains.
+        series x+7  seed S        n k  ->  S + k*7
+        series x+13 seed S-6k     n k  ->  S + k*7
+    A model that computes agrees; a model keying on surface form does not. It costs one extra
+    decode per problem and is the check a memorising model cannot pass.
     """
     model.eval()
     rng = random.Random(seed)
@@ -227,11 +234,28 @@ def gate(model, stage: Stage, n: int = 800, device: str = "cuda", seed: int = 12
         if len(raw_samples) < 5:
             raw_samples.append((prefix, got_txt, got, want))
 
-        # invariance, on additive rules only (composition is exact and the second form exists)
+        # Invariance, on additive rules only. Both prompts are the SAME depth and the SAME
+        # form as the stage trains, and are equal by construction:
+        #
+        #     x+a applied k times to S          = S + k*a
+        #     x+b applied k times to S + k*(a-b) = S + k*a
+        #
+        # The earlier version compared `x+a n k` against `x+(a*k) n 01`. That is equal by
+        # construction too, but at stage 0 it asks for a depth-3 chain when only depth 1 was
+        # ever trained, so it read 0% for a structural reason and would have blocked any
+        # stage-0 pass no matter how good the accuracy was.
         if name.startswith("x+"):
             a = int(name[2:])
-            comp = f"series x+{a * k} seed {parts[0]:03d} n 01"
-            got2_txt = _generate(model, (comp + " ⇛ ").encode(), 6, device)
+            b = 13 if a == 7 else 7
+            x2 = (parts[0] + k * (a - b)) % gen_mod.mod
+            comp = f"series x+{b} seed {x2:03d} n {k:02d}"
+            # NOTE the leading space: the corpus writes "... n 02 ⇛ ". Dropping it produces
+            # "n 02⇛ ", a prompt the model has never seen, and the invariance reading then
+            # measures robustness to a malformed prompt instead of agreement on the task.
+            op = " ⇛ " if stage.form == "direct" else " ⇝ "
+            prompt2 = comp + op
+            assert prompt2 == f"{comp} ⇛ " or prompt2 == f"{comp} ⇝ ", prompt2
+            got2_txt = _generate(model, prompt2.encode(), (k + 1) * 6 + 8, device)
             got2 = _parse_last_number(got2_txt)
             inv_n += 1
             inv_ok += int(got2 == want)

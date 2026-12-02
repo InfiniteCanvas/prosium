@@ -258,11 +258,32 @@ class HNetV5Config:
     # fixed per-pass loop signal, as a fraction of the unit loop input
     loop_pos_std: float = 0.10
 
-    # compounded per-stage LR multipliers (reference example 3.0 / 1.7 / 0.9)
+    # Per-stage LR multipliers, applied DIRECTLY to the base rate: entry i is the multiplier
+    # for stage i (0 = outer, 1 = middle, 2 = inner net + head). The reference's `lambda^s`
+    # is "lambda for stage s" - a superscript label, not an exponent.
+    #
+    # This was compounded (`m *= lr_multipliers[i]` down the stack), which turns
+    # (3.0, 1.7, 0.9) into 3.0 / 5.1 / 4.59 and *inverts* the intended ordering: the inner
+    # net trained at 4.59x base while the outer stack trained at 3.0x. An external reviewer
+    # caught this against arXiv:2507.07955 Appendix C. Every run before 2026-12-01 used the
+    # compounded version. See docs/provenance.md item 9.7.
     lr_multipliers: tuple = (3.0, 1.7, 0.9)
     # training-speed option: windowed attention via flex_attention block masks (same
     # mask, ~2.7x faster on stage 0). Off by default; validated in attention_flex.py
     flex_attention: bool = False
+
+    # ---- v10 (external review §4C): give the chunked path a consumer ----
+    # Per-stage overrides so stage 0 can be demoted to a local codec. -1 / "" = inherit.
+    stage0_pattern: str = ""
+    stage0_window: int = -1
+    stage0_encoder_layers: int = -1
+    stage0_decoder_layers: int = -1
+    # v10-b: a forward next-J-bytes head on the stage-1 output. The twin of chunk_recon, but
+    # asking for the FUTURE (what the LM objective wants) through a route that does not pass
+    # through the stage-0 decoder that has learned to ignore the chunked path.
+    next_chunk_head: bool = False
+    next_chunk_bytes: int = 8
+    next_chunk_weight: float = 0.2
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -511,6 +532,7 @@ class InnerLoopedNet(nn.Module):
                            if self.input_each_pass else None)
         self.orthogonal_write = bool(getattr(cfg, "inner_orthogonal_write", False))
         self.write_norm = bool(getattr(cfg, "inner_write_norm", False))
+        self._passes_override = None
         self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d),
                                              float(cfg.inner_gate_init)))
         self.act = bool(getattr(cfg, "inner_act", False))
@@ -583,7 +605,9 @@ class InnerLoopedNet(nn.Module):
         sharing = self.kv_sharing and any(self.is_attn)
         local_w = self.local_window
         captured = None
-        n_passes = self.gate.shape[0]
+        # v11: the pass count may be drawn per batch, so the pass curve is measured in
+        # distribution rather than by ablation. None means "use every gate" (training).
+        n_passes = self._passes_override or self.gate.shape[0]
         if self.stop_scalar:
             # the stop parameter enters at the loop input as exactly 0; it is done at 1
             n_slots = 1 if self.stop_global else m.shape[1]
@@ -781,12 +805,12 @@ class Stage(nn.Module):
     def __init__(self, cfg: HNetV5Config, d_parent: int, d_stage: int,
                  n_enc: int, n_dec: int, child: nn.Module, window: int,
                  center: bool = False, router_tie: bool = False,
-                 stage_is_middle: bool = False):
+                 stage_is_middle: bool = False, stage_pattern: str = ""):
         super().__init__()
         self.d_parent = d_parent
         self.d = d_stage
         self.pad = PadTo(d_parent, d_stage)
-        pattern = cfg.mixer_pattern or "A"
+        pattern = stage_pattern or cfg.mixer_pattern or "A"
         hybrid = any(ch.upper() != "A" for ch in pattern)
 
         def make_blocks(n: int, base: int) -> list:
@@ -863,6 +887,7 @@ class Stage(nn.Module):
         self._last_idx = idx                     # byte -> chunk map, for diagnostics only
         self._last_z = z                         # live chunk state; the loop reads stage 1's
         out = self.child(z)                      # back at d_stage after the child truncates
+        self._last_child_out = out               # v10-b's target source, before dechunk
         d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
         y = d if residual is None else d + residual
         for blk in self.dec:
@@ -882,10 +907,17 @@ class HNetV5ByteLM(nn.Module):
                        n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
                        window=cfg.window_stage1, center=cfg.center_stage1,
                        router_tie=cfg.router_tie_middle, stage_is_middle=True)
+        # v10: stage 0 can be demoted to a local codec (review §4C.1) - attention-only, a
+        # short window, fewer layers - so its reach is shorter than the distance to whatever
+        # the chunked path has to supply.
+        s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
+        s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
+        s0_win = cfg.stage0_window if cfg.stage0_window > 0 else cfg.window
+        s0_pat = cfg.stage0_pattern or cfg.mixer_pattern
         stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
-                       n_enc=cfg.outer_layers, n_dec=cfg.decoder_layers, child=stage1,
-                       window=cfg.window, center=False,
-                       router_tie=cfg.router_tie_outer)
+                       n_enc=s0_enc, n_dec=s0_dec, child=stage1,
+                       window=s0_win, center=False,
+                       router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
         self.tok_emb = nn.Embedding(256, cfg.d_outer)
         if cfg.chunk_recon:
             self.recon_head = nn.Linear(cfg.d_middle, 256)
@@ -895,6 +927,12 @@ class HNetV5ByteLM(nn.Module):
         self.last_lm = None
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
+        if cfg.next_chunk_head:
+            # Stage.forward returns `y[..., :self.d_parent]`, so the child's output for a
+            # stage-0 chunk is already truncated to d_outer by the time we see it.
+            self.next_head = nn.Linear(cfg.d_outer, 256)
+            self.next_pos = nn.Embedding(cfg.next_chunk_bytes, cfg.d_outer)
+        self.last_next = None
         self.router_ios = []
         pattern = cfg.mixer_pattern or "A"
         inner_pattern = cfg.inner_pattern or "A"
@@ -947,7 +985,11 @@ class HNetV5ByteLM(nn.Module):
 
         # 2. depth-scaled output projections per stack (reference counts residual additions;
         #    every block here has two: attention and FFN).
-        n0 = 2 * (cfg.outer_layers + cfg.decoder_layers)
+        # Review 4 (T8): count the stage-0 depth actually built, i.e. with the stage-0
+        # overrides applied. v10-a has 2+2 blocks (8 residual adds) but was scaled for 4+4 (16).
+        _s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
+        _s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
+        n0 = 2 * (_s0_enc + _s0_dec)
         n1 = n0 + 2 * (cfg.middle_layers + cfg.decoder_layers)
         n2 = n1 + 2 * cfg.inner_layers * max(1, cfg.inner_loops)
         stage1 = self.stage0.child
@@ -961,6 +1003,13 @@ class HNetV5ByteLM(nn.Module):
         for blk in stage1.dec:
             self._scale_out(blk, n1)
         for blk in inner.blocks:
+            self._scale_out(blk, n2)
+        # The pre/post framing blocks were missing this (external review, 2026-12-01). They sit
+        # at the inner resolution outside the loop, so they contribute to the same residual
+        # stream and are scaled against the same count.
+        for blk in inner.pre_blocks:
+            self._scale_out(blk, n2)
+        for blk in inner.post_blocks:
             self._scale_out(blk, n2)
 
         # 3. routers: identity q/k, zero offset (reference RoutingModule; hnet2 overwrote it)
@@ -986,6 +1035,8 @@ class HNetV5ByteLM(nn.Module):
             loss = F.cross_entropy(logits.view(-1, 256), targets.view(-1))
         if self.cfg.chunk_recon and self.training:
             loss = self._chunk_recon_loss(idx, x, loss)
+        if self.cfg.next_chunk_head and self.training:
+            loss = self._next_chunk_loss(idx, loss)
         self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
         return logits, loss
 
@@ -1014,6 +1065,68 @@ class HNetV5ByteLM(nn.Module):
         x = win.permute(0, 1, 3, 2).reshape(B * T1, D, W)
         x = self.lookback_dw(x).squeeze(-1).reshape(B, T1, emb.shape[-1])
         return (z + self.lookback_pw(x).to(z.dtype),)
+
+    def _next_chunk_loss(self, idx, loss):
+        """v10-b (external review §4C.2): predict the NEXT J bytes after each chunk boundary.
+
+        The twin of `_chunk_recon_loss`, with two differences that matter. It reads the output
+        of the CHILD (stage 1's result for a stage-0 chunk, before dechunk and before the
+        residual is added), and it asks for the FUTURE rather than the past.
+
+        Why the direction is the whole point: reconstruction asked the chunk state for bytes it
+        had already seen, which the LM objective has no use for, so nothing pressured the state
+        to keep them (findings §16, the v7-recon dead end). Predicting forward is the LM
+        objective at chunk granularity, and it delivers gradient to the chunked path through a
+        route that does not pass through the stage-0 decoder that has learned to ignore it.
+
+        A fixed horizon J is used rather than "up to the next boundary" so that moving
+        boundaries cannot shrink the target and game the loss.
+
+        Sanity floor (checked in probe_next_head.py, not here): the head must beat the
+        offset-conditional byte marginal. If it cannot, the head is broken and `abl` should not
+        be read.
+        """
+        if loss is None:
+            # forward() without targets: there is no LM loss to add to, and returning a bare
+            # aux term would silently change what `model(x)` means for every caller. The
+            # gradient-share probe lost an entire run to this (gshare=nan for 5,000 steps)
+            # because its caller wraps the forward in `except Exception`.
+            return loss
+        out = self.stage0._last_child_out          # [B, T0, d_middle], one per stage-0 chunk
+        idx0 = self.stage0._last_idx               # [B, T]   byte -> stage-0 chunk
+        B, T = idx.shape
+        T0 = out.shape[1]
+        J = self.cfg.next_chunk_bytes
+        if T0 < 2:
+            return loss
+        ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
+        start = torch.full((B, T0), T, device=idx.device, dtype=torch.long)
+        start = start.scatter_reduce(1, idx0, ar, reduce="amin", include_self=True)
+        # Review 4 (T3/T9.5, v10-b'): the head is read at chunk c's own vector and asked for the
+        # bytes AFTER chunk c's first byte, start_c + 1 + j. v10-b used `start[:, 1:] + j` with
+        # `out[:, :-1]`, i.e. the vector of chunk c asked for the bytes from the start of chunk
+        # c+1: a lag of L_c + j (L_c ~ 3.5 bytes) instead of 1 + j, with the rest of chunk c
+        # skipped. The chunk vector is the hidden at the chunk's FIRST byte (causal), so
+        # `start_c + 1 + j` is the true "next bytes" target.
+        state = out                                # [B, T0, d]: every chunk's own vector
+        valid_c = start < T                        # a real chunk (not padding)
+        tot, n = state.new_zeros(()), 0
+        for j in range(J):
+            pos = start + 1 + j
+            ok = valid_c & (pos < T)
+            if not bool(ok.any()):
+                continue
+            logits = self.next_head(state + self.next_pos.weight[j])
+            tgt = idx.gather(1, pos.clamp(max=T - 1))
+            ce = F.cross_entropy(logits.reshape(-1, 256), tgt.reshape(-1),
+                                 reduction="none").view(B, T0)
+            tot = tot + (ce * ok).sum() / ok.sum().clamp(min=1)
+            n += 1
+        if n == 0:
+            return loss
+        aux = tot / n
+        self.last_next = aux.detach()
+        return loss + self.cfg.next_chunk_weight * aux
 
     def _chunk_recon_loss(self, idx, x, loss):
         """Every byte must be decodable from its stage-1 chunk state + offset within the chunk.
@@ -1055,9 +1168,21 @@ class HNetV5ByteLM(nn.Module):
     @torch.no_grad()
     def scale_trace(self, idx):
         """Elementwise RMS at every boundary we introduced. findings §9: correctness checks
-        did not catch a 20-40x collapse, magnitude did."""
+        did not catch a 20-40x collapse, magnitude did.
+
+        **CAVEAT (external review, 2026-12-01): this re-implements the forward pass by hand and
+        does NOT match the trained model when any of `inner_pre_blocks`, `inner_post_blocks`,
+        `inner_orthogonal_write` or `inner_write_norm` is on** - it skips the pre/post framing
+        blocks, the orthogonal projection and the write norm. Stage-1 centring (`enc_center`)
+        is applied here since review 4, so `_matches_trained_forward` no longer lies about it.
+        When any of the four above is on, `inner_cos`, `inner_delta_rel`, `inner_out`, `s1_out`
+        and `s0_out` describe a different network from the one being trained. Treat them as a
+        sanity sketch. Replacing this with hooks on the real modules is outstanding work.
+        """
         rms = lambda t: round(t.float().pow(2).mean().sqrt().item(), 5)  # noqa: E731
-        out = {}
+        out = {"_matches_trained_forward": not (
+            self.stage0.child.child.pre_blocks or self.stage0.child.child.post_blocks
+            or self.stage0.child.child.orthogonal_write or self.stage0.child.child.write_norm)}
         x = self.tok_emb(idx)
         out["emb"] = rms(x)
         s0 = self.stage0
@@ -1076,6 +1201,8 @@ class HNetV5ByteLM(nn.Module):
         h1 = s1.pad(z)
         for blk in s1.enc:
             h1 = blk(h1)
+        if s1.enc_center is not None:           # as Stage.forward (eval path): running mean
+            h1 = h1 - s1.enc_center.to(h1.dtype)
         h1 = s1.enc_norm(h1)
         out["s1_enc"] = rms(h1)
         p1, b1 = s1.router(h1)
@@ -1128,20 +1255,19 @@ class HNetV5ByteLM(nn.Module):
         expressed at byte positions: a stage-1 boundary starts one stage-1 chunk, which
         starts at the first byte of the stage-0 chunk with that index.
         """
-        x = self.tok_emb(idx)
-        s0 = self.stage0
-        h = s0.pad(x)
-        for blk in s0.enc:
-            h = blk(h)
-        h = s0.enc_norm(h)
-        p0, b0 = s0.router(h)
-        z, idx0, _ = chunk_fast(h, b0)
-        s1 = s0.child
-        h1 = s1.pad(z)
-        for blk in s1.enc:
-            h1 = blk(h1)
-        h1 = s1.enc_norm(h1)
-        _, b1 = s1.router(h1)
+        # Review 4 (T8): this used to re-implement the encoders by hand and skipped stage-1
+        # centring, which biases the boundary mask. It now runs the REAL forward (eval mode,
+        # same autocast as training) and reads the routers' own decisions.
+        was_training = self.training
+        self.eval()
+        try:
+            with _amp_ctx():
+                self(idx)
+        finally:
+            self.train(was_training)
+        b0 = self.stage0._last_ios[1]
+        idx0 = self.stage0._last_idx
+        b1 = self.stage0.child._last_ios[1]
         b1_bytes = torch.zeros_like(b0)
         for i in range(idx.shape[0]):
             sel = idx0[i]
@@ -1167,10 +1293,8 @@ class HNetV5ByteLM(nn.Module):
         return min(depth, 2)
 
     def lr_multiplier_for(self, name: str) -> float:
-        m = 1.0
-        for i in range(self.param_stage(name) + 1):
-            m *= self.cfg.lr_multipliers[i]
-        return m
+        """The stage's own multiplier, applied to the base LR directly - never compounded."""
+        return self.cfg.lr_multipliers[self.param_stage(name)]
 
     def param_groups(self, base_lr: float, weight_decay: float):
         groups = {}

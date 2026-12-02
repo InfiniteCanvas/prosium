@@ -92,9 +92,26 @@ Four measurement bugs in one stretch, each caught by a sanity check rather than 
 
 ## What is deliberately not in this plan
 
-- **Another loop intervention.** Four have failed; each cost a run and a write-up. The
-  condition for reopening it is: a graded task where the loop is the *only* serial resource
-  and the pass curve is measured on it. That condition has never been met.
+- **Another loop intervention on the H-Net.** Four failed before this plan and four more since
+  (v7-recon, v7-lookback, v10's two arms, v11). Each cost a run and a write-up.
+
+  **The reopening condition stated here has since been met** — a graded task where the loop is
+  the only serial resource, with the pass curve measured on it — and it was met with a model that
+  is not the H-Net: `versions/flat-pointer/`, no chunkers and no residual bypass, k-hop pointer
+  chasing, R drawn per batch. At `n = 4,000` the `start_at_end` layout reads `acc(4, R=4) = 0.99`
+  one-short at 40k; the `standard` layout at 200k reads 0.84 one-short with `R = k+1` at 1.00. So
+  passes buy the depth the task has left, and being one pass short costs accuracy rather than
+  being free. Two consequences for this plan:
+
+  - "The loop does not engage at inference" is **true of the H-Net and false in general**. It is a
+    statement about a loop with a bypass, and v10/v11 show what happens when the bypass is removed
+    in the H-Net: the path becomes load-bearing (`abl` −0.20 nats) and more passes still buy
+    nothing. So the H-Net failure is now *attributable* rather than unexplained, which is a better
+    position than "never met".
+  - A loop arm is still not the next move here. What flat-pointer establishes is that the *task*
+    has to demand serial depth and forbid the token shortcut; the v8/v9 tasks permit both. Move 1
+    (RLVR on the chain) is unaffected: it works on the token channel, which is where the evidence
+    points for this architecture.
 - **RLVR from zero on the direct form.** Measured to have no gradient.
 - **Answer-weighted CE.** The answer is already 24.6% of the loss at 3.6× the per-byte rate;
   upweighting starves the rest without teaching a circuit that is not there.

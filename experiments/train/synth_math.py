@@ -23,6 +23,31 @@ import math
 import random
 from fractions import Fraction
 
+# --------------------------------------------------------------------------- held-out split
+#
+# The seed split decides whether "generalisation" means anything. Two splits were tried and
+# both were splits on a digit:
+#   contiguous (000-799 / 800-999) removed the hundreds digit 8-9 from training
+#   seed % 5 removed the units digit 0 and 5 from training (`s % 5 == 0` means the units
+#             digit is 0 or 5, so the partition *is* the units digit)
+# Both produced gate numbers that looked like partial competence and were distribution shift.
+# A frozen random assignment has no such structure: every digit is uniform on both sides.
+GATE_SPLIT_SEED = 778899
+GATE_FRACTION = 0.2
+
+_SPLIT_CACHE: dict[int, tuple[frozenset[int], frozenset[int]]] = {}
+
+
+def _split_for(mod: int) -> tuple[frozenset[int], frozenset[int]]:
+    """(train, gate) seed sets, disjoint, deterministic, uniform in every digit."""
+    if mod not in _SPLIT_CACHE:
+        rng = random.Random(GATE_SPLIT_SEED)
+        n_gate = max(1, int(round(mod * GATE_FRACTION)))
+        gate = frozenset(rng.sample(range(mod), n_gate))
+        train = frozenset(s for s in range(mod) if s not in gate)
+        _SPLIT_CACHE[mod] = (train, gate)
+    return _SPLIT_CACHE[mod]
+
 # --------------------------------------------------------------------------- formatting
 
 
@@ -127,23 +152,30 @@ class SynthMathGenerator:
     def _seed(self, rng: random.Random) -> int:
         """A starting value from the train or gate partition.
 
-        The split is STRATIFIED, not contiguous. A contiguous split (train 000-799, gate
-        800-999) also shifts the operand distribution - the model would never see a hundreds
-        digit of 8 or 9, so the gate would measure a distribution shift rather than
-        generalisation. Measured on the first ladder run: 72% of errors had the last two digits
-        exactly right and only the hundreds digit wrong, and every sampled error had an input
-        hundreds digit of 8 - out of distribution.
+        The split is a FROZEN RANDOM assignment, because both obvious splits are splits on a
+        digit and both were caught only by reading raw sampled prompts:
 
-        `seed_split="train"` draws seeds with seed % 5 != 0; `"gate"` draws seed % 5 == 0
-        (20% held out). Both partitions therefore span 000-999 uniformly, and every digit
-        position is in distribution on both sides.
+          contiguous (train 000-799, gate 800-999) - the hundreds digit 8 or 9 was never
+              trained. First ladder run: 72% of errors had the last two digits right and only
+              the hundreds digit wrong, and every sampled error had an input hundreds digit
+              of 8.
+          stratified (seed % 5) - `seed % 5 == 0` *is* "units digit is 0 or 5". Train saw
+              units digits {1,2,3,4,6,7,8,9} and never 0 or 5; the gate saw only 0 and 5.
+              Second ladder run: 58% of answers ended in 0 against 15% of targets, and 40%
+              were the correct answer rounded to the nearest ten.
+
+        Any split keyed on the seed's numeric residue is a split on a digit. `_split_for`
+        assigns seeds with a fixed-seed `random.sample`, which is uniform in every digit on
+        both sides, disjoint, and reproducible across processes (Mersenne Twister is stable).
+        The 20% gate is exactly `random.Random(GATE_SPLIT_SEED).sample(range(mod), mod // 5)`.
         """
         if self.seed_split is None:
             return rng.randrange(self.seed_lo, self.seed_hi)
-        want = self.seed_split == "gate"
+        train_set, gate_set = _split_for(self.mod)
+        pool = gate_set if self.seed_split == "gate" else train_set
         for _ in range(1000):
             v = rng.randrange(self.mod)
-            if (v % 5 == 0) == want:
+            if v in pool:
                 return v
         return rng.randrange(self.seed_lo, self.seed_hi)
 

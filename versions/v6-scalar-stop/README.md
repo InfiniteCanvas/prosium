@@ -1,7 +1,8 @@
 # v6 — a stop counter that rides the loop
 
-**Status: running** at 156.6M (2026-12-01). The design went through four iterations in one
-day, each driven by a measurement that killed the previous one.
+**Status: closed** at 156.6M (2026-12-01). Every gating scheme reproduced the same flat pass
+curve. The design went through four iterations in one day, each driven by a measurement that
+killed the previous one.
 
 ## Why not the halting head
 

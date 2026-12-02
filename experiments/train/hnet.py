@@ -137,12 +137,20 @@ class Router(nn.Module):
                 z = self.proj(x.float())
                 cos = F.cosine_similarity(z[:, :-1], z[:, 1:], dim=-1)
             else:
+                # Paper Eq. (4): p_t = 1/2 (1 - cos(q_t, k_{t-1})), i.e. the CURRENT
+                # query against the PREVIOUS key. This was written the other way round
+                # (q_{t-1}, k_t) - harmless under tied projections, where cosine is
+                # symmetric and W_q == W_k, but wrong whenever the projections are untied.
+                # Corrected 2026-12-01 against the paper. NOTE (review 4): the stage-0
+                # router is UNTIED in every shipped config (`router_tie_outer: false`;
+                # only the stage-1 router is tied), so the old order WAS live for stage 0
+                # and a pre-fix stage-0 checkpoint loaded by this code swaps q and k's roles.
                 cos = F.cosine_similarity(
-                    self.q(x[:, :-1].float()), self.k(x[:, 1:].float()), dim=-1
+                    self.q(x[:, 1:].float()), self.k(x[:, :-1].float()), dim=-1
                 )                                       # (B, T-1), fp32
         p = ((1 - cos) / 2).clamp(0.0, 1.0)             # fixed threshold at cos = 0
         p = F.pad(p.to(x.dtype), (1, 0), value=1.0)     # first position always a boundary
-        b = (p > 0.5).to(x.dtype)
+        b = (p >= 0.5).to(x.dtype)                      # paper Eq. (4): b_t = 1[p_t >= 0.5]
         return p, b
 
 
@@ -164,8 +172,11 @@ def load_balancing_loss(p, b, downsample_factor: float):
     minimised when the hard rate and the soft probability agree AND both settle at the
     value implied by N. Let me be precise - it penalises disagreement between
     true_ratio and average_prob, and the *sensitivity* to the rate comes through N, so a
-    strong weight is required to hold the target. The reference does not state a weight;
-    treat `aux_loss_weight` as the main hyperparameter to tune.
+    strong weight is required to hold the target.
+
+    **Correction 2026-12-01:** the paper DOES state the weight - Section 2.2.3, "We fixed
+    alpha = 0.03 in all experiments in this paper". Our ratio-loss weight of 0.03 matches
+    it. An earlier note here said the reference published no weight, which was wrong.
     """
     if p.shape[1] < 2:
         return p.new_zeros(())

@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import random
 import sys
 from collections import Counter
@@ -56,8 +57,19 @@ def main() -> int:
     ap.add_argument("--depths", default="1,2,3,4")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument(
+        "--partition",
+        default="any",
+        choices=["any", "gate", "train"],
+        help="seed pool: gate=s%%5==0 (the ladder's held-out split), train=s%%5!=0",
+    )
+    ap.add_argument("--out", default=None, help="write per-example rows to this JSON path")
     args = ap.parse_args()
     dev = args.device if torch.cuda.is_available() else "cpu"
+    from synth_math import _split_for
+    _tr, _ga = _split_for(MOD)
+    POOLS = {"any": list(range(MOD)), "gate": sorted(_ga), "train": sorted(_tr)}
+    pool = POOLS[args.partition]
 
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
     model = HNetV5ByteLM(build_cfg(ck)).to(dev)
@@ -67,19 +79,44 @@ def main() -> int:
 
     cats = ["right", "seed", "one_step", "off_by_one", "near_miss", "other"]
     print(f"{'depth':>5} " + " ".join(f"{c:>9}" for c in cats) + "   reads?")
+    rows, summary = [], {}
     for k in [int(x) for x in args.depths.split(",")]:
         rng = random.Random(args.seed + k)
         c = Counter()
         for _ in range(args.n):
             rule = rng.choice(list(RULES))
-            seed = rng.randrange(MOD)
+            seed = rng.choice(pool)
             pre = f"series {rule} seed {seed:03d} n {k:02d} ⇛ "
             import re
             txt = generate(model, pre.encode(), 8, dev)
             m = re.search(r"\d{1,4}", txt)
-            c[classify(int(m.group()), seed, rule, k) if m else "other"] += 1
+            got = int(m.group()) if m else None
+            cat = classify(got, seed, rule, k) if got is not None else "other"
+            c[cat] += 1
+            rows.append(
+                {"k": k, "rule": rule, "seed": seed, "got": got,
+                 "want": truth(rule, seed, k), "cat": cat, "raw": txt}
+            )
         reads = c["one_step"] + c["off_by_one"] + c["near_miss"] + c["right"]
+        summary[str(k)] = {"n": args.n, **{x: c[x] for x in cats}}
         print(f"{k:>5} " + " ".join(f"{c[x]:>9}" for x in cats) + f"   {100*reads/args.n:4.0f}%")
+    if args.out:
+        Path(args.out).parent.mkdir(parents=True, exist_ok=True)
+        Path(args.out).write_text(
+            json.dumps(
+                {
+                    "ckpt": str(args.ckpt),
+                    "step": ck.get("step"),
+                    "partition": args.partition,
+                    "probe_seed": args.seed,
+                    "summary": summary,
+                    "rows": rows,
+                },
+                indent=1,
+            )
+            + "\n"
+        )
+        print(f"\nwrote {args.out} ({len(rows)} rows)")
     print("\n'reads?' = fraction of answers that show the prompt was understood at all")
     print("(right + one_step + off_by_one + near_miss). 'seed' and 'other' do not count.")
     return 0
