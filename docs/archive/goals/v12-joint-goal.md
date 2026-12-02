@@ -62,7 +62,7 @@ Four synthetic pointer-chasing runs (`~31` min total) isolated two structural fa
 
 ### Measured Results — Completed (2026-12-02)
 
-Full details and per-pass norm traces in [versions/v12-1stage-loop/README.md](../versions/v12-1stage-loop/README.md).
+Full details and per-pass norm traces in [versions/v12-1stage-loop/README.md](../../../versions/v12-1stage-loop/README.md).
 
 | arm | params | trainer bpb @4999 | 64 KB `full_bpb` | `keep0` @4900 | `abl` (nats) | `gate_zero` (nats) | `resample` (nats) | `n6 − n1` (nats) |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |

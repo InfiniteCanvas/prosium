@@ -1,5 +1,7 @@
 # Evaluation
 
+> **Status (2026-12-02): deferred.** This prose-evaluation harness is not yet built. Note that §4 (Block C entity consolidation) has since been tested and answered in [`../findings.md`](../findings.md) §5c (in 2-stage H-Net, invented names stay 1 chunk from mention 1 rather than consolidating over mentions; `v12` 1-stage runs at subword granularity).
+
 Written before training, on purpose. Every pretraining metric in this project (bpb, loss)
 is **indifferent to whether prose is interesting**. A model can improve bpb by becoming
 maximally predictable — which selects for exactly the bland prose we are trying to avoid.
@@ -66,7 +68,7 @@ Detectable-without-a-judge failures:
 
 ## 4. Entity consolidation benchmark (the roleplay-specific one)
 
-Directly tests the no-fixed-dictionary requirement. Full design in `architecture-sweep.md`
+Directly tests the no-fixed-dictionary requirement. Full design in `../archive/specs/architecture-sweep.md`
 Block C.
 
 Summary: invented names across a difficulty ladder, measure whether compression /
@@ -82,7 +84,7 @@ Two extra tests once a base exists:
 
 For the finetunes on your novels:
 
-- held-out whole novels (see `data-collection.md` §3)
+- held-out whole novels (see `../archive/specs/data-collection.md` §3)
 - **verbatim overlap check**: longest common substring between generations and training text;
   >50 chars is a flag
 - style-transfer: generate the same prompt under two finetunes; samples should be

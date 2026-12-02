@@ -4,88 +4,76 @@ One folder per architecture attempt, so versions can be compared directly. Each 
 holds the hypothesis, the exact configuration, the measured results, and a verdict.
 
 The point of the numbering is that these are *different models*, not hyperparameter
-variants of one: v2 changes where the loop's state comes from, which changes what the
-network can learn.
+variants of one: changing where the loop's state comes from or whether a stage bypass
+exists changes what the network can learn.
+
+---
+
+## Active & Milestone Versions
 
 | version | what changes | status | headline |
 | --- | --- | --- | --- |
-| [v1](v1-two-stage-pass-through/) | two-stage dynamic chunking on GGGA + a 12-layer looped inner net (R=4), tied routers, gate 1.0, middle residual off, orthogonal write | retired 2026-12-01 | chunking works (entity margin 0.004 → 0.37, bpb 2.37 → 1.41); the loop is decorative from step ~5,000 (clean ablation ~0.000, gradient share 0.1-0.2%) |
-| [v2](v2-latent-loop/) | the loop's state starts **empty** and the input is projected into every pass, so the representation must be built | **rejected** 2026-12-01 | loop takes 2x the gradient share (5.8% vs 2.9%) but its removal costs a third as much (-0.34 vs -1.13 nats); pass curve still flat |
-| [v3](v3-code-math/) | code and maths added to the corpus; curriculum: synthetic maths first, then the mixed corpus | partly run | stage 1 trained to step 916, synth bpb 0.41; the loop flattened by step 499 exactly as on prose |
-| [v4](v4-shallow-loop/) | 4 layers x 12 passes instead of 12 x 4, at equal 48 layer-applications | **dead end** | the shallow arm's pass curve gap is 70x larger (0.344 vs 0.002 nats) but flattens by step 749 |
-| [v5](v5-act/) | adaptive computation time: per-position halting in [min, loops] with a ponder cost | **dead end, decisive** | collapsed to 1.00 passes / std 0.00; price conditioning across five orders of magnitude left the loss identical to four decimals - an inert dial, not a saturated one |
-| [v7-recon](v7-recon/) | byte-reconstruction auxiliary loss on the stage-1 chunk, so the chunk the loop reads carries its bytes | **negative, closed** | four variants; the clean one (router held by a 1.0 anchor) reads the seed at R² 0.000 at step 1,000. Reconstruction is the wrong tool |
-| [v7-lookback](v7-lookback/) | a learned summary of the W bytes before each chunk boundary, added to the loop's input | **partial, closed** | the architectural alternative, and it moves the needle only slightly: seed R² goes from −0.004 (baseline) to **+0.014** at n=2,000. Measurable, still far too small to make the loop compute |
-| [v8](v8-ladder/) | a mastery ladder over compositional depth, gated on held-out operands with a confidence interval and an invariance test | **stalled at stage 2, verdict recorded 2026-12-01** | one-step direct 99.5% and two-step **chain** 100% clear; two-step **direct** fails twice at 97.5% / 97.1%, and the failures are arithmetic slips (293/300 exact, 4 within ±9). The transfer test that claimed "chains do not transfer" is **retracted** — it asked a format never seen in training. Three instrument defects had to be fixed first |
-| [v9](v9-prog/) | the task becomes a written program: `f(x)=x*5+32`, `n0=3476`, `n1=f(n0)%10009`, ... — function, modulus and every step in the prompt; **prime** moduli near 100 / 1000 / 10000 | **run 0 measured** | 3/800 = 0.4% exact, and the loss (0.412 bpb) sits on the “cannot compute” floor of 0.407 against a computing floor of 0.293 — so it has learned the document and not started solving. Removes the three things v8 could not control: nothing induced from co-occurrence, modulus read not assumed, support ~10⁹ | 
-| [v10](v10-bypass-removed/) | three arms testing whether the chunked path can be made load-bearing: control, a forward next-8-bytes aux head, and stage 0 demoted to a local codec | **measured, 5,000 steps x3** | 51.54M / 51.58M / 50.00M params. Removing stage 1's residual holds `abl` at −0.06 / −0.28 / −0.20 nats on a fixed 64 KB buffer (v9: −0.0002), so the path is no longer bypassed. v10-a (demoted stage 0) passes while being **1.53M smaller** — the old "42.1M control vs 50.0M arm" confound was backwards. v10-b's aux head beats its out-of-sample marginal by only 0.015–0.031 nats: decoration, `abl` unreadable |
-| [v11](v11-extra-passes/) | v10-a extended from R=1 to R=3 (`extend_passes.py`), gates zero-initialised (an exact no-op), pass count drawn 1..3 per micro-batch | **negative, decisive** for the pass question | the new gates open to **1.2%** of pass 1 and stop. Two extra passes buy nothing: R=3 vs R=1 differ by 0.0024 bpb mean / max 0.0082, and two *control* replicates differ by 0.0020 / 0.0046 — a measured tie. Prose, 50M params |
-| [v12](v12-1stage-loop/) | **1-stage** local byte codec (`n_stages=1`, stage-0 `2+2` window-16 attn, untied router) + shallow global-attn inner core (`L=2, R∈{1,6}` vs `L=2, R=1` vs `L=12, R=1`, `21–22M` params) | **T9.3 cleared; pass delta small** | **clears T9 Item 3 by 2–5×** (`gate_zero −1.77 / −1.73 / −1.16`, `resample −0.098 / −0.265 / −0.243` nats) and beats 50M `v10-a` (`1.638–1.705` vs `1.751` bpb); `n6−n1 = −0.00138 ± 0.00035` nats (`3.9σ`) due to pass-1 norm spike (`14.67` vs `1.26`); `--inner-proj --inner-state-norm` creates a `cos=0.9999` attractor (`+0.00096` nats); cold-start synthetic pointer chasing stalls at `0.437` (`residual_proj` saddle) |
-| [flat-pointer](flat-pointer/) | no chunkers and no bypass: the only trunk is one shared block applied R times. k-hop pointer chasing, `R` drawn per batch | **first positive loop result** | `acc(4, R=4) = 0.99` with the operand one hop nearer (`--prompt-format start_at_end`), against 0.83 in the standard layout and 0.39 one pass short, at `n = 4,000`. Passes buy depth where the path cannot be bypassed — and the *ceiling* was a one-byte layout offset, not the loop |
-| [v9](v9-prog/) | the stop parameter rides the loop as a counter, 0 to 1, with four poolings and a ramped floor; then convergence- and correctness-trained halting | **the answer** | every gating scheme reproduces the same flat pass curve; and separately, **depth in tokens works: 95% against 1%** |
+| [v12](v12-1stage-loop/) | **1-stage** local byte codec (`n_stages=1`, stage-0 `2+2` window-16 attn, untied Eq. 4 router) + shallow global-attn inner core (`L=2, R∈{1,6}` vs `L=2, R=1` vs `L=12, R=1`, `21–22M` params) | **T9.3 cleared; pass delta small (2026-12-02)** | **clears T9 Item 3 by 2–5×** (`gate_zero −1.77 / −1.73 / −1.16`, `resample −0.098 / −0.265 / −0.243` nats) and beats 50M `v10-a` (`1.638–1.705` vs `1.751` bpb); `n6−n1 = −0.00138 ± 0.00035` nats (`3.9σ`) due to pass-1 norm spike (`14.67` vs `1.26`); `--inner-proj --inner-state-norm` creates a `cos=0.9999` attractor (`+0.00096` nats); cold-start synthetic pointer chasing stalls at `0.437` (`residual_proj` saddle) |
+| [flat-pointer](flat-pointer/) | no chunkers and no bypass: the only trunk is one shared block applied R times. k-hop pointer chasing, `R` drawn per batch | **first positive loop result (5 seeds)** | `acc(k=1)` jumps `0.167–0.199` at `R=1` → `0.993–1.000` at `R >= 2` across all **5 seeds** (200k steps); `acc(4, R=4) = 0.99` with `--prompt-format start_at_end` (`n = 4,000`), showing the 40k ceiling was a one-byte layout offset |
 
-## The conclusion, in one table
+---
 
-The same checkpoint, the same distribution, one prefix from the `answer_pair` generator, two
-operators. Exact match over 100 problems at depths 2, 4, 6 and 8:
+## Archived Historical Versions (`versions/archive/`)
 
-| form | depth 2 | depth 4 | depth 6 | depth 8 | overall |
-| --- | --- | --- | --- | --- | --- |
-| direct (`⇛ 447`) | 0% | 4% | 0% | 0% | **1%** |
-| chain (`⇝ 13→27→...→447`) | 96% | 92% | 100% | 92% | **95%** |
+| version | what changes | status | headline |
+| --- | --- | --- | --- |
+| [v11](archive/v11-extra-passes/) | v10-a extended from R=1 to R=3 (`extend_passes.py`), gates zero-initialised (exact no-op), pass count drawn 1..3 per micro-batch | **negative, decisive** (2026-12-01) | new gates open to **1.2%** of pass 1 and stop; R=3 vs R=1 differ by 0.0024 bpb mean / 0.0082 max against a measured two-control noise bar of 0.0020 / 0.0046 — a measured tie at 50M params on prose |
+| [v10](archive/v10-bypass-removed/) | three arms testing whether the 2-stage chunked path can be made load-bearing: control, forward next-8-bytes aux head, stage 0 demoted to local codec | **measured, 5,000 steps ×3** | 51.54M / 51.58M / 50.00M params. Demoting stage 0 (`v10-a`) holds `abl` at −0.20 nats on 64 KB buffer while being 1.53M smaller, though `gate_zero` (−0.022) and `resample` (−0.016) remain small because stage 1 absorbs most work. `v10-b` aux head beats OOS marginal by 0.015–0.031 nats (decoration) |
+| [v9](archive/v9-prog/) | complete written program prompt (`f(x)=x*5+32`, prime moduli near 100/1000/10000) | **run 0 measured** | 3/800 = 0.4% exact; loss (0.412 bpb) sits on the "cannot compute" floor (0.407) vs computing floor (0.293) — learned format, not yet solving |
+| [v8](archive/v8-ladder/) | mastery ladder over compositional depth, gated on held-out `GATE_SPLIT_SEED = 778899` operands | **stalled at stage 2** (2026-12-01) | 1-step direct 99.5% and 2-step **chain** 100% clear; 2-step **direct** stalls at 97.5% / 97.1% on arithmetic slips (293/300 exact). Prior "no transfer" result retracted as invalid test |
+| [v7-lookback](archive/v7-lookback/) | learned summary of the W bytes before each chunk boundary, added to the loop's input | **closed partial** | moves seed R² only slightly from −0.004 to **+0.014** (`n=2,000`); insufficient to make a bypassed 2-stage loop compute |
+| [v7-recon](archive/v7-recon/) | byte-reconstruction auxiliary loss on stage-1 chunk | **negative, closed** | four variants; with router held healthy by 1.0 anchor, seed R² stays 0.000 at step 1,000 (`archive/v7-plan.md` superseded) |
+| [v6-cot](archive/v6-cot/) | chain (`⇝`) vs direct (`⇛`) recurrence evaluation on matched prefix | **diagnostic milestone** | direct 1% vs chain 95% over depths 2..8 (`n=100`); depth in tokens works where depth in unpressured 2-stage weights does not |
+| [v6-scalar-stop](archive/v6-scalar-stop/) | monotone scalar stop counter riding the loop (4 poolings, ramped floor, convergence/correctness halting) | **closed** | every gating scheme reproduced the same flat pass curve at 156.6M |
+| [v5](archive/v5-act/) | adaptive computation time: per-position halting with ponder cost | **dead end, decisive** | collapsed to 1.00 passes (`std 0.00`); price conditioning across 5 orders of magnitude was inert to 4 decimal places |
+| [v4](archive/v4-shallow-loop/) | 4 layers × 12 passes instead of 12 × 4, at equal 48 layer-applications | **dead end** | larger early pass gap (0.344 vs 0.002 nats) that still flattened by step 749 |
+| [v3](archive/v3-code-math/) | code and maths added to corpus; curriculum synth first then mixed | **partly run** | stage 1 trained to step 916 (synth bpb 0.41); loop still flattened by step 499 |
+| [v2](archive/v2-latent-loop/) | empty latent loop state with input projected into every pass | **rejected** (2026-12-01) | loop takes 2× gradient share (5.8% vs 2.9%) at 1/3 the ablation cost (−0.34 vs −1.13 nats); pass curve flat |
+| [v1](archive/v1-two-stage-pass-through/) | 2-stage dynamic chunking on GGGA + 12-layer loop (R=4), initial mechanical fixes | **retired** (2026-12-01) | chunking works (entity margin 0.004 → 0.37, bpb 2.37 → 1.41); early −4.12 nats ablation exceeded uniform floor (invalid), 0.000 by step 5,000 |
 
-The model executes a depth-8 recurrence correctly 92% of the time when it spends tokens, and
-0% when it must compose the same recurrence inside one forward pass — with twelve inner-loop
-passes available. Trained on direct answers **only**, with no worked chains anywhere in the
-data, it still scores 0% at every depth while reaching bpb 0.576: it learns the format, not the
-computation.
+---
 
-So the capacity was never missing. It is present and unusable within a single forward pass at
-this scale, while being freely available across tokens. **Depth in weights compiles away;
-depth in tokens does not.**
+## Current Synthesis (2026-12-02)
 
-Then the question moved upstream, and the answer is in `docs/findings.md` §13: **the chunk
-state the loop reads does not carry the bytes.** A linear probe recovers the seed from the
-loop's input at R² 0.025, an MLP at 0.001, while the same probe reads it at 0.984 from the byte
-embedding. The loop was never given the operands — which explains every flat pass curve above.
-Reconstruction could not fix it (v7-recon). The loop reads what the chunk *means*; it needs
-what the chunk *says*. v7-lookback gives it both.
+Three findings replace the older v6–v7 conclusion:
+
+1. **Unbypassable loops work (`flat-pointer`):** When the shared block is the only trunk (no chunkers, no residual bypass) on k-hop pointer chasing, `acc(k=1)` jumps from `0.167–0.199` at `R=1` to `0.993–1.000` at `R >= 2` across all five seeds (`runs/flat-pointer-ext/seed-*/`). Depth in weights works when the architecture cannot escape it.
+2. **In 2-stage H-Net (`v10-a` / `v11`), stage 1 absorbs the sequence work:** Demoting stage 0 to a `window=16` local codec stops stage-0 bypass (`abl = −0.20..−0.25` nats), **but** stage 1's 9 GDN layers take ~86–92% of the path's value (`gate_zero = −0.037`, `resample = −0.021`), so adding passes to the inner net buys nothing (`v11`: `R=3` vs `R=1` ties within the `0.0020` bpb seed noise bar).
+3. **In 1-stage local codec (`v12`), the inner net is genuinely load-bearing on prose (`T9 Item 3` cleared):** Dropping stage 1 (`--n-stages 1`, `2+2` `window=16` stage 0, untied Eq. 4 router) lifts `gate_zero` to `−1.158..−1.766` nats and `resample` to `−0.098..−0.265` nats at 21–22M params while beating 50M `v10-a` (`1.638–1.705` vs `1.751` bpb). What remains open is eliminating the `R ∈ 1..6` Pass-1 norm spike (`14.67` vs `1.26`) so extra passes yield substantial capacity gains over `R=1` on prose (`docs/todo/README.md`).
+
+---
 
 ## What every version must report
 
-The same instruments, so versions are comparable:
+The same 64 KB buffer instruments (`experiments/train/probe_abl.py`, paired deltas + SEM, **negative = path helps**), so versions are comparable:
 
-- **held-out bpb** on FineWeb and Gutenberg (`run_status.py` prints both)
-- **the clean loop ablation** (`inner_gate_zero_delta`, printed as `loop=`): zero the
-  per-pass gates so the path keeps its shape and scale and only the passes go. Negative
-  means the loop helps. Materially below −0.002 is the bar.
-- **the gradient share** (`experiments/train/diagnose_inner.py`): the inner net's gradient
-  norm against stage 0's. A large ablation with a tiny gradient share means the decoder
-  depends on the loop's output *shape*, not on its parameters.
-- **s1cos, router p1 std, keep1** — the chunking must stay healthy throughout, or the loop
-  is being judged against a broken encoder.
+- **held-out bpb** (`heldout_fineweb_bpb` / `full_bpb` on the fixed 64 KB FineWeb buffer; state Gutenberg if evaluated)
+- **all four inner/chunk ablations** on the 64 KB buffer, each checked against the **5.5452 nat** uniform floor:
+  - `abl` (`inner_ablation_bpb_delta`, zeroing inner output)
+  - `gate_zero` (zeroing per-pass gates — preserves path shape/scale)
+  - `compute` (replacing inner output with `0` before norm/out, or path replacement)
+  - `resample` (permuting inner output across sequences in batch `>= 2` — measures sequence-specific information carried by the path)
+- **64 KB pass curve** (`n_R − n_1` with SEM) and **per-pass residual norms** when `R > 1`
+- **the gradient share** (`experiments/train/diagnose_inner.py`): inner net gradient norm against stage 0
+- **router health:** `keep0`, `p0_std` for `--n-stages 1` (and `keep1`, `p1_std`, `s1cos` when `--n-stages 2` is active)
 
-## Two rules, learned the hard way
-
-1. **Do not trust an ablation that pushes the loss past the uniform floor** (5.5452 nats
-   over 256 bytes, 8 bits). Zeroing or bypassing the inner output hands the stage decoder
-   input it was never trained on; if the ablated loss exceeds uniform the decoder is broken,
-   not the computation removed. That is why the gate-zero ablation is the one to report.
-2. **Do not judge load-bearing-ness on a short arm with a fast warmup.** A 600-step arm
-   with `--warmup-frac 0.10` reaches full learning rate at step 60; the same architecture
-   reads −0.0007 there and −2.96 under a slow schedule. Use a slow warmup or a constant
-   learning rate that matches the regime being compared.
+---
 
 ## Layout
 
 ```
-versions/vN-name/
-  README.md      hypothesis, architecture, results table, verdict
-  args.txt       the exact model config and trainer arguments
-  results.json   the eval curve
-  run_ab.sh      the comparison runs, if the version has one
-runs/vN-*/       its training runs
+versions/
+  v12-1stage-loop/    current active milestone
+  flat-pointer/       unbypassable loop reference
+  archive/vN-name/    closed/retired historical versions (v1..v11)
+    README.md         hypothesis, architecture, results table, verdict
+    args.txt / *.sh   exact model config and trainer arguments (optional)
+runs/                 gitignored training outputs & probe_*.json artifacts
 ```
 
-Model code stays shared in `experiments/train/hnet_v5.py`; a version is defined by the
-configuration flags plus any code change recorded in its README.
+Model code stays shared in [`../experiments/train/hnet_v5.py`](../experiments/train/hnet_v5.py); a version is defined by the configuration flags plus any code change recorded in its README.

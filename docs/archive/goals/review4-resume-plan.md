@@ -1,5 +1,7 @@
 # Revision 4 External Review — Resume Plan
 
+> **STATUS (DONE & ARCHIVED, 2026-12-02):** Steps A, B, C, and D were completed, and the **T9 Item 3 gate** (`gate_zero <= -0.05` & `resample <= -0.05` under the `5.5452` uniform floor) was subsequently **cleared by v12** (`docs/findings.md` §23, `versions/v12-1stage-loop/`). Remaining T9 Items 4–8 are tracked in `docs/todo/README.md`.
+
 Resume checklist for acting on `hnenenet-review-2026-12-01.zip` (Revision 4, 2026-12-01).
 
 **STATUS: Steps A, B, C and D are DONE (2026-12-02 04:03).** Every artifact is on disk and

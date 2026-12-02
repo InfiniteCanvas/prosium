@@ -1,72 +1,52 @@
 # prosium
 
-Pretraining experiments for a small prose-specialised language model.
+Byte-level dynamic-chunking and looped-depth language model experiments (`H-NeNeNet`), targeting creative prose and roleplay under 1B parameters on a single **ASUS Ascent GX10** (GB10, 121.6 GiB unified memory, 273 GB/s).
 
-**Target:** roleplay/creative prose on a single DGX Spark (GB10). Well under 1B parameters.
+---
 
-## Why this shape
+## Current State (2026-12-02 — after v12)
 
-Three constraints drive every decision:
+- **Environment:** Host CUDA runs natively (`torch 2.15.0+cu132`, capability `(12, 1)`). Run Python **exclusively** via `uv run python ...` (`export PATH="$HOME/.local/bin:$PATH"`).
+- **2-stage H-Net vs 1-stage local codec (`v12`):**
+  - Across `v1`–`v9`, Stage 0's residual byte path and Stage 1's 9 GDN layers absorbed sequence computation, leaving the inner loop bypassed or idle.
+  - `flat-pointer` ([versions/flat-pointer/](versions/flat-pointer/README.md)) proved on **5 seeds** (200k steps) that when the loop is the sole unbypassable trunk, passes buy sequential depth (`0.167–0.199` at `R=1` vs `0.993–1.000` at `R >= 2` for `k=1`).
+  - `v12` ([versions/v12-1stage-loop/](versions/v12-1stage-loop/README.md)) removed Stage 1 (`--n-stages 1`) and put a shallow global-attention looped core directly behind `v10-a`'s `2+2` `window=16` Stage-0 local byte codec with an **untied** Eq. 4 router (`router_tie_outer=False`). At 21–22M params on 400 MB FineWeb (5k steps), **T9 Item 3 is cleared decisively**: `gate_zero = −1.158..−1.766` nats and `resample = −0.098..−0.265` nats (all well below the `5.5452` uniform floor), beating 50M `v10-a` (`1.6376–1.7045` vs `1.7509` bpb).
+- **Open architectural focus:** Eliminating the `R ∈ 1..6` Pass-1 norm spike (`14.67` vs `1.26`, where `n6 − n1 = −0.00138 ± 0.00035` nats) so extra passes deliver substantial prose capacity gains over `R=1`, plus prose-pretrained chunked retrieval. See [docs/todo/README.md](docs/todo/README.md).
 
-1. **No fixed token dictionary.** SillyTavern users invent names that cannot be in any
-   vocab. Byte-level substrate.
-2. **Decode is bandwidth-bound.** 273 GB/s, so tok/s ≈ 273e9 × eff / (params × bytes/param).
-   Latency is *not* a constraint here; only tok/s is.
-3. **Good prose ≠ low loss.** bpb is indifferent to whether prose is interesting. The eval
-   has to defend against the model becoming bland.
+---
 
-## Status
+## Quickstart
 
-**Planning.** No training code. The docs below are the current state of thinking.
+```bash
+export PATH="$HOME/.local/bin:$PATH"
+uv sync                                                     # verify env against uv.lock
+uv run python experiments/train/verify_paper_equations.py   # 20/20 Eq. 4-10 & App. C checks
+uv run python experiments/train/hnet_v5.py                  # 1-stage & 2-stage model self-tests
 
-## Read in this order
+# 1-stage local codec + shallow inner core (v12 baseline)
+uv run python experiments/train/train_v5.py \
+  --n-stages 1 --d-outer 160 --d-inner 960 \
+  --stage0-pattern A --stage0-window 16 --stage0-encoder-layers 2 --stage0-decoder-layers 2 \
+  --chunk-rate-weight 0.5 --chunk-rate-stages 0 --stage0-downsample 4.57 \
+  --inner-layers 2 --inner-loops 6 --random-passes 1,6 --inner-pattern A \
+  --inner-gate-init 1.0 --inner-pre-blocks 0 --inner-post-blocks 0 \
+  --fineweb-bytes 400000000 --gutenberg-bytes 0 --steps 5000 --abl-bytes 65536 \
+  --out /tmp/v12-smoke
+```
 
-| Doc | Contents |
+Always check `ps -eo pid,etime,cmd | grep "[p]ython3 experiments"` before starting a GPU job, and run `tools/collect/check_mount.sh` before anything that writes under `data/`. Read [`AGENTS.md`](AGENTS.md) before changing code or proposing experiments.
+
+---
+
+## Repository Layout
+
+| path | purpose |
 | --- | --- |
-| [docs/findings.md](docs/findings.md) | Verified facts: hardware, decode budget, NVFP4/CSF, data volume. Sources cited. |
-| [docs/design.md](docs/design.md) | The arguments, the constraints, and what the evidence does *not* support. |
-| [docs/research-notes.md](docs/research-notes.md) | Literature summary + ranked open questions. |
-| [docs/data-collection.md](docs/data-collection.md) | **Read before downloading anything.** Corpus plan. |
-| [docs/corpus-status.md](docs/corpus-status.md) | What is actually on disk, measured sizes, and what the cleaning did. |
-| [docs/training-harness.md](docs/training-harness.md) | The training code, what is verified, measured throughput, and the data-budget decision. |
-| [docs/base-model.md](docs/base-model.md) | Base model spec (provisional until the sweep runs). |
-| [docs/architecture-sweep.md](docs/architecture-sweep.md) | The three experiments that decide the design. |
-| [docs/eval.md](docs/eval.md) | How to measure prose without a judge, and the diversity safeguard. |
-
-## The three open questions
-
-Everything hinges on these, and all three are cheaper to answer than to assume:
-
-1. **Does looped depth beat FLOP-matched dense depth?** → sweep Block A
-2. **Does dynamic chunking pay back the ~4× byte-level tax?** → sweep Block B
-3. **Can a byte-level model consolidate invented names in context?** → sweep Block C
-
-Q3 is the novel one and the one that matters most for the roleplay requirement.
-
-## Design in one picture
-
-![architecture](docs/architecture.svg)
-
-    base     250-400M, byte-level, FineWeb-Edu ~8-20B tok    <- train once
-      └─ anneal   gutenberg_clean_en          -> literary voice
-      └─ sft      dialogue sets (small)       -> format + register
-      └─ sft      your novels (+ RL later)    -> the voice that matters
-
-## Environment
-
-- Host: **ASUS Ascent GX10** (partner GB10 system, aarch64), 128 GB unified pool→**121.6 GiB usable**, 273 GB/s, driver 580.178.04.
-- Host CUDA userspace is currently broken (`cuInit` → error 304). **Use docker `--gpus all`.**
-- Torch pins matter: only `torch 2.15.0+cu132` carries a native sm_121a cubin.
-
-      UV_INDEX_STRATEGY=unsafe-best-match
-      UV_EXTRA_INDEX_URL="https://download.pytorch.org/whl/cu132 https://download.pytorch.org/whl/cpu"
-
-  Without `unsafe-best-match`, uv silently picks PyPI's cu130 wheel and the box is slower
-  with no error. See `findings.md` §1.
-
-## Layout
-
-    docs/          design + findings (the real content right now)
-    configs/       model/training configs
-    experiments/   sweep code and results
-    data/          corpora (gitignored; private corpora under data/private/)
+| [`AGENTS.md`](AGENTS.md) | Operating rules, hardware/env constraints, and recorded project lessons |
+| [`docs/`](docs/README.md) | Current verified truth (`findings.md`, `provenance.md`, `seeds.md`, `corpus-status.md`) |
+| [`docs/todo/`](docs/todo/README.md) | Prioritized open experiments, remaining Review 4 items, and deferred tracks |
+| [`docs/archive/`](docs/archive/README.md) | Superseded goals, audits, Revision 4 snapshot, historical specs, diagrams, probe JSONs |
+| [`versions/`](versions/README.md) | Active/milestone versions (`v12-1stage-loop/`, `flat-pointer/`) and `archive/` (`v1`–`v11`) |
+| [`experiments/`](experiments/README.md) | Active training/probe harness (`train/`) and retired scripts/launchers (`archive/`) |
+| [`tools/`](tools/) | Corpus collection/cleaning (`collect/`), RPG SFT generator (`sft/`), diagrammer (`viz/`) |
+| `data/` | Corpora (`raw/`, `processed/` symlinked to external USB4 drive; `private/` on internal SSD; gitignored) |

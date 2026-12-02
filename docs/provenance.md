@@ -30,6 +30,7 @@ differed; the §5 note about Inkling's gate is the example.
 | component | source | status | lives in |
 | --- | --- | --- | --- |
 | 2-stage nesting (encoder / main / decoder per stage) | arXiv:2507.07955 + goombalab/hnet `configs/hnet_2stage_L.json` | faithful | `hnet_v5.py::Stage`, `HNetV5ByteLM.__init__` |
+| 1-stage local codec (`--n-stages 1`, v12) | arXiv:2507.07955 1-stage + `v10-a` local attention stage 0 (`2+2`, `window=16`, untied router) + `InnerLoopedNet` | adapted | `hnet_v5.py::HNetV5ByteLM` (`n_stages=1`), `--inner-proj`, `--inner-state-norm` |
 | dynamic chunking: learnable boundary router → chunk → dechunk | arXiv:2507.07955; goombalab/hnet `hnet/modules/dc.py` | faithful | `hnet.py::Router`, `hnet_v5.py::chunk_fast` (303), `::dechunk` (358) |
 | `HNet.pad_dimension` (learned zero-pad up, truncate down) | goombalab/hnet `hnet/models/hnet.py` | faithful | `hnet_v5.py::PadTo` (428), used by `Stage` (788) |
 | `Isotropic.rmsnorm` (every sub-network ends in RMSNorm) | goombalab/hnet, `hnet/modules/isotropic.py` | faithful | `hnet_v5.py` `enc_norm` / `dec_norm` |
@@ -97,7 +98,7 @@ number; the explicit chunk-rate anchor weight exists because the ratio loss alon
 the target rate.
 
 The 2-stage nesting (three stages, widths 1024/1024/1536, windows 1023/1023/global) comes from
-the reference config `configs/hnet_2stage_L.json`, transcribed in `docs/hnet-2stage.md`. That
+the reference config `configs/hnet_2stage_L.json`, transcribed in `docs/archive/specs/hnet-2stage.md`. That
 document reads the `arch_layout` string, which is a nested list parsed by
 `re.findall(r"([mMtT])(\d+)")` — easy to get wrong, and the reason it was written down as prose.
 
@@ -110,7 +111,7 @@ because:
 - fla's Mamba-2 fallback is a naive PyTorch loop (~100× slower), while fla's GLA and
   GatedDeltaNet kernels are fast on this GPU.
 
-`docs/hnet-2stage.md` states the consequence plainly and it should be repeated: **this is not a
+`docs/archive/specs/hnet-2stage.md` states the consequence plainly and it should be repeated: **this is not a
 like-for-like comparison with the H-Net paper and must never be quoted as one.** What survives
 is the **stage structure** — encoder, chunk, main, dechunk, decoder, with the main network on a
 compressed sequence.
@@ -134,7 +135,7 @@ open experiment.
 
 ## 3. GLM-5.4 (Zhipu) — the loop
 
-Full section with the project's own retraction lives in `docs/hnet-2stage.md` ("What we took
+Full section with the project's own retraction lives in `docs/archive/specs/hnet-2stage.md` ("What we took
 from GLM-5.4 — and a correction on the retrofit"). Summary:
 
 | | |
@@ -157,7 +158,7 @@ coarser than a BPE donor's (bytes per vector ~4.5 for BPE, ~22 for v2, ~117 for 
 ## 4. SenseNova-Loop-9B
 
 Cited alongside GLM-5.4 as the source of the "looped inner net" element
-(`hnet_v5.py:73`, `docs/v5-train-plan.md`). **Be precise about the claim: what we took from it
+(`hnet_v5.py:73`, `docs/archive/specs/v5-train-plan.md`). **Be precise about the claim: what we took from it
 is the idea of a shared block applied repeatedly at the innermost stage, not any code or
 configuration.** No SenseNova-Loop config file has been transcribed into this repo, unlike
 Inkling's. If a reviewer wants to check the loop's gating scheme against it, that comparison has
@@ -167,7 +168,7 @@ not been done here and should be treated as open.
 
 ## 5. Inkling-2-Mini (Thinking Machines) — the loop's framing
 
-Source as transcribed in `docs/v5-train-plan.md` §1p (commit date 2026-11-30). From its
+Source as transcribed in `docs/archive/specs/v5-train-plan.md` §1p (commit date 2026-11-30). From its
 `config.json`:
 
 ```
@@ -254,7 +255,7 @@ standard ones and not local variants:
 | ridge probe with held-out R² | `probe_loop_reads.py` | positive control in the same run |
 | AdamW with decoupled weight decay | `train_v5.py:720` | β=(0.9, 0.95), wd 0.1 |
 | cosine/WD schedule | `train_v5.py` | 5% warmup, 20% decay fraction |
-| GRPO | considered, **not implemented** | blocked: no sampler for the GDN/GGGA blocks, and at p=0.95 with K=8 roughly two thirds of groups are zero-variance. See `docs/audit-rl.md` |
+| GRPO | considered, **not implemented** | blocked: no sampler for the GDN/GGGA blocks, and at p=0.95 with K=8 roughly two thirds of groups are zero-variance. See `docs/archive/audits/audit-rl.md` |
 
 ---
 
@@ -272,7 +273,7 @@ An honest list, because a provenance document that only lists successes is not u
 4. **fla kernel version behaviour** — we pin `>=0.6` and have 0.6.0 installed; no check has been
    made that the GDN recurrence matches the paper's equations rather than the library's
    approximation.
-5. **The `docs/hnet-2stage.md` transcription itself** — it was written from a clone at
+5. **The `docs/archive/specs/hnet-2stage.md` transcription itself** — it was written from a clone at
    `/tmp/hnetref`, which is not in the repository and may not still exist. The transcription is
    the source of record here, not the upstream file.
 6. **The "GGGA" 3:1 ratio** — ours, not a reference value. No ablation in this repo compares it

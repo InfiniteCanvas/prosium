@@ -42,12 +42,11 @@ Spark Founders Edition. See `docs/findings.md` §1. Consequences that bite:
 
 - **121.6 GiB usable memory, not 128.** The official figure is 128 **decimal** GB; `free -g`
   printing `121` is correct, not a fault, and not missing RAM. Plan against ~113 GiB free.
-- **CUDA now works directly on the host — the old `cuInit` error 304 is gone.**
+- **CUDA works directly on the host — the old `cuInit` error 304 is gone.**
   Verified 2026-11-25: `torch 2.15.0+cu132` reports `cuda_available=True`, capability
-  **`(12, 1)`**, and a bf16 matmul executes on `NVIDIA GB10` with no container. `findings.md`
-  §1 still says "work around with docker; do not assume host-inference is available" —
-  that is **stale**; training runs on the host now. Keep the docker path as a fallback if
-  the fault returns, but do not reach for it by default.
+  **`(12, 1)`**, and a bf16 matmul executes on `NVIDIA GB10` with no container (`docs/findings.md`
+  §1 records the same). Training runs on the host. Keep the docker path as a fallback only if
+  the fault returns; do not reach for it by default.
 - **`aarch64` only.** No x86-64 artifacts, no wheels that "should be fine".
 - GB10 targets compute capability **12.1** (`121-real` in CMake); CUDA Toolkit **13.0** is
   the current minimum.
@@ -68,8 +67,10 @@ automatically. Consequence: **if the drive is unmounted, any model load fails** 
 confusing "not a local folder and is not a valid model identifier" error rather than a
 clear unmounted-path message. Check the mount first.
 
-The drive is **91% full (94 GB free)** after the move. A 4B donor is ~10 GB, a 27B is
-~55 GB in bf16 — check `df` before a large pull.
+The drive is **94% full (60 GiB free)** as of 2026-12-02. A 4B donor is ~10 GB, a 27B is
+~55 GB in bf16 — check `df` before a large pull. If udisks2 automounts the drive at
+`/media/chaana/Data1` instead of `/media/chaana/Data`, `experiments/train/data_v5.py` falls back
+to `/media/chaana/Data1/prosium/data/processed` for **reads** (`docs/findings.md` §8).
 
 **Before any job that writes under `data/`, run:**
 
@@ -97,11 +98,16 @@ re-propose them:
   reason for looping is *capacity*: this box has far more compute than bandwidth, so extra
   serial compute is nearly free. That is an accepted design decision, not a hypothesis
   under test.
-- The **real** open question is Q3: **does the model consolidate invented names in
-  context?** See `docs/architecture-sweep.md` Block C and `docs/findings.md`.
-- **Do not propose a fixed-R loop again without reading the finding below.** Looped depth at
-  this scale does not survive training as inference-time computation. The mechanism is known
-  and reproduced four times; more of the same is not an experiment.
+- **Q3 ("does the model consolidate invented names in context?") is answered** in
+  `docs/findings.md` §5c: at stage-1 resolution (~37 B/chunk) the 2-stage H-Net keeps novel proper
+  nouns in **1 chunk from the first mention** (1.3% internal split rate) rather than
+  consolidating them gradually across mentions. Note that in 1-stage (`--n-stages 1`, v12) at
+  stage-0 resolution (~4.57 B/chunk), 9-byte tokens operate at subword granularity
+  (`word_stage0=1.0`, `name_stage0=0.946–1.000`).
+- **Do not propose a fixed-R loop again without reading the findings below.** Fixed-R looped
+  depth inside a 2-stage H-Net bypass gets compiled away at inference, whereas removing the
+  bypass in `versions/flat-pointer/` or removing Stage 1 in `versions/v12-1stage-loop/`
+  fundamentally changes what is load-bearing.
 
 Target for the first model: **~80–150M params, looped depth, dynamic encoding, emergent
 entity awareness, byte-level.** Build the training harness first; keep the architecture
@@ -119,7 +125,7 @@ different settings, with two instruments that agree:
 
 | setting | loop ablation | what happened |
 | --- | --- | --- |
-| v1, 156.6M, prose | −4.12 nats at step 1,000 → **0.000** by step 5,000 | held-out bpb fell 2.37 → 1.41 while the loop went idle |
+| v1, 156.6M, prose | *(invalid: −4.12 nats exceeded 5.5452 uniform floor)* → **0.000** by step 5,000 | held-out bpb fell 2.37 → 1.41 while the loop went idle (`versions/archive/v1-two-stage-pass-through/`) |
 | v2, 58M, empty latent state | −0.34 → −0.68, a third of v1's | **twice** the gradient share: used more, needed less |
 | recurrence task, exact answers | R=4 trained to 0.346 nats, R=1 to 1.214 | but R=4 predicted *identically* with 1 or 4 passes |
 | curriculum stage 1, verified maths | n1:0.458→n4:0.453 at step 227 | dead flat by step 499, at bpb 0.42 |
@@ -136,11 +142,10 @@ Two things *did* delay the collapse, and both are dead ends:
   0.344-nat gap against the deep version's 0.002, seventy times larger. It still flattened,
   by step 749. **Do not cite this as "delaying the collapse" as if it were a fix**: it moved
   the floor and not the outcome, and v11 closed the question directly (below).
-- **Adaptive computation time** (`--inner-act`). Each position halts itself in
-  `[inner_act_min, inner_loops]` and a ponder cost charges for the passes used. This is the
-  current attempt. The ponder weight is a knife edge: 0.01 spends all 11 passes for every
-  position, 0.20 spends 1. Both are degenerate — a mean with no spread is a fixed R wearing
-  adaptive clothes, which is why `act` logs std and p10/p90 and not just the mean.
+- **Adaptive computation time** (`--inner-act`, `versions/archive/v5-act/` — closed dead end).
+  Each position halted itself in `[inner_act_min, inner_loops]` against a ponder cost. The
+  ponder weight was a knife edge (0.01 spent 11 passes everywhere, 0.20 spent 1) — both
+  degenerate (`std = 0`), and price conditioning was inert to four decimal places.
 
 **A sixth finding, and the one that constrains any adaptive-depth design: giving the model
 the option to skip the loop lets it skip the loop.** With a free stop counter at 156.6M the
@@ -246,14 +251,14 @@ that did not contain the question. Fix the bottleneck before the loop. Until the
 measurement is confounded by a reading failure one stage upstream.
 
 **Byte-reconstruction on the chunk state was tried and does not work** — four variants in
-`versions/v7-recon/`, the clean one with the router held healthy by a 1.0 anchor: recon at the
+`versions/archive/v7-recon/`, the clean one with the router held healthy by a 1.0 anchor: recon at the
 digit floor, seed R² 0.000 at step 1000. Forward reconstruction is causally impossible (the
 chunk state is the hidden at a boundary and the encoder is causal). Backward reconstruction
 collapses the router unless anchored, and anchored, the target is too demanding for an
 auxiliary loss to impose against an LM loss that has no reason to want it. Do not propose it
-again. The untested alternative is architectural: a byte lookback, a learned summary of the W
-bytes before each boundary given to the loop alongside the chunk state, so the loop reads what
-the chunk *says* as well as what it *means*.
+again. The architectural alternative — **a byte lookback** (`versions/archive/v7-lookback/`, closed
+partial) — moved seed R² only slightly from −0.004 to **+0.014** at `n=2,000`, far too weak to
+make a bypassed 2-stage loop compute.
 
 **The one loop experiment still worth running was run, and it worked** (`versions/flat-pointer/`,
 findings §20). Strip the token escape hatch: a model with no chunkers and no residual bypass, so
@@ -280,14 +285,37 @@ first reading of that result:
   diagonal is 0.19 / 0.40 / 0.39 and the R=1 floor is mostly an *echo of the neighbouring token*
   (59–95% of predictions), not a chance level.
 
-**v11 closed the extra-passes question directly** (`versions/v11-extra-passes/`, findings §22).
+**v11 closed the extra-passes question in 2-stage `v10-a` directly** (`versions/archive/v11-extra-passes/`, findings §22).
 Extending a load-bearing inner stage from R=1 to R=3, with the new gates zero-initialised so they
 are an exact no-op: the gates opened to **1.2%** of pass 1's magnitude and stopped, and two extra
 passes bought nothing. The run-to-run noise bar was measured with a second control seed
 (**0.0020 bpb mean, 0.0046 max**); the treatment differs from the control by 0.0024 / 0.0082 — a
 measured tie. The 64 KB pass curve reads `n2−n1 = +0.00004 ± 0.00003` nats. So: **a load-bearing
-loop does not become more useful by being given more passes at 50M params on prose.** That is a
-different claim from "loops cannot be load-bearing", which flat-pointer falsifies.
+loop does not become more useful by being given more passes at 50M params on prose when stage 1
+remains in front of it.** That is a different claim from "loops cannot be load-bearing", which
+flat-pointer falsifies.
+
+**v12 (2026-12-02) proved a 1-stage local codec clears T9 Item 3 cleanly (`versions/v12-1stage-loop/`,
+findings §23).** Removing stage 1 (`--n-stages 1`, `v10-a`'s `2+2` `window=16` attn stage 0) puts
+a shallow global-attention `InnerLoopedNet` directly on the critical path:
+- **T9 Item 3 cleared at 21–22M params** (400 MB FineWeb, 5k steps): `gate_zero` reads
+  `−1.731` (`2A`: `L=2, R=1`), `−1.766` (`2B`: `L=2, R∈1..6`), and `−1.158` nats (`2C`: `L=12, R=1`);
+  `resample` reads `−0.2646` / `−0.0976` / `−0.2426` nats (`18.8–29.0%` gradient share), all under the
+  `5.5452` uniform floor, and all three beat 50M `v10-a` (`1.6376–1.7045` vs `1.7509` bpb).
+- **Stage-0 router MUST remain untied (`router_tie_outer=False`):** a tied router (`cos(u_t, u_{t-1}) < 0`)
+  is symmetric and double-fires around single-byte delimiters (`|z|o|ra|>`, `s|aba|:t|ali|`),
+  burning chunk budget (`ent_split = 0.430`).
+- **Do not enable `--inner-proj --inner-state-norm` on prose (`2B-norm`):** post-update `RMSNorm`
+  collapsed into a `cos_prev = 0.99990` fixed-point attractor, degraded bpb (`1.7511`), cut
+  `resample` to `−0.0165`, and made extra passes hurt (`n6 − n1 = +0.00096 ± 0.00028` nats).
+- **Why `L=2, R∈1..6` (`2B`) still lost to `2A`/`2C` on 5k prose:** `random_passes=1,6` created a
+  12:1 Pass-1 norm spike (`|step| = 14.67` vs `1.26` in pass 2) and penalized `R=1` batches
+  (`1.7045` vs `1.6376` / `1.6384` trainer bpb), leaving `n6 − n1 = −0.00138 ± 0.00035` nats
+  (`3.9σ`, monotonic through `n5`, ~0.002 bpb). Meanwhile `L=2, R=1` and `L=12, R=1` tied on 5k prose.
+- **Cold-start synthetic pointer chasing (`experiments/train/chunked_pointer.py`):** stalled at the
+  12-entity uniform guess floor (`ans_ce = 0.437`, `resample = +0.0001`) because Stage 0's
+  `residual_proj` (`s0_res = 1.874`) captured the local floor first. Test retrieval via
+  prose-pretrained fine-tuning next (`docs/todo/README.md`).
 
 
 ---
@@ -379,14 +407,13 @@ Do not "helpfully" add these:
 
 - **Tokeniser / packing code.** Byte-level substrate; there is no vocab to train. Packing
   depends on decisions not yet made.
-- **A base-model training run at 250–400M.** The spec in `docs/base-model.md` is
-  provisional and the first model is 80–150M.
-- ~~**FineWeb-Edu download.**~~ **Downloaded 2026-11-26** (43.7 GiB, 9.67M docs, for the
-  v5 from-scratch scale-up — see `v5-from-scratch-plan.md`). The "not needed below 750M"
-  note above still holds for *token-budget* purposes; this pull was for the
-  architecture-vs-adoption experiment at matched 500M. **The pull is unfiltered and not
-  typography-normalised** — it is not the `--min-int-score 4` pull the docs describe. Read
-  `docs/v5-audit.md` P6 and `docs/corpus-status.md` before training on it.
+- **A base-model training run at 250–400M.** The spec in `docs/archive/specs/base-model.md` is
+  provisional and the first target scale remains small while resolving prose loop gains.
+- **FineWeb-Edu corpus caveat.** `data/processed/fineweb_edu.jsonl` was **downloaded
+  2026-11-26** (43.7 GiB, 9.67M docs — `docs/corpus-status.md`). While Gutenberg alone suffices
+  for <750M token-budget arithmetic (above), FineWeb-Edu is used for broader prose training
+  and caches (`fineweb_400mb.*`); **the pull is unfiltered and not typography-normalised**
+  (see `docs/archive/audits/v5-audit.md` P6 and `docs/corpus-status.md`).
 - **Novel texts.** No synthetic stand-ins, no downloading copyrighted works. The pipeline
   exists; the user supplies the files.
 
@@ -617,8 +644,8 @@ This has already cost two false diagnoses:
 
 ```
 # the correct shape of a 10-minute experiment
-uv run python experiments/train/train_hnet2.py --steps 700 --block-size 512 \
-    --batch-size 4 --grad-accum 2 --max-corpus-bytes 400000000 \
+uv run python experiments/train/train_v5.py --n-stages 1 --steps 700 --block-size 512 \
+    --batch-size 4 --grad-accum 2 --fineweb-bytes 400000000 --gutenberg-bytes 0 \
     --eval-every 200 --log-every 25 --out /tmp/ab-<name>
 ```
 
@@ -653,7 +680,7 @@ the sample count alongside it, or do not report it.
 - **Every number in a planning document names the file it came from; every verdict names the
   instrument and its sample size.** Four adversarial audits of one plan found it misquoting its
   own project in six places and resting a "closed" verdict on an instrument the same document
-  declared invalid. Details in `docs/audit-summary.md`.
+  declared invalid. Details in `docs/archive/audits/audit-summary.md`.
 - **Every seed is written down in `docs/seeds.md`.** Training seed, eval-buffer seed (fixed
   `999_999`, identical for every run so held-out numbers are comparable), gate seed (fixed
   `1234`), and the held-out prompt split (`GATE_SPLIT_SEED = 778899`, a frozen random 20% of
@@ -673,6 +700,15 @@ the sample count alongside it, or do not report it.
 - **Archive probe outputs.** For most of this project the measurements existed only in markdown
   and commit messages, so an auditor could not reproduce them. Write probe output to
   `runs/<name>/probe_*.json`, not just into a report.
+
+## Repository layout (reorganized 2026-12-02)
+
+- `docs/` — active reference docs (`findings.md`, `provenance.md`, `seeds.md`, `corpus-status.md`).
+- `docs/todo/` — prioritized open experiments (`todo/README.md`) and deferred tracks (`eval.md`, `rpg-npc-sft.md`, `vision-plan.md`).
+- `docs/archive/` — superseded goals, audits, Revision 4 snapshot, historical specs, diagrams, and old JSONs.
+- `versions/` — active milestone versions (`v12-1stage-loop/`, `flat-pointer/`) and `versions/archive/` (`v1`–`v11`).
+- `experiments/train/` — active model, training, verification, and probe harness (keep sibling imports together here); retired scripts/launchers live in `experiments/archive/`.
+- `tools/` — corpus ingestion/cleaning (`collect/`), RPG SFT generator (`sft/`), diagrammer (`viz/`).
 
 ## Process checks: `pgrep -f` matches itself
 

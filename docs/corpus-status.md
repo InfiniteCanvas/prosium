@@ -1,16 +1,15 @@
 # Corpus status
 
-Last updated: 2026-11-27 (v5 audit corrections to the FineWeb rows — see §"FineWeb-Edu:
-downloaded, with caveats").
-Plan: [data-collection.md](data-collection.md). Numbers here are measured, not estimated;
+Last updated: 2026-12-02 (environment notes reconciled with `pyproject.toml` / `uv.lock`; FineWeb-Edu pull status aligned).
+Plan (archived): [archive/specs/data-collection.md](archive/specs/data-collection.md). Numbers here are measured, not estimated;
 anything I could not measure is labelled as such.
 
 ## What exists on disk
 
 Storage: `data/raw` and `data/processed` are symlinks into
-`/media/chaana/Data/prosium/data/` (external USB4 drive, ntfs3, ~770 MB/s).
+`/media/chaana/Data/prosium/data/` (external USB4 drive, ntfs3, ~770 MB/s; `experiments/train/data_v5.py` also falls back to `/media/chaana/Data1/prosium/data/processed` for reads if udisks2 renames the mountpoint).
 Run `tools/collect/check_mount.sh` before any job that writes there — see
-[data-collection.md §0](data-collection.md).
+[archive/specs/data-collection.md §0](archive/specs/data-collection.md).
 
 | Corpus | File | Documents | Size | Stage |
 | --- | --- | --- | --- | --- |
@@ -140,36 +139,28 @@ Enforced structurally: output goes to `processed/sft/`, and every record carries
 1. **Novels (§3).** The pipeline, templates and holdout design are ready; the texts are
    your call. Drop files in `data/private/novels/in/`, run `ingest_novels.py --dry-run`,
    then for real. Nothing in this repo invents a book.
-2. **FineWeb-Edu download.** ~1–2 h at the measured 10.5 MB/s. Not started because it is
-   a decision (how many tokens) before it is a job.
-3. **`preferences.jsonl` (§5).** The format is specified in the plan; it stays empty until
+2. **`preferences.jsonl` (§5).** The format is specified in the plan; it stays empty until
    you start judging output, which is the only honest way to fill it.
-4. **Tokenisation / packing.** Deliberately not done: the model is byte-level (README), so
-   corpus → token stream depends on a decision the architecture sweep has not made yet.
+3. **Tokenisation / packing.** Deliberately not done: the model is byte-level (`README.md`).
 
 ## Commands
 
-    ./tools/collect/check_mount.sh                     # always first; refuses if drive is unplugged
-    python tools/collect/stream_parquet.py --help      # any HF parquet repo, streamed + filtered
-    python tools/collect/clean_gutenberg.py            # Gutenberg boilerplate out
-    python tools/collect/normalise.py --in X --out Y   # one typography table for every corpus
-    python tools/collect/fetch_dialogue.py             # dialogue sets -> sft/
-    python tools/collect/ingest_novels.py --dry-run    # novels -> private/novels/out + meta.jsonl
-    python tools/collect/make_split.py --in X --out Y  # whole-work heldout, written as a manifest
+    ./tools/collect/check_mount.sh                              # always first; refuses if drive is unplugged
+    uv run python tools/collect/stream_parquet.py --help        # any HF parquet repo, streamed + filtered
+    uv run python tools/collect/clean_gutenberg.py              # Gutenberg boilerplate out
+    uv run python tools/collect/normalise.py --in X --out Y     # one typography table for every corpus
+    uv run python tools/collect/fetch_dialogue.py               # dialogue sets -> sft/
+    uv run python tools/collect/ingest_novels.py --dry-run      # novels -> private/novels/out + meta.jsonl
+    uv run python tools/collect/make_split.py --in X --out Y    # whole-work heldout, written as a manifest
 
-(`check_mount.sh` and the scripts expect `python` to have `pyarrow`; this session used a
-venv at `/tmp/prosium-venv`. Pin it properly before a long run — see note below.)
+(All scripts run via `uv` using the pinned `[collect]` extra in `pyproject.toml` + `uv.lock`.)
 
-## Known gaps in this session's setup
+## Operational caveats
 
-- **No pinned environment.** `pyarrow`/`transformers` were installed ad hoc. `findings.md`
-  §1 pins torch wheels precisely because an unpinned install silently picks a slower
-  build; the same discipline should apply here before any job runs unattended.
-- **The drive is a single USB device.** It is the only copy of 15 GB of Gutenberg. If it
-  fails, the corpus is reproducible (rerun two commands, ~25 min) but only while the
-  dataset stays on the Hub.
+- **The drive is a single USB device.** It is the only copy of 15 GB of Gutenberg and ~44 GiB of FineWeb-Edu. If it
+  fails, the corpora are reproducible from HuggingFace while the datasets stay on the Hub.
 - **`normalise.py` is single-threaded** and takes ~15 min for 15 GB. Fine now; it will be
-  the bottleneck when the novels and FineWeb slices are added to it.
+  the bottleneck when novels and FineWeb slices are added to it.
 ## Agent skills installed (2026-11-25)
 
 Global, via `npx skills add nvidia/skills --global` — source `NVIDIA/skills`, pinned at

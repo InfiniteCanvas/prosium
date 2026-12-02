@@ -1,5 +1,7 @@
 # H-NeNeNet — architecture and training regime, for an outside reviewer
 
+> **HISTORICAL SNAPSHOT (Revision 4, 2026-12-01, pre-v12):** Archived external-review brief preserved verbatim. Do not use `.venv/bin/python` (use `uv run python`) or treat v9 / 2-stage H-Net as current — see `docs/findings.md` §23 and `versions/v12-1stage-loop/`.
+
 Written 2026-12-01 by the agent working on this repo. Its purpose is to let someone who has
 never seen the project audit it: everything needed to judge the design is here, the claims
 carry their sample sizes, and §9 is a list of the ways we might be fooling ourselves.

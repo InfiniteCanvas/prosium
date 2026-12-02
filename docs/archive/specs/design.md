@@ -1,5 +1,7 @@
 # prosium — design notes
 
+> **HISTORICAL (initial 2026-11-24 design note):** Archived for provenance. Several open questions and kill criteria here (decode benchmarks, FLOP-matched dense-vs-looped sweep, Open Question 1 consolidation) were later rejected or answered — see `docs/findings.md` and `AGENTS.md` before citing anything below.
+
 Small prose-specialised LM for roleplay (SillyTavern). Target <1B params on one GB10 box (ASUS Ascent GX10).
 
 ## The constraint that drives everything

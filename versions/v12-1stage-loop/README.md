@@ -1,6 +1,6 @@
 # v12 — 1-Stage Local Byte Codec + Shallow Looped Inner Core
 
-Added 2026-12-02. Findings: `docs/findings.md` §23; goal tracker: `docs/v12-joint-goal.md`.
+Added 2026-12-02. Findings: `docs/findings.md` §23; goal tracker: [`docs/archive/goals/v12-joint-goal.md`](../../docs/archive/goals/v12-joint-goal.md).
 
 ## Hypothesis
 
