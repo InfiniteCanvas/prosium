@@ -2456,3 +2456,38 @@ assumed one.** No claim in this section should be quoted as a difference smaller
 deliberately unchanged from v11-r1 so the two runs share resume dynamics. That is a known
 asymmetry with a fresh run — both arms carry it, so it cancels in the comparison and does not
 cancel in the absolute bpb.
+
+
+---
+
+## 23. v12: 1-stage local codec clears T9 Item 3 at 22M params, while prose pass gains remain small
+
+Added 2026-12-02 (`versions/v12-1stage-loop/`). Tests whether removing stage 1 (`--n-stages 1`) — so the looped inner net sits directly behind `v10-a`'s `2+2` `window=16` stage-0 local byte codec — connects the working dynamic encoder with the working `flat-pointer` loop mechanism.
+
+### Step 1 — Synthetic chunked pointer chasing (cold-start negative)
+
+Four runs of `experiments/train/chunked_pointer.py` (`~31` min total) isolated three facts:
+
+- **Pad-diluted router anchor (`runs/step1-chunked-pointer`, 1.27M, 25k steps):** Computing ratio/rate loss over trailing `\n` pad bytes made `keep0 = 0.185` on padded tensors correspond to `0.308` on real document bytes (`ent_split = 0.604`, `acc = 0.002`).
+- **Tied Stage-0 router symmetry defect (`runs/step1b-chunked-pointer-12ent`, 1.27M, 30k steps):** Fixing the unpadded `doc_mask` aligned train/eval `keep0` (`0.179` / `0.172`) and made the inner net load-bearing (`resample` `+0.549` nats), **but** a tied router (`cos(u_t, u_{t-1}) < 0`) double-fires around single-byte delimiters (`|z|o|ra|>`, `s|aba|:t|ali|`, `ent_split = 0.430`), scrambling rules across chunks (`acc = 0.19` flat across `R=1..6`). Stage 0 must remain untied (`router_tie_outer = False`).
+- **Cold-start saddle point (`runs/step1c-oracle-delims`, 1.28M, 20k steps; `runs/step1d-oracle-k2`, 3.36M, 15k steps):** Even with oracle delimiter boundaries (`ent_split = 0.000`, `colon_hit = 1.000`), `d_outer = d_inner = 256`, `prompt_weight = 0.0`, `lr_mults = 1.0,1.0,1.0`, and `max_k = 2`, Stage 0's active `residual_proj` (`s0_res = 1.874`) settles onto the 12-entity uniform guess floor (`ans_ce = 0.437`, `acc = 0.13` flat `R=1..4`) and ignores the loop (`gate_zero = +0.0000`, `resample = +0.0001`).
+
+### Step 2 — 400 MB FineWeb prose (5,000 steps, seed 1337, 64 KB fixed buffer)
+
+All runs use `n_stages=1`, `d_outer=160`, untied stage-0 router (`2+2` `window=16` attn, `chunk_rate_weight=0.5` on stage 0, `keep0 ~ 0.22–0.23`), `inner_pattern=A`, `pre=0, post=0`, `gate_init=1.0`:
+
+| arm | run | params | `d_inner` / `L` / `R` | trainer bpb @4999 | 64 KB `full_bpb` | `abl` (nats) | `gate_zero` (nats) | `resample` (nats) | `n6 − n1` (nats) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| **2A** | `runs/step2-1s-L2-R1` | 21.96M | 960 / 2 / 1 | **1.6376** | 1.6885 | `−0.4406 ± 0.0082` | `−1.7312 ± 0.0143` | **`−0.2646 ± 0.0152`** | — |
+| **2B** | `runs/step2-1s-L2-R6` | 21.96M | 960 / 2 / 1..6 | 1.7045 | 1.7482 | `−0.3587 ± 0.0045` | **`−1.7661 ± 0.0106`** | **`−0.0976 ± 0.0072`** | `−0.00138 ± 0.00035` |
+| **2C** | `runs/step2-1s-L12-R1` | 20.78M | 384 / 12 / 1 | 1.6384 | **1.6818** | `−0.4325 ± 0.0062` | `−1.1583 ± 0.0119` | **`−0.2426 ± 0.0116`** | — |
+| **2B-norm** | `runs/step2b-1s-L2-R6-norm` | 22.27M | 960 / 2 / 1..6 (`proj+state_norm`) | 1.7511 | 1.7995 | `−0.5508 ± 0.0056` | `−0.3985 ± 0.0072` | `−0.0165 ± 0.0026` | `+0.00096 ± 0.00028` |
+
+*(No ablation loss exceeds the `5.5452` uniform floor.)*
+
+### What this settles
+
+1. **T9 Item 3 is cleared decisively.** Removing stage 1's 9 GDN layers puts the inner net directly on the critical path: `resample` jumps from `−0.0211` (`v11-r1`) / `−0.0158` (`v10-a`) to **`−0.0976`** (`2B`) and **`−0.2646` / `−0.2426` nats** (`2A` / `2C`), with `gate_zero` at **`−1.766` / `−1.731` / `−1.158` nats** and `18.8–29.0%` gradient share. All three 21–22M baseline models beat 50M `v10-a` (`1.7509` bpb) on FineWeb.
+2. **Training with `R ∈ 1..6` (`PadTo`, `L=2`) creates a 12:1 pass-1 norm spike and does not yet beat `R=1` at 5k steps.** In `step2-1s-L2-R6` (`pass_norms.json`), pass 1 explodes from `init_rms = 0.400` to `|step| = 14.67` (`|m| = 14.68`), leaving passes 2..6 with `|step| = 1.05..1.26` (`cos_prev = 0.9966..0.9981`). While `n6 − n1 = −0.00138 ± 0.00035` nats is statistically real (`3.9σ`, monotonic through `n5`), it is ~0.002 bpb, and `step2-1s-L2-R1` (`1.6376`) + `step2-1s-L12-R1` (`1.6384`) beat `step2-1s-L2-R6` (`1.7045`) because `R ∈ 1..6` trains pass 1 under `1/sqrt(32)` init scaling while forcing it to handle `R=1` batches.
+3. **Post-update `RMSNorm` (`--inner-proj --inner-state-norm`) creates a fixed-point attractor.** In `step2b-1s-L2-R6-norm`, pass 1 emits `|step| = 14.79` into unit `RMSNorm` and passes 2..6 emit `|step| ≈ 14.0` parallel to it (`cos_prev = 0.99990`, `rel_move = 0.0139`), degrading FineWeb bpb to `1.7511`, dropping `resample` to `−0.0165`, and flipping the pass curve to `+0.00096 ± 0.00028` nats.
+4. **Entity chunking in 1-stage:** At stage-0 resolution (`~4.57` B/chunk), `probes_v5.name_split` reports `word_stage0 = 1.0` and `name_stage0 = 0.946–1.000` (subword granularity); coarse single-chunk names (`1.3%` split in §5c) were a property of stage 1 (`~37` B/chunk).

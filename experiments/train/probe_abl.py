@@ -155,7 +155,7 @@ def main() -> int:
     model = HNetV5ByteLM(build_cfg(ck)).to(dev)
     model.load_state_dict(ck["model"], strict=False)
     model.eval()
-    inner = model.stage0.child.child
+    inner = model.inner
     n_gates = int(inner.gate.shape[0])
 
     n_win_total = min(int(args.bytes), len(ev)) // args.block

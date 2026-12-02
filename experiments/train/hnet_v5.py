@@ -59,6 +59,8 @@ from hnet2 import FFN, _heads, chunk, chunk_start_positions
 
 @dataclass
 class HNetV5Config:
+    # number of dynamic-chunking stages (1 = stage0 -> inner; 2 = stage0 -> stage1 -> inner)
+    n_stages: int = 2
     # widths: v5's scaled 2-stage H-Net (plan §1)
     d_outer: int = 512
     d_middle: int = 768
@@ -241,6 +243,9 @@ class HNetV5Config:
     inner_orthogonal_write: bool = False
     # Normalise the increment to unit RMS so the loop cannot express itself through scale.
     inner_write_norm: bool = False
+    # v12b: channel projections on inner entry/exit + parameter-free state RMSNorm per pass.
+    inner_proj: bool = False
+    inner_state_norm: bool = False
     middle_residual_rank: int = 0
     middle_residual_off: bool = False
     inner_pre_blocks: int = 0
@@ -482,7 +487,18 @@ class InnerLoopedNet(nn.Module):
         self.d = cfg.d_inner
         self.kv_sharing = cfg.loop_kv_sharing
         self.local_window = cfg.loop_local_window
-        self.pad = PadTo(d_parent, self.d)
+        self.use_proj = bool(getattr(cfg, "inner_proj", False))
+        self.state_norm = bool(getattr(cfg, "inner_state_norm", False))
+        if self.use_proj:
+            self.pad = None
+            self.proj_in = nn.Linear(d_parent, self.d, bias=False)
+            self.in_norm = nn.RMSNorm(self.d)
+            self.proj_out = nn.Linear(self.d, d_parent, bias=False)
+        else:
+            self.pad = PadTo(d_parent, self.d)
+            self.proj_in = None
+            self.in_norm = None
+            self.proj_out = None
         pattern = cfg.inner_pattern or "A"
         kinds = inner_block_kinds(pattern, cfg.mixer_kind, cfg.inner_layers)
         self.is_attn = [k == "attn" for k in kinds]
@@ -589,16 +605,22 @@ class InnerLoopedNet(nn.Module):
         else:
             self.out_center = None
 
+    def _exit_proj(self, state):
+        out_vec = self.out_norm(state)
+        if self.use_proj:
+            return self.proj_out(out_vec)
+        return out_vec[..., : self.d_parent]
+
     def forward(self, z):
         # the input: framing blocks run on it either way. In v1 the loop's state started
         # here; in v2 the state starts empty and this is only ever read.
-        x = self.pad(z)
+        x = self.in_norm(self.proj_in(z)) if self.use_proj else self.pad(z)
         for blk in self.pre_blocks:
             x = blk(x)
         if self.latent_init == "zero":
             m = torch.zeros_like(x)
         else:
-            m = x
+            m = F.rms_norm(x.float(), (self.d,)).to(x.dtype) if self.state_norm else x
         x_read = self.input_proj(x) if self.input_proj is not None else None
         # GLM-style loop KV sharing only applies to the full-attention blocks; linear
         # mixers have no K/V to share (they keep a constant recurrent state in the decoder).
@@ -733,6 +755,8 @@ class InnerLoopedNet(nn.Module):
                     (remaining > 1e-3).to(m.dtype)
             else:
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
+                if self.state_norm:
+                    m = F.rms_norm(m.float(), (self.d,)).to(m.dtype)
         if self.out_center is not None:
             if self.training:
                 with torch.no_grad():
@@ -774,7 +798,7 @@ class InnerLoopedNet(nn.Module):
                     "frac_at_min": float((passes_s <= self.act_min + 1e-3).float().mean()),
                     "frac_at_max": float((passes_s >= n_passes - 1e-3).float().mean()),
                 }
-            return self.out_norm(acc_s)[..., : self.d_parent]
+            return self._exit_proj(acc_s)
         if self.act:
             # differentiable: the trainer adds ponder_weight * this to the loss, so using an
             # extra pass costs something and is only worth it where it buys accuracy
@@ -793,8 +817,8 @@ class InnerLoopedNet(nn.Module):
                     "frac_at_min": float((flat <= self.act_min + 1e-3).float().mean()),
                     "frac_at_max": float((flat >= n_passes - 1e-3).float().mean()),
                 }
-            return self.out_norm(acc)[..., : self.d_parent]
-        return self.out_norm(m)[..., : self.d_parent]
+            return self._exit_proj(acc)
+        return self._exit_proj(m)
 
 
 class Stage(nn.Module):
@@ -901,23 +925,34 @@ class HNetV5ByteLM(nn.Module):
 
     def __init__(self, cfg: HNetV5Config):
         super().__init__()
+        assert cfg.n_stages in (1, 2), f"n_stages must be 1 or 2, got {cfg.n_stages}"
+        if cfg.n_stages == 1:
+            assert not cfg.chunk_recon, "chunk_recon requires n_stages=2"
+            assert cfg.inner_lookback == 0, "inner_lookback requires n_stages=2"
         self.cfg = cfg
-        inner = InnerLoopedNet(cfg, d_parent=cfg.d_middle)
-        stage1 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
-                       n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
-                       window=cfg.window_stage1, center=cfg.center_stage1,
-                       router_tie=cfg.router_tie_middle, stage_is_middle=True)
-        # v10: stage 0 can be demoted to a local codec (review §4C.1) - attention-only, a
-        # short window, fewer layers - so its reach is shorter than the distance to whatever
-        # the chunked path has to supply.
         s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
         s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
         s0_win = cfg.stage0_window if cfg.stage0_window > 0 else cfg.window
         s0_pat = cfg.stage0_pattern or cfg.mixer_pattern
-        stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
-                       n_enc=s0_enc, n_dec=s0_dec, child=stage1,
-                       window=s0_win, center=False,
-                       router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
+        if cfg.n_stages == 1:
+            inner = InnerLoopedNet(cfg, d_parent=cfg.d_outer)
+            stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
+                           n_enc=s0_enc, n_dec=s0_dec, child=inner,
+                           window=s0_win, center=False,
+                           router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
+        else:
+            inner = InnerLoopedNet(cfg, d_parent=cfg.d_middle)
+            stage1 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
+                           n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
+                           window=cfg.window_stage1, center=cfg.center_stage1,
+                           router_tie=cfg.router_tie_middle, stage_is_middle=True)
+            # v10: stage 0 can be demoted to a local codec (review §4C.1) - attention-only, a
+            # short window, fewer layers - so its reach is shorter than the distance to whatever
+            # the chunked path has to supply.
+            stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
+                           n_enc=s0_enc, n_dec=s0_dec, child=stage1,
+                           window=s0_win, center=False,
+                           router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
         self.tok_emb = nn.Embedding(256, cfg.d_outer)
         if cfg.chunk_recon:
             self.recon_head = nn.Linear(cfg.d_middle, 256)
@@ -948,6 +983,10 @@ class HNetV5ByteLM(nn.Module):
             inner.register_forward_pre_hook(self._lookback_hook)
         self._init_weights(cfg)
 
+    @property
+    def inner(self) -> InnerLoopedNet:
+        return self.stage0.child if self.cfg.n_stages == 1 else self.stage0.child.child
+
     # ---- init -----------------------------------------------------------------
     @staticmethod
     def _scale_out(block: RMSBlock, n_residuals: int):
@@ -974,7 +1013,8 @@ class HNetV5ByteLM(nn.Module):
 
         # 1b. residual_proj must stay zero-initialised (reference `_no_reinit`), and the
         #     router q/k get identity below. Undo the generic std-0.02 init for both.
-        for st in (self.stage0, self.stage0.child):
+        stages = (self.stage0,) if cfg.n_stages == 1 else (self.stage0, self.stage0.child)
+        for st in stages:
             if st.residual_proj is not None:
                 nn.init.zeros_(st.residual_proj.weight)
             if st.residual_up is not None:
@@ -990,18 +1030,21 @@ class HNetV5ByteLM(nn.Module):
         _s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
         _s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
         n0 = 2 * (_s0_enc + _s0_dec)
-        n1 = n0 + 2 * (cfg.middle_layers + cfg.decoder_layers)
-        n2 = n1 + 2 * cfg.inner_layers * max(1, cfg.inner_loops)
-        stage1 = self.stage0.child
-        inner = stage1.child
+        inner = self.inner
         for blk in self.stage0.enc:
             self._scale_out(blk, n0)
         for blk in self.stage0.dec:
             self._scale_out(blk, n0)
-        for blk in stage1.enc:
-            self._scale_out(blk, n1)
-        for blk in stage1.dec:
-            self._scale_out(blk, n1)
+        if cfg.n_stages == 1:
+            n2 = n0 + 2 * cfg.inner_layers * max(1, cfg.inner_loops)
+        else:
+            n1 = n0 + 2 * (cfg.middle_layers + cfg.decoder_layers)
+            n2 = n1 + 2 * cfg.inner_layers * max(1, cfg.inner_loops)
+            stage1 = self.stage0.child
+            for blk in stage1.enc:
+                self._scale_out(blk, n1)
+            for blk in stage1.dec:
+                self._scale_out(blk, n1)
         for blk in inner.blocks:
             self._scale_out(blk, n2)
         # The pre/post framing blocks were missing this (external review, 2026-12-01). They sit
@@ -1013,7 +1056,7 @@ class HNetV5ByteLM(nn.Module):
             self._scale_out(blk, n2)
 
         # 3. routers: identity q/k, zero offset (reference RoutingModule; hnet2 overwrote it)
-        for st in (self.stage0, stage1):
+        for st in stages:
             with torch.no_grad():
                 if getattr(st.router, "tie", False):
                     st.router.proj.weight.copy_(torch.eye(st.d))
@@ -1037,7 +1080,10 @@ class HNetV5ByteLM(nn.Module):
             loss = self._chunk_recon_loss(idx, x, loss)
         if self.cfg.next_chunk_head and self.training:
             loss = self._next_chunk_loss(idx, loss)
-        self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
+        if self.cfg.n_stages == 1:
+            self.router_ios = [self.stage0._last_ios]
+        else:
+            self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
         return logits, loss
 
     def _lookback_hook(self, module, args):
@@ -1181,8 +1227,8 @@ class HNetV5ByteLM(nn.Module):
         """
         rms = lambda t: round(t.float().pow(2).mean().sqrt().item(), 5)  # noqa: E731
         out = {"_matches_trained_forward": not (
-            self.stage0.child.child.pre_blocks or self.stage0.child.child.post_blocks
-            or self.stage0.child.child.orthogonal_write or self.stage0.child.child.write_norm)}
+            self.inner.pre_blocks or self.inner.post_blocks
+            or self.inner.orthogonal_write or self.inner.write_norm)}
         x = self.tok_emb(idx)
         out["emb"] = rms(x)
         s0 = self.stage0
@@ -1197,6 +1243,35 @@ class HNetV5ByteLM(nn.Module):
         z, idx0, _ = chunk_fast(h, b0)
         out["s0_chunk"] = rms(z)
 
+        if self.cfg.n_stages == 1:
+            inner = self.inner
+            m = inner.in_norm(inner.proj_in(z)) if inner.use_proj else inner.pad(z)
+            if inner.state_norm:
+                m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
+            out["inner_in"] = rms(m)
+            m_in = m
+            for r in range(inner.gate.shape[0]):
+                h_in = inner.loop_norm(m) + inner.loop_pos[r]
+                o = h_in
+                for blk in inner.blocks:
+                    o = blk(o)
+                m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
+                if inner.state_norm:
+                    m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
+            out["inner_out"] = rms(inner.out_norm(m))
+            mi = m_in.float()
+            mf = m.float()
+            mi = mi / mi.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+            mf = mf / mf.norm(dim=-1, keepdim=True).clamp_min(1e-6)
+            out["inner_cos"] = float((mi * mf).sum(-1).mean())
+            out["inner_delta_rel"] = float(
+                (m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6))
+            d0 = dechunk(inner._exit_proj(m), idx0, p0, b0)
+            r0 = s0.residual_of(h)
+            y0 = s0.dec_norm(self._run_dec(s0, d0 if r0 is None else d0 + r0))[..., : s0.d_parent]
+            out["s0_out"] = rms(y0)
+            return out
+
         s1 = s0.child
         h1 = s1.pad(z)
         for blk in s1.enc:
@@ -1210,7 +1285,9 @@ class HNetV5ByteLM(nn.Module):
         out["s1_chunk"] = rms(z1)
 
         inner = s1.child
-        m = inner.pad(z1)
+        m = inner.in_norm(inner.proj_in(z1)) if inner.use_proj else inner.pad(z1)
+        if inner.state_norm:
+            m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
         out["inner_in"] = rms(m)
         m_in = m
         for r in range(inner.gate.shape[0]):
@@ -1219,6 +1296,8 @@ class HNetV5ByteLM(nn.Module):
             for blk in inner.blocks:
                 o = blk(o)
             m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
+            if inner.state_norm:
+                m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
         out["inner_out"] = rms(inner.out_norm(m))
         # Does the loop change anything at all? The gated delta is scaled by the gate
         # (measured at 0.02 on the 4 KB run, so ~2% of the block output), so this cosine
@@ -1231,7 +1310,7 @@ class HNetV5ByteLM(nn.Module):
         out["inner_cos"] = float((mi * mf).sum(-1).mean())
         out["inner_delta_rel"] = float(
             (m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6))
-        di = dechunk(inner.out_norm(m)[..., : inner.d_parent], idx1, p1, b1)
+        di = dechunk(inner._exit_proj(m), idx1, p1, b1)
         r1 = s1.residual_of(h1)
         y1 = s1.dec_norm(self._run_dec(s1, di if r1 is None else di + r1))[..., : s1.d_parent]
         out["s1_out"] = rms(y1)
@@ -1266,6 +1345,8 @@ class HNetV5ByteLM(nn.Module):
         finally:
             self.train(was_training)
         b0 = self.stage0._last_ios[1]
+        if self.cfg.n_stages == 1:
+            return b0, torch.zeros_like(b0)
         idx0 = self.stage0._last_idx
         b1 = self.stage0.child._last_ios[1]
         b1_bytes = torch.zeros_like(b0)
@@ -1290,6 +1371,8 @@ class HNetV5ByteLM(nn.Module):
         if not name.startswith("stage0"):
             return 2
         depth = name.count(".child.")
+        if self.cfg.n_stages == 1:
+            return 2 if depth >= 1 else 0
         return min(depth, 2)
 
     def lr_multiplier_for(self, name: str) -> float:
@@ -1339,6 +1422,24 @@ class HNetV5ByteLM(nn.Module):
         with _amp_ctx():
             p0, b0 = self.stage0.router(h)
             z, _, _ = chunk(h, b0)
+            if self.cfg.n_stages == 1:
+                p0f = p0.float().flatten()
+                if was_training:
+                    self.train()
+                return {
+                    "stage0_cos_mean": float(c0.mean()),
+                    "stage0_cos_std": float(c0.std()),
+                    "stage1_tokens": int(z.shape[1]),
+                    "p0_mean": float(p0f.mean()),
+                    "p0_std": float(p0f.std()),
+                    "p0_frac_thr": float(((p0f > 0.45) & (p0f < 0.55)).float().mean()),
+                    "stage1_cos_mean": float("nan"),
+                    "stage1_cos_std": float("nan"),
+                    "stage1_sv_ratio": float("nan"),
+                    "p1_mean": float("nan"),
+                    "p1_std": float("nan"),
+                    "p1_frac_thr": float("nan"),
+                }
             s1 = self.stage0.child
             h1 = s1.pad(z)
             for blk in s1.enc:
@@ -1373,7 +1474,7 @@ class HNetV5ByteLM(nn.Module):
     # ---- loop instrument ------------------------------------------------------
     @torch.no_grad()
     def loop_instrument(self) -> dict:
-        inner = self.stage0.child.child
+        inner = self.inner
         gates = inner.gate.float()
         means = gates.abs().mean(-1).tolist()
         # correlation between pass 0 and pass r across dimensions
@@ -1475,6 +1576,73 @@ def _self_test():
     m = HNetV5ByteLM(HNetV5Config.small())
     assert 90e6 < m.n_params() < 100e6, f"small preset {m.n_params()/1e6:.1f}M not <100M"
     print(f"HNetV5 small preset: {m.n_params()/1e6:.1f}M params")
+
+    # 1-stage config: stage0 -> inner (no stage1)
+    for tie_outer in (False, True):
+        cfg1 = HNetV5Config(
+            n_stages=1, d_outer=64, d_inner=128,
+            stage0_encoder_layers=2, stage0_decoder_layers=2,
+            stage0_pattern="A", stage0_window=16, router_tie_outer=tie_outer,
+            inner_layers=2, inner_pattern="A", inner_loops=3, inner_gate_init=1.0,
+            block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57,
+        )
+        m1 = HNetV5ByteLM(cfg1).eval()
+        logits1, loss1 = m1(idx, idx)
+        assert logits1.shape == (2, 64, 256), logits1.shape
+        assert abs(loss1.item() - math.log(256)) < 1e-4, f"1-stage init loss {loss1.item()}"
+        assert len(m1.router_ios) == 1
+        if tie_outer:
+            assert torch.allclose(m1.stage0.router.proj.weight, torch.eye(64))
+        else:
+            assert torch.allclose(m1.stage0.router.q.weight, torch.eye(64))
+            assert torch.allclose(m1.stage0.router.k.weight, torch.eye(64))
+        b1_full, b1_s1 = m1.chunk_boundaries(idx)
+        b1_pref, _ = m1.chunk_boundaries(idx[:, :48])
+        assert torch.equal(b1_full[:, :48], b1_pref), "1-stage stage-0 boundary looks ahead"
+        assert torch.all(b1_s1 == 0)
+        sc1 = m1.scale_trace(idx[:1])
+        for k in ("emb", "s0_enc", "s0_chunk", "inner_in", "inner_out", "s0_out"):
+            assert k in sc1 and sc1[k] > 1e-3, (k, sc1.get(k))
+        rp1 = m1.representation_stats(idx[:1])
+        assert not math.isnan(rp1["p0_std"]) and math.isnan(rp1["p1_std"])
+        li1 = m1.loop_instrument()
+        assert len(li1["gate_means"]) == 3
+        assert m1.param_stage("tok_emb.weight") == 0
+        assert m1.param_stage("stage0.enc.0.attn.qkv.weight") == 0
+        assert m1.param_stage("stage0.child.blocks.0.attn.qkv.weight") == 2
+        assert m1.param_stage("head.weight") == 2
+        sd1 = {k: v.clone() for k, v in m1.state_dict().items()}
+        m1_rt = HNetV5ByteLM(cfg1)
+        m1_rt.load_state_dict(sd1)
+        for k, v in m1.state_dict().items():
+            assert torch.equal(v, m1_rt.state_dict()[k]), k
+
+    # 1-stage with inner_proj + inner_state_norm + idempotence check for pass curve
+    cfg1p = HNetV5Config(
+        n_stages=1, d_outer=64, d_inner=128,
+        stage0_encoder_layers=2, stage0_decoder_layers=2,
+        stage0_pattern="A", stage0_window=16, router_tie_outer=False,
+        inner_layers=2, inner_pattern="A", inner_loops=6, inner_gate_init=1.0,
+        inner_proj=True, inner_state_norm=True,
+        block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57,
+    )
+    m1p = HNetV5ByteLM(cfg1p).eval()
+    lg1p, ls1p = m1p(idx, idx)
+    assert lg1p.shape == (2, 64, 256)
+    assert abs(ls1p.item() - math.log(256)) < 1e-4, f"1-stage proj init loss {ls1p.item()}"
+    sc1p = m1p.scale_trace(idx[:1])
+    assert abs(sc1p["inner_in"] - 1.0) < 1e-2, sc1p["inner_in"]
+    with torch.no_grad():
+        saved_g = m1p.inner.gate.detach().clone()
+        m1p.inner.gate[2:].zero_()
+        lg_full, _ = m1p(idx)
+        m1p.inner._passes_override = 2
+        lg_two, _ = m1p(idx)
+        m1p.inner._passes_override = None
+        m1p.inner.gate.copy_(saved_g)
+        diff_idem = (lg_full - lg_two).abs().max().item()
+        assert diff_idem < 1e-5, f"state_norm pass-curve idempotence failed: {diff_idem}"
+    print("HNetV5 1-stage self-test PASS")
     print("HNetV5 self-test PASS")
 
 

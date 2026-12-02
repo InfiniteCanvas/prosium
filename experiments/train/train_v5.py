@@ -52,7 +52,8 @@ def lr_at(step: int, total: int, warmup: int, decay_frac: float) -> float:
 
 def build_config(args) -> HNetV5Config:
     if args.arch == "tiny":
-        cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128,
+        cfg = HNetV5Config(n_stages=args.n_stages,
+                           d_outer=64, d_middle=96, d_inner=128,
                            outer_layers=2, middle_layers=2,
                            decoder_layers=2, inner_loops=args.inner_loops,
                            window=32, window_stage1=16, block_size=args.block_size,
@@ -92,10 +93,12 @@ def build_config(args) -> HNetV5Config:
                            inner_latent_init=args.inner_latent_init,
                            inner_input_each_pass=args.inner_input_each_pass,
                            inner_write_norm=args.inner_write_norm,
+                           inner_proj=args.inner_proj,
+                           inner_state_norm=args.inner_state_norm,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
-        cfg = replace(cfg, inner_loops=args.inner_loops,
+        cfg = replace(cfg, n_stages=args.n_stages, inner_loops=args.inner_loops,
                       block_size=args.block_size,
                       window_stage1=args.window_stage1,
                       layer_scale_init=args.layer_scale_init,
@@ -136,6 +139,8 @@ def build_config(args) -> HNetV5Config:
                       inner_latent_init=args.inner_latent_init,
                       inner_input_each_pass=args.inner_input_each_pass,
                       inner_write_norm=args.inner_write_norm,
+                      inner_proj=args.inner_proj,
+                      inner_state_norm=args.inner_state_norm,
                       stage0_pattern=args.stage0_pattern,
                       stage0_window=args.stage0_window,
                       stage0_encoder_layers=args.stage0_encoder_layers,
@@ -174,7 +179,7 @@ def inner_pass_curve(model, x) -> dict:
     Returns {"n1": loss, ..., "nR": loss}. Flat means extra passes buy nothing.
     """
     batches = list(x) if isinstance(x, (list, tuple)) else [x]
-    inner = model.stage0.child.child
+    inner = model.inner
     was_training = model.training
     model.eval()
     saved = inner.gate.detach().clone()
@@ -210,7 +215,7 @@ def inner_grad_share(model, x):
 
     Returns (inner_norm, stage0_norm, share_percent) or (nan, nan, nan) on failure.
     """
-    inner = model.stage0.child.child
+    inner = model.inner
     was_training = model.training
     try:
         model.train()
@@ -280,7 +285,7 @@ def inner_gate_zero_delta(model, x) -> float:
 
     Negative means the loop helps.
     """
-    inner = model.stage0.child.child
+    inner = model.inner
     was_training = model.training
     model.eval()
 
@@ -318,7 +323,7 @@ def inner_compute_delta(model, x) -> float:
     scalar gain (its output was 193x its input and parallel to it, cos 0.9956, which the
     closing RMSNorm cancels). Negative means the loop computes something useful.
     """
-    inner = model.stage0.child.child
+    inner = model.inner
     was_training = model.training
     model.eval()
 
@@ -351,7 +356,7 @@ def inner_ablation_delta(model, x) -> float:
     stack was costing 0.0021 nats. Cartesia's 1.75B reference measures -0.141 on the same
     construction, i.e. its second stage is worth 0.141 nats.
     """
-    inner = model.stage0.child.child
+    inner = model.inner
     orig = inner.out_norm
     was_training = model.training
     model.eval()
@@ -400,7 +405,8 @@ def ratio_loss(model, cfg: HNetV5Config, weight: float, chunk_rate_weight: float
     total = 0.0
     keeps = []
     anchors = []
-    targets = (cfg.stage0_downsample_factor, cfg.stage1_downsample_factor)
+    targets = (cfg.stage0_downsample_factor,) if cfg.n_stages == 1 else (
+        cfg.stage0_downsample_factor, cfg.stage1_downsample_factor)
     for i, ((p, b), n) in enumerate(zip(model.router_ios, targets)):
         total = total + weight * load_balancing_loss(p, b, n)
         anchor = 0.0
@@ -482,6 +488,8 @@ def main():
     ap.add_argument("--lr-mults", default="3.0,1.7,0.9")
     ap.add_argument("--warmup-frac", type=float, default=0.05)
     ap.add_argument("--decay-frac", type=float, default=0.20)
+    ap.add_argument("--n-stages", type=int, default=2, choices=[1, 2],
+                    help="dynamic-chunking stages (1 = stage0 -> inner; 2 = stage0 -> stage1 -> inner)")
     ap.add_argument("--inner-loops", type=int, default=4)
     ap.add_argument("--window-stage1", type=int, default=32)
     ap.add_argument("--mixer-kind", choices=["attn", "gdn", "gla"], default="attn",
@@ -621,6 +629,10 @@ def main():
                          "193x and parallel, which RMSNorm cancels)")
     ap.add_argument("--inner-write-norm", action="store_true",
                     help="normalise the loop's increment to unit RMS")
+    ap.add_argument("--inner-proj", action="store_true",
+                    help="replace PadTo/[:d_parent] in InnerLoopedNet with Linear+RMSNorm in and Linear out")
+    ap.add_argument("--inner-state-norm", action="store_true",
+                    help="apply parameter-free RMSNorm to m after each loop residual update")
     ap.add_argument("--middle-residual-rank", type=int, default=0,
                     help="bottleneck the middle stage's residual projection to this rank "
                          "(0 = full rank). The residual is what lets the inner net stay "
@@ -864,7 +876,7 @@ def main():
             ramp = max(int(steps * args.act_ramp_frac), 1)
             frac = min(1.0, step / ramp)
             lo = cfg.inner_loops - (cfg.inner_loops - args.act_min_final) * frac
-            model.stage0.child.child.act_min_now = int(round(lo))
+            model.inner.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
         acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = acc_recon = acc_lm = 0.0
         keeps = [[], []]
@@ -873,12 +885,12 @@ def main():
             if _rand_passes is not None:
                 # v11: draw the pass count per micro-batch, so the pass curve is measured in
                 # distribution. Reset to None so eval/diagnostics still use every gate.
-                model.stage0.child.child._passes_override = pass_rng.randint(*_rand_passes)
+                model.inner._passes_override = pass_rng.randint(*_rand_passes)
             with torch.autocast("cuda" if use_amp else "cpu",
                                 dtype=torch.bfloat16 if use_amp else torch.float32,
                                 enabled=use_amp):
                 logits, loss = model(x, y)
-            model.stage0.child.child._passes_override = None
+            model.inner._passes_override = None
             al, keepl, anchors = ratio_loss(model, cfg, ratio_w,
                                             chunk_rate_weight=args.chunk_rate_weight,
                                             chunk_rate_stages=chunk_rate_stages)
@@ -889,14 +901,14 @@ def main():
                 with torch.no_grad():
                     acc_t = (logits.argmax(-1) == y).float().mean(dim=1, keepdim=True)
                     tgt = (acc_t >= args.corr_tau).float().unsqueeze(-1)
-                _incs = getattr(model.stage0.child.child, "last_incs", None)
+                _incs = getattr(model.inner, "last_incs", None)
                 if _incs:
                     cl = sum(torch.nn.functional.binary_cross_entropy(
                         p.float().clamp(1e-6, 1 - 1e-6),
                         tgt.expand_as(p)) for p in _incs) / len(_incs)
                     acc_conv += float(cl) / args.grad_accum
                     total = total + args.conv_weight * cl
-            _conv = getattr(model.stage0.child.child, "last_conv", None)
+            _conv = getattr(model.inner, "last_conv", None)
             if args.inner_stop_convergence and _conv is not None:
                 # supervised: the halt signal predicts whether the state has converged, which
                 # is computable at deployment from the loop alone - unlike the loss
@@ -913,11 +925,11 @@ def main():
                 # loss is 0.3 nats, 0.02*11 = 0.22 for the extra passes dwarfs the 0.06 nats
                 # they buy. Expressing the price as a fraction of the current loss keeps the
                 # trade dimensionless and constant across training.
-                ponder = model.stage0.child.child.last_ponder
+                ponder = model.inner.last_ponder
                 if args.inner_act_cond:
                     # charge at the price the halting head was actually conditioned on, so
                     # the policy and the cost it was trained against agree
-                    price = float(getattr(model.stage0.child.child, "last_price",
+                    price = float(getattr(model.inner, "last_price",
                                           args.act_ponder_lambda))
                 elif args.act_ponder_lambda > 0:
                     price = args.act_ponder_lambda * float(loss.detach()) / cfg.inner_loops
@@ -941,7 +953,9 @@ def main():
             dt = max(time.time() - last, 1e-9)
             last = time.time()
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
-            n1 = float(model.stage0.child._last_ios[1].float().sum(1).mean())
+            n1 = (float(model.stage0._last_ios[1].float().sum(1).mean())
+                  if cfg.n_stages == 1
+                  else float(model.stage0.child._last_ios[1].float().sum(1).mean()))
             # `acc` accumulates the model's LM cross-entropy only: the ratio, anchor, ponder
             # and recon terms all go to their own accumulators. So acc/ln2 IS the LM bpb and
             # always matches the console print. It previously read `acc_lm`, which is only
@@ -1023,7 +1037,7 @@ def main():
                 if args.inner_act or args.inner_stop_scalar:
                     with torch.no_grad():
                         model(xb)      # one forward to fill last_act
-                    rec["act"] = dict(model.stage0.child.child.last_act)
+                    rec["act"] = dict(model.inner.last_act)
                 gi, go, gshare = inner_grad_share(model, xb)
                 rec["inner_grad_share_pct"] = gshare
                 rec["inner_grad_norm"] = gi
