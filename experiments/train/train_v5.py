@@ -37,6 +37,7 @@ from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
 from probes_v5 import name_split, recall_probe       # noqa: E402
 from incremental_v5 import generate_bytes, exactness_test  # noqa: E402
+from sample_panel import sample_full_forward         # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -857,10 +858,23 @@ def main():
     warmup = int(steps * args.warmup_frac)    # review 4: 0 means no warmup (true constant LR)
     ratio_w = cfg.ratio_loss_weight
     use_amp = device == "cuda"
-    if not getattr(model, "supports_incremental", True) and args.samples_every:
-        print("samples disabled: hybrid linear mixers have no cached decoder yet",
+    use_incremental = (
+        getattr(model, "supports_incremental", True)
+        and cfg.n_stages == 2
+        and not cfg.inner_write_norm
+        and not cfg.inner_proj
+        and not cfg.inner_input_mix
+        and not cfg.inner_input_each_pass
+        and not cfg.inner_orthogonal_write
+        and cfg.inner_pre_blocks == 0
+        and cfg.inner_post_blocks == 0
+        and not cfg.inner_act
+        and not cfg.inner_stop_scalar
+        and not cfg.inner_state_norm
+    )
+    if not use_incremental and args.samples_every:
+        print("samples: using full-forward decoder (1-stage / write_norm / hybrid mixer compatible)",
               flush=True)
-        args.samples_every = 0
     model.train()
     t0 = last = time.time()
     acc = acc_aux = acc_gnorm = acc_anchor = acc_lm = 0.0
@@ -1052,11 +1066,16 @@ def main():
                 if args.entity_every > 0 and (step + 1) % args.entity_every == 0:
                     rec["entity"] = name_split(model, corpus.probe_docs, device)
             samples = None
-            if args.samples_every and (step + 1) % args.samples_every == 0:
+            if args.samples_every and ((step + 1) % args.samples_every == 0 or (step + 1) == steps):
                 model.eval()
                 samples = []
                 for i, pr in enumerate([p.encode() for p in args.sample_prompts.split("|")]):
-                    g = generate_bytes(model, pr, 120, temperature=0.8, top_k=0, seed=i)
+                    if use_incremental:
+                        g = generate_bytes(model, pr, 120, temperature=0.8, top_k=0, seed=i)
+                    else:
+                        g = sample_full_forward(
+                            model, pr, 120, temperature=0.8, top_p=0.92, seed=i, device=device
+                        )
                     samples.append({"prompt": pr.decode("utf-8", "replace"),
                                     "text": g.decode("utf-8", "replace")})
                 rec["samples"] = samples
@@ -1090,6 +1109,9 @@ def main():
                   f"passes=" + ",".join(
                       f"{k}:{v:.3f}" for k, v in rec.get("inner_pass_curve", {}).items()),
                 flush=True)
+            if samples:
+                for smp in samples:
+                    print(f"    SAMPLE {smp['prompt']!r} -> {smp['text']!r}", flush=True)
             # ---- failure alarms, not metrics -------------------------------------
             # A flat router probability means the hard boundary decision is noise: the
             # keep rate becomes a coin flip on a ~0.003 bias. It also means the stage-1

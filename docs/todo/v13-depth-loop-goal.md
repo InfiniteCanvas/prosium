@@ -1,7 +1,7 @@
 # v13 Goal — Depth-Starved Prose Yardstick & Clean Looped Refinement
 
 **Created:** 2026-12-03 (Updated 2026-12-04)  
-**Status:** Active — Step 2 + 2b DONE (Both Gates PASSED, confound-free); ready for Step 3
+**Status:** DONE — Step 2 + 2b PASSED; Step 3 Downstream Baselines, Diagnostics & Frozen `v14` Harnesses Complete
 
 ---
 
@@ -86,7 +86,22 @@ Tested `L=1, R=1 + --inner-write-norm` under the exact same 15,000-step Step 2 c
 
 ---
 
-## Step 3 — Warm-Start Retrieval & Game-Shaped NPC Eval (Ready)
+## Step 3 — Warm-Start Retrieval, Zero-Training Diagnostics & Game-Shaped NPC Eval (DONE)
 
-1. **Warm-start retrieval:** Fine-tune the winning prose-pretrained `n_stages=1` checkpoint on `experiments/train/chunked_pointer.py` to test multi-hop chunked pointer chasing without hitting Stage 0's cold-start `residual_proj` saddle.
-2. **Structured world-state → NPC bark eval:** Build a lightweight evaluation harness over [../../tools/sft/gen_rpg_sft.py](../../tools/sft/gen_rpg_sft.py) testing multi-fact state conditioning (`role`, `voice`, world-state keys → 1–2 line in-character NPC bark).
+Artifacts under `runs/v13-step3/`:
+
+1. **WP1 Zero-Training Diagnostics (`experiments/train/probe_v13_diag.py`, `runs/v13-step3/wp1/`):**
+   - **Arm D 64 KB FineWeb pass curve (`R=1..6`, `n=32` windows, `arm_d_pass_curve.json`):** `1.69413 → 1.50452 → 1.23072 → 1.14296 → 1.11664 → 1.10820` nats (`2.4441 → 1.5988` bpb). Passes 5 and 6 remain statistically significant (`−0.02632 ± 0.00116`, `z=−22.7`; `−0.00844 ± 0.00087`, `z=−9.7`), though **94.1%** of the `R1→R6` reduction (`−0.55118 / −0.58594` nats) occurs by Pass 4 (caveat: fixed-`R=6` truncation mixes lost compute with readout distribution shift).
+   - **1-stage novel entity handling (`entity_handling.json`):** Stage 0 operates at subword granularity (`word_stage0 / name_stage0 = 0.681 / 0.846` for `A-wn`, `0.901 / 1.000` for `D`, `1.000 / 1.000` for `B`, `n=91`). `recall500` margins are near zero (`+0.0035` / `+0.0058` / `+0.0044`), invented mention-1..5 curves are flat (`2.867→2.887`, `2.596→2.530`, `2.659→2.749`), and continuation re-emission is `0/18` across all three arms.
+2. **WP2 Warm-Start Retrieval (`experiments/train/chunked_pointer.py`, `fixed12`, 8k steps, `n=1000` eval):**
+   - Under `prompt_weight=1.0, lr=3e-4, lr_mults=1,1,1` (`cp-A-wn`, `cp-D`, `cp-B`), warm-starting kept the inner path load-bearing (`gate_zero d_ce = −0.443 / −1.414 / −2.189`, `resample d_ce = −1.266 / −0.167 / −0.905`) and `A-wn`/`D` kept clean entity chunking (`ent_split = 0.097 / 0.184`, `colon_hit = 0.981 / 0.781` vs `B`'s `0.957 / 0.293`), **but all three arms stalled at the `0.430` nats/byte `fixed12` guess+`start`-echo saddle** (`acc = 0.190 / 0.188 / 0.191`, `k=1..4 ≈ 0.07–0.08 / 0.22 / 0.17 / 0.29`, `s0_res = 0.975 / 0.892 / 0.840`).
+   - A follow-up `D` diagnostic with `prompt_weight=0.0, max_k=1, lr=5e-4, lr_mults=0.3,1.0,2.0` (`cp-D-diag-pw0-k1`, 4k steps, `n=500`) collapsed to constant `'kela'` prediction (`acc = 0.082`, `ans_ce = 0.442`, `resample d_ce = +0.0001`). Warm-starting alone does not break Stage 0's `s0_res` shortcut on synthetic tables.
+3. **WP3 RPG NPC Bark Eval Harness & Matched SFT (`build_rpg_split.py`, `sft_rpg.py`, `eval_rpg_barks.py`, `render_rpg_html.py`):**
+   - Built frozen strictly disjoint split (`runs/v13-step3/rpg_data/`: `9,000` train / `540` eval, `SPLIT_SEED=778899`, `0` text/prompt/entity/tuple leakage).
+   - **Zero-shot (`base_*.json`):** `bark_bpb = 2.2202` (`A-wn`) / `2.1788` (`D`) / `2.1617` (`B`) — `D` closes **70.8%** of the zero-shot gap (`fact_bpb`: `2.6174 → 2.5554 → 2.5073`, 56.3%).
+   - **Matched SFT (`ckpt_best.pt`, `2,250` max steps, `lr=1.5e-4`, `n=540`):**
+     - `A-wn` (`best@500`): `bark_bpb = 1.1964`, `gz = −0.8714`, `rs = −1.2935`, `gshare = 33.8%`, sampled strict pass = **`36.3%`** (greedy `37.4%`), slot `34.3%`, paraphrase `8.1%`, accent `16.7%`, `d2 = 0.241`, `rep_3 = 0.150`.
+     - **`D` (`best@750`):** `bark_bpb = 1.1151` (**45.3%** of `A-wn→B` bpb gap), **`gz = −2.4944`, `rs = −1.4551`, `gshare = 44.7%`**, sampled strict pass = **`44.8%`** (greedy **`46.5%`** — **beating 11M Arm B**), slot **`46.3%`** (`50.0%` greedy), paraphrase **`18.0%`** (`18.7%` greedy), accent **`35.6%`**, `d2 = 0.288`, `rep_3 = 0.054`.
+     - `B` (`best@500`): `bark_bpb = 1.0169`, `gz = −2.2491`, `rs = −1.5984`, `gshare = 37.9%`, sampled strict pass = `43.3%` (greedy `45.4%`), slot `37.0%`, paraphrase `16.2%`, accent `27.8%`, `d2 = 0.280`, `rep_3 = 0.193`.
+     - All three arms scored `0/128` (`0.0%`) on 3-field unseen `rumor`/`gossip` paraphrase barks, and pure SFT without pretraining replay forgot FineWeb prose (`1.637→2.645` / `1.599→3.044` / `1.570→2.451` bpb).
+   - Standalone HTML viewers: `runs/v13-step3/rpg_eval/rpg_bark_samples.html` (20-prompt RPG panel) and `runs/v13-step3/samples/v13_prose_samples.html` (12-prompt prose/register panel via `sample_panel.py`, wired into `train_v5.py`).

@@ -1,6 +1,6 @@
 # Evaluation
 
-> **Status (2026-12-02): deferred.** This prose-evaluation harness is not yet built. Note that §4 (Block C entity consolidation) has since been tested and answered in [`../findings.md`](../findings.md) §5c (in 2-stage H-Net, invented names stay 1 chunk from mention 1 rather than consolidating over mentions; `v12` 1-stage runs at subword granularity).
+> **Status (2026-12-04): §1 frozen sample panel & RPG NPC eval harness built; §3–6 prose-scale suite deferred.** `experiments/train/sample_panel.py` (with `experiments/train/prompts/prose_panel.json`) implements §1's frozen multi-register panel with standalone HTML side-by-side output (`--out-html`) and is wired into `train_v5.py` (`--samples-every`). `experiments/train/eval_rpg_barks.py` + `render_rpg_html.py` implement the RPG NPC bark loss, ablation, grounding, diversity, and HTML panel harness (`runs/v13-step3/rpg_eval/`). Note that §4 (Block C entity consolidation) was answered in [`../findings.md`](../findings.md) §5c (in 2-stage H-Net, invented names stay 1 chunk from mention 1; `v12`/`v13` 1-stage runs at subword granularity).
 
 Written before training, on purpose. Every pretraining metric in this project (bpb, loss)
 is **indifferent to whether prose is interesting**. A model can improve bpb by becoming

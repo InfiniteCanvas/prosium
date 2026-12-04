@@ -1,0 +1,66 @@
+{
+  "panel_name": "prosium_prose_panel_v1",
+  "description": "Frozen 12-prompt panel spanning narrative, dialogue, invented-entity, and FineWeb-register prompts for side-by-side checkpoint inspection.",
+  "prompts": [
+    {
+      "id": "dialogue_1",
+      "register": "dialogue",
+      "prompt": "\"You shouldn't have come back here,\" she said, setting the lantern down on the wet stone. \"They're still watching the gate.\"\n\""
+    },
+    {
+      "id": "dialogue_2",
+      "register": "dialogue",
+      "prompt": "The smith didn't look up from the anvil. \"If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.\" He spat into the bucket. \""
+    },
+    {
+      "id": "fantasy_entity_1",
+      "register": "fantasy_entity",
+      "prompt": "Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without"
+    },
+    {
+      "id": "fantasy_entity_2",
+      "register": "fantasy_entity",
+      "prompt": "Mirielle opened the ledger to the last page, where Kaelorrow's mark had been scratched out in red ink. \"Mirielle,\" the clerk whispered, \""
+    },
+    {
+      "id": "description_1",
+      "register": "description",
+      "prompt": "By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds"
+    },
+    {
+      "id": "description_2",
+      "register": "description",
+      "prompt": "Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with"
+    },
+    {
+      "id": "action_1",
+      "register": "action",
+      "prompt": "The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and"
+    },
+    {
+      "id": "interior_1",
+      "register": "interior",
+      "prompt": "For three days she had told herself the silence meant nothing—only that the courier had taken the lower road around the flooded ford. Yet"
+    },
+    {
+      "id": "multichar_1",
+      "register": "multichar",
+      "prompt": "Corin leaned against the doorframe while Berta counted the coins on the table. \"That's short by four,\" Berta said flatly. Corin shrugged. \"Ask"
+    },
+    {
+      "id": "fineweb_tech_1",
+      "register": "fineweb_tech",
+      "prompt": "When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache"
+    },
+    {
+      "id": "fineweb_hist_1",
+      "register": "fineweb_hist",
+      "prompt": "During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and"
+    },
+    {
+      "id": "fineweb_sci_1",
+      "register": "fineweb_sci",
+      "prompt": "Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are"
+    }
+  ]
+}

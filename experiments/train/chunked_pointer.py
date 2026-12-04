@@ -28,6 +28,7 @@ import random
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
@@ -39,6 +40,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments/train"))
 from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
+from probe_cot_pair import build_cfg  # noqa: E402
+from probe_pass_norms import measure_pass_norms  # noqa: E402
 
 CONSONANTS = "bcdfghjklmnprstvz"
 VOWELS = "aeiou"
@@ -165,18 +168,19 @@ def _git_commit():
 @torch.no_grad()
 def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
              block: int, max_k: int, max_passes: int, n: int, seed: int,
-             batch_eval: int = 64, print_samples: bool = False):
+             batch_eval: int = 64, print_samples: bool = False,
+             eval_passes: list[int] | None = None, abl_n: int = 512):
     model.eval()
     rng = random.Random(seed)
     docs = [make_doc(rng, entities, max_k) for _ in range(n)]
     use_amp = device.type == "cuda"
-    amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if use_amp \
-        else __import__("contextlib").nullcontext()
+    amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if use_amp else nullcontext()
+    passes_to_eval = eval_passes or list(range(1, max_passes + 1))
 
     results = {}
     sample_gens: dict[int, list[dict]] = {}
-    for R in range(1, max_passes + 1):
-        model.inner._passes_override = R
+    for R in passes_to_eval:
+        model.inner._passes_override = R if max_passes > 1 else None
         exact_all = []
         first_all = []
         ks_all = []
@@ -185,7 +189,6 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
         for i0 in range(0, n, batch_eval):
             chunk_docs = docs[i0 : i0 + batch_eval]
             B = len(chunk_docs)
-            # 1) answer CE on full doc
             xs = torch.full((B, block), 10, dtype=torch.long, device=device)
             amask = torch.zeros((B, block - 1), dtype=torch.bool, device=device)
             for j, (b, meta) in enumerate(chunk_docs):
@@ -201,12 +204,6 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
             loss_ans_sum += float(ce[amask].sum().item())
             n_ans_tok += int(amask.sum().item())
 
-            # 2) greedy autoregressive decode from prompt (all prompts padded to max_plen?
-            # No: prompts have variable length due to variable entity name lengths, so
-            # evaluate greedy decode per prompt-length bucket or sequentially per doc batch?
-            # Variable prompt lengths can be left-padded? No, causal attention + positional
-            # encoding is position-agnostic (RoPE) except router p_1=1! Even simpler: decode
-            # grouped by plen, or run batched padded on the right with each doc's own step index.)
             max_p = max(m["plen"] for _, m in chunk_docs)
             cur = torch.full((B, max_p + 10), 10, dtype=torch.long, device=device)
             pos = torch.tensor([m["plen"] for _, m in chunk_docs], dtype=torch.long, device=device)
@@ -238,7 +235,7 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
                 exact_all.append(int(pred == ans))
                 first_all.append(int(len(pred) > 0 and pred[0] == ans[0]))
                 ks_all.append(meta["k"])
-                if print_samples and R in (1, max_passes) and len(sample_gens.get(R, [])) < 5:
+                if print_samples and R in (passes_to_eval[0], passes_to_eval[-1]) and len(sample_gens.get(R, [])) < 5:
                     sample_gens.setdefault(R, []).append({
                         "k": meta["k"],
                         "start": meta["start"],
@@ -272,63 +269,82 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
         }
     model.inner._passes_override = None
 
-    # Boundary diagnostics at R=max_passes
-    model.inner._passes_override = max_passes
-    p0_means, p0_stds, keep0s = [], [], []
+    # Boundary diagnostics at native max_passes (and s0_res RMS on real forward)
+    model.inner._passes_override = max_passes if max_passes > 1 else None
+    p0_means, p0_stds, p0_thrs, keep0s = [], [], [], []
+    res_sq_sum, res_count = 0.0, 0
     ent_splits = 0
     ent_total = 0
     colon_hits = 0
     boundary_sample = None
-    for i0 in range(0, min(n, 256), batch_eval):
-        chunk_docs = docs[i0 : i0 + batch_eval]
-        B = len(chunk_docs)
-        xs = torch.full((B, block), 10, dtype=torch.long, device=device)
-        for j, (b, _) in enumerate(chunk_docs):
-            xs[j, : len(b)] = torch.tensor(list(b), dtype=torch.long, device=device)
-        with amp_ctx:
-            model(xs)
-        p0, b0 = model.stage0._last_ios
-        p0_f = p0.float()
-        b0_f = b0.float()
-        # only measure over real document bytes
-        for j, (b, meta) in enumerate(chunk_docs):
-            plen = meta["plen"]
-            pj = p0_f[j, :plen]
-            bj = b0_f[j, :plen]
-            if boundary_sample is None:
-                doc_s = b.decode("ascii", "replace")
-                b_doc = b0_f[j, : len(b)].tolist()
-                boundary_sample = "".join(
-                    ("|" + ch if b_doc[idx] > 0.5 else ch) for idx, ch in enumerate(doc_s)
-                )
-            p0_means.append(float(pj.mean().item()))
-            p0_stds.append(float(pj.std().item()))
-            keep0s.append(float(bj.mean().item()))
-            for s, e in meta["spans"]:
-                ent_total += 1
-                if bj[s + 1 : e].sum().item() > 0:
-                    ent_splits += 1
-            # delimiter ':' is at plen - 1; check boundary at plen - 1 or plen - 2
-            if bj[max(0, plen - 2) : plen].sum().item() > 0:
-                colon_hits += 1
+
+    def _capture_s0_res(_mod, _inp, out):
+        r0 = model.stage0.residual_of(out)
+        if r0 is not None:
+            _res_holder["val"] = r0.detach().float()
+
+    _res_holder: dict[str, torch.Tensor | None] = {"val": None}
+    res_hook = model.stage0.enc_norm.register_forward_hook(_capture_s0_res)
+    try:
+        for i0 in range(0, min(n, 256), batch_eval):
+            chunk_docs = docs[i0 : i0 + batch_eval]
+            B = len(chunk_docs)
+            xs = torch.full((B, block), 10, dtype=torch.long, device=device)
+            for j, (b, _) in enumerate(chunk_docs):
+                xs[j, : len(b)] = torch.tensor(list(b), dtype=torch.long, device=device)
+            _res_holder["val"] = None
+            with amp_ctx:
+                model(xs)
+            r0_val = _res_holder["val"]
+            p0, b0 = model.stage0._last_ios
+            p0_f = p0.float()
+            b0_f = b0.float()
+            for j, (b, meta) in enumerate(chunk_docs):
+                plen = meta["plen"]
+                pj = p0_f[j, :plen]
+                bj = b0_f[j, :plen]
+                if r0_val is not None:
+                    rj = r0_val[j, : len(b)]
+                    res_sq_sum += float(rj.pow(2).sum().item())
+                    res_count += int(rj.numel())
+                if boundary_sample is None:
+                    doc_s = b.decode("ascii", "replace")
+                    b_doc = b0_f[j, : len(b)].tolist()
+                    boundary_sample = "".join(
+                        ("|" + ch if b_doc[idx] > 0.5 else ch) for idx, ch in enumerate(doc_s)
+                    )
+                p0_means.append(float(pj.mean().item()))
+                p0_stds.append(float(pj.std().item()))
+                p0_thrs.append(float(((pj > 0.45) & (pj < 0.55)).float().mean().item()))
+                keep0s.append(float(bj.mean().item()))
+                for s, e in meta["spans"]:
+                    ent_total += 1
+                    if bj[s + 1 : e].sum().item() > 0:
+                        ent_splits += 1
+                if bj[max(0, plen - 2) : plen].sum().item() > 0:
+                    colon_hits += 1
+    finally:
+        res_hook.remove()
     model.inner._passes_override = None
 
     boundary_stats = {
         "keep0": round(float(np.mean(keep0s)), 4),
         "p0_mean": round(float(np.mean(p0_means)), 4),
         "p0_std": round(float(np.mean(p0_stds)), 4),
+        "p0_thr": round(float(np.mean(p0_thrs)), 4),
+        "s0_res_rms": round(math.sqrt(res_sq_sum / max(res_count, 1)), 5) if res_count > 0 else None,
         "entity_internal_split": round(ent_splits / max(ent_total, 1), 4),
         "colon_boundary_hit": round(colon_hits / max(min(n, 256), 1), 4),
         "boundary_sample": boundary_sample,
     }
 
-    # Ablations at R=max_passes: gate_zero and resample
+    # Ablations at native max_passes: gate_zero and resample
     ablations = {}
     if print_samples:
-        abl_n = min(n, 256)
-        abl_docs = docs[:abl_n]
-        base_r = max_passes
-        model.inner._passes_override = base_r
+        abl_n_eff = min(n, abl_n)
+        abl_docs = docs[:abl_n_eff]
+        model.inner._passes_override = max_passes if max_passes > 1 else None
+        abl_bs = max(2, batch_eval)
 
         def eval_subset(use_resample: bool = False):
             hook = None
@@ -340,8 +356,8 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
                 hook = model.inner.register_forward_hook(_rot)
             try:
                 cor_list, ce_sum, tok_sum = [], 0.0, 0
-                for i0 in range(0, abl_n, batch_eval):
-                    sub = abl_docs[i0 : i0 + batch_eval]
+                for i0 in range(0, abl_n_eff, abl_bs):
+                    sub = abl_docs[i0 : i0 + abl_bs]
                     B = len(sub)
                     xs = torch.full((B, block), 10, dtype=torch.long, device=device)
                     am = torch.zeros((B, block - 1), dtype=torch.bool, device=device)
@@ -384,9 +400,11 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
                             break
                     for j, (_, meta) in enumerate(sub):
                         cor_list.append(int(bytes(gen_b[j]).decode("ascii", "replace") == meta["ans"]))
+                ans_ce = round(ce_sum / max(tok_sum, 1), 4)
                 return {
                     "acc": round(float(np.mean(cor_list)), 4),
-                    "ans_ce": round(ce_sum / max(tok_sum, 1), 4),
+                    "ans_ce": ans_ce,
+                    "past_uniform_floor": bool(ans_ce > math.log(256)),
                 }
             finally:
                 if hook is not None:
@@ -399,8 +417,13 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
         model.inner.gate.copy_(saved_g)
         rs_sub = eval_subset(True)
         model.inner._passes_override = None
+        gz_sub["delta_ce"] = round(base_sub["ans_ce"] - gz_sub["ans_ce"], 4)
+        gz_sub["delta_acc"] = round(base_sub["acc"] - gz_sub["acc"], 4)
+        rs_sub["delta_ce"] = round(base_sub["ans_ce"] - rs_sub["ans_ce"], 4)
+        rs_sub["delta_acc"] = round(base_sub["acc"] - rs_sub["acc"], 4)
         ablations = {
-            "n": abl_n,
+            "n": abl_n_eff,
+            "uniform_byte_floor": round(math.log(256), 4),
             "baseline": base_sub,
             "gate_zero": gz_sub,
             "resample": rs_sub,
@@ -408,6 +431,46 @@ def evaluate(model: HNetV5ByteLM, device: torch.device, entities: list[str],
 
     model.train()
     return results, boundary_stats, ablations, sample_gens
+
+
+def measure_cp_gshare(
+    model: HNetV5ByteLM, entities: list[str], block: int, max_k: int,
+    eval_seed: int, prompt_weight: float, device: torch.device, batch_n: int = 32,
+) -> float:
+    """Measure inner vs stage-0 gradient share (%) on a held-out pointer batch."""
+    rng = random.Random(eval_seed + 99)
+    xs, amask, pmask, _dmask, _plens, _metas = make_batch(
+        rng, entities, batch_n, block, max_k, device
+    )
+    was_training = model.training
+    model.train()
+    model.zero_grad(set_to_none=True)
+    use_amp = device.type == "cuda"
+    amp_ctx = torch.autocast("cuda", dtype=torch.bfloat16) if use_amp else nullcontext()
+    with amp_ctx:
+        logits, _ = model(xs)
+    ce = F.cross_entropy(
+        logits[:, :-1].float().reshape(-1, 256),
+        xs[:, 1:].reshape(-1),
+        reduction="none",
+    ).view(batch_n, block - 1)
+    loss = ce[amask].mean()
+    if prompt_weight > 0.0:
+        loss = loss + prompt_weight * ce[pmask].mean()
+    loss.backward()
+
+    def norm_of(mod) -> float:
+        tot = 0.0
+        for p in mod.parameters():
+            if p.grad is not None:
+                tot += float(p.grad.detach().float().pow(2).sum().item())
+        return tot ** 0.5
+
+    gi = norm_of(model.inner)
+    go = norm_of(model.stage0)
+    model.zero_grad(set_to_none=True)
+    model.train(was_training)
+    return round(gi / max(gi + go, 1e-12) * 100.0, 2)
 
 
 def main() -> int:
@@ -419,11 +482,14 @@ def main() -> int:
     ap.add_argument("--d-inner", type=int, default=256)
     ap.add_argument("--inner-layers", type=int, default=1)
     ap.add_argument("--max-passes", type=int, default=6)
+    ap.add_argument("--pass-mode", choices=["random", "fixed"], default="random")
     ap.add_argument("--max-k", type=int, default=4)
     ap.add_argument("--entity-mode", choices=["fixed12", "disjoint2000"], default="fixed12")
     ap.add_argument("--prompt-weight", type=float, default=1.0)
     ap.add_argument("--router-tie-outer", action="store_true")
     ap.add_argument("--oracle-delims", action="store_true")
+    ap.add_argument("--init-from", default=None)
+    ap.add_argument("--downsample", type=float, default=0.0)
     ap.add_argument("--lr", type=float, default=5e-4)
     ap.add_argument("--lr-mults", default="1.0,1.0,1.0")
     ap.add_argument("--warmup-frac", type=float, default=0.05)
@@ -431,6 +497,8 @@ def main() -> int:
     ap.add_argument("--log-every", type=int, default=500)
     ap.add_argument("--eval-n", type=int, default=1000)
     ap.add_argument("--periodic-eval-n", type=int, default=400)
+    ap.add_argument("--abl-n", type=int, default=512)
+    ap.add_argument("--print-prompts", type=int, default=5)
     ap.add_argument("--eval-seed", type=int, default=1234)
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--device", default="cuda")
@@ -449,33 +517,51 @@ def main() -> int:
     data_rng = random.Random(args.seed)
     pass_rng = random.Random(args.seed + 100003)
 
-    downsample = 5.58 if args.entity_mode == "fixed12" else 5.5
-    cfg = HNetV5Config(
-        n_stages=1,
-        d_outer=args.d_outer,
-        d_middle=args.d_outer,
-        d_inner=args.d_inner,
-        stage0_encoder_layers=2,
-        stage0_decoder_layers=2,
-        stage0_pattern="A",
-        stage0_window=16,
-        router_tie_outer=args.router_tie_outer,
-        inner_layers=args.inner_layers,
-        inner_pattern="A",
-        inner_loops=args.max_passes,
-        inner_gate_init=1.0,
-        inner_pre_blocks=0,
-        inner_post_blocks=0,
-        inner_orthogonal_write=False,
-        inner_write_norm=False,
-        stage0_downsample_factor=downsample,
-        ratio_loss_weight=0.03,
-        block_size=args.block,
-        ffn_mult=2.5,
-        residual_fp32=True,
-        lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")),
-    )
-    model = HNetV5ByteLM(cfg).to(dev)
+    init_step = None
+    if args.init_from:
+        ck_init = torch.load(args.init_from, map_location="cpu", weights_only=False)
+        cfg = build_cfg(ck_init)
+        cfg.block_size = args.block
+        cfg.lr_multipliers = tuple(float(x) for x in args.lr_mults.split(","))
+        if args.downsample > 0:
+            cfg.stage0_downsample_factor = args.downsample
+        downsample = cfg.stage0_downsample_factor
+        args.max_passes = cfg.inner_loops
+        init_step = ck_init.get("step")
+        model = HNetV5ByteLM(cfg).to(dev)
+        model.load_state_dict(ck_init["model"], strict=True)
+        print(f"Warm-started strictly from {args.init_from} (step={init_step}, "
+              f"L={cfg.inner_layers}, R={cfg.inner_loops}, write_norm={cfg.inner_write_norm}, "
+              f"tie_outer={cfg.router_tie_outer})", flush=True)
+    else:
+        downsample = args.downsample if args.downsample > 0 else (5.58 if args.entity_mode == "fixed12" else 5.5)
+        cfg = HNetV5Config(
+            n_stages=1,
+            d_outer=args.d_outer,
+            d_middle=args.d_outer,
+            d_inner=args.d_inner,
+            stage0_encoder_layers=2,
+            stage0_decoder_layers=2,
+            stage0_pattern="A",
+            stage0_window=16,
+            router_tie_outer=args.router_tie_outer,
+            inner_layers=args.inner_layers,
+            inner_pattern="A",
+            inner_loops=args.max_passes,
+            inner_gate_init=1.0,
+            inner_pre_blocks=0,
+            inner_post_blocks=0,
+            inner_orthogonal_write=False,
+            inner_write_norm=False,
+            stage0_downsample_factor=downsample,
+            ratio_loss_weight=0.03,
+            block_size=args.block,
+            ffn_mult=2.5,
+            residual_fp32=True,
+            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")),
+        )
+        model = HNetV5ByteLM(cfg).to(dev)
+
     if args.oracle_delims:
         _oracle_tokens = {"idx": None}
 
@@ -497,6 +583,29 @@ def main() -> int:
         model.register_forward_pre_hook(_capture_tokens)
         model.stage0.router.register_forward_hook(_oracle_router_hook)
 
+    if args.print_prompts > 0:
+        print(f"\n--- RAW TRAIN PROMPTS (n={args.print_prompts}, seed={args.seed}) ---")
+        pr_tr = random.Random(args.seed)
+        for idx_p in range(args.print_prompts):
+            b, meta = make_doc(pr_tr, train_ents, args.max_k)
+            print(f"[train {idx_p}] k={meta['k']} ans={meta['ans']!r} len={len(b)}B\n{b.decode('ascii')!r}")
+        print(f"--- RAW EVAL PROMPTS (n={args.print_prompts}, seed={args.eval_seed}) ---")
+        pr_ev = random.Random(args.eval_seed)
+        for idx_p in range(args.print_prompts):
+            b, meta = make_doc(pr_ev, eval_ents, args.max_k)
+            print(f"[eval  {idx_p}] k={meta['k']} ans={meta['ans']!r} len={len(b)}B\n{b.decode('ascii')!r}")
+        print("", flush=True)
+
+    mean_ans_bytes = float(np.mean([len(e) + 1 for e in eval_ents]))
+    uniform_ent_floor = round(math.log(len(eval_ents)) / mean_ans_bytes, 4) if args.entity_mode == "fixed12" else None
+
+    norm_xs, *_ = make_batch(random.Random(args.eval_seed + 7), eval_ents, 16, args.block, args.max_k, dev)
+    init_pass_norms = None
+    if cfg.inner_loops > 1:
+        model.eval()
+        init_pass_norms = measure_pass_norms(model, norm_xs, str(dev.type))
+        model.train()
+
     n_par = model.n_params()
     config_rec = {
         "args": vars(args),
@@ -505,12 +614,16 @@ def main() -> int:
         "entity_mode": args.entity_mode,
         "train_entities": len(train_ents),
         "eval_entities": len(eval_ents),
+        "init_from": args.init_from,
+        "init_step": init_step,
+        "uniform_entity_floor_nats": uniform_ent_floor,
         "git_commit": _git_commit(),
     }
     (out / "config.json").write_text(json.dumps(config_rec, indent=2) + "\n")
+    pass_desc = f"fixed R={cfg.inner_loops}" if args.pass_mode == "fixed" else f"random R=1..{args.max_passes}"
     print(f"chunked_pointer ({args.entity_mode}): {n_par/1e6:.2f}M params ({n_par:,}), n_stages=1, "
-          f"d_outer={cfg.d_outer}, d_inner={cfg.d_inner}, L={cfg.inner_layers}, R=1..{args.max_passes}, "
-          f"downsample={downsample}, prompt_w={args.prompt_weight}")
+          f"d_outer={cfg.d_outer}, d_inner={cfg.d_inner}, L={cfg.inner_layers}, {pass_desc}, "
+          f"downsample={downsample}, prompt_w={args.prompt_weight}, ent_floor={uniform_ent_floor}")
     print(f"entity pools: {len(train_ents)} train / {len(eval_ents)} eval", flush=True)
 
     opt = torch.optim.AdamW(
@@ -535,8 +648,11 @@ def main() -> int:
         xs, amask, pmask, doc_mask, _plens, _metas = make_batch(
             data_rng, train_ents, args.batch, args.block, args.max_k, dev
         )
-        R = pass_rng.randint(1, args.max_passes)
-        model.inner._passes_override = R
+        if args.pass_mode == "random" and args.max_passes > 1:
+            R = pass_rng.randint(1, args.max_passes)
+            model.inner._passes_override = R
+        else:
+            model.inner._passes_override = None
         with torch.autocast("cuda" if use_amp else "cpu",
                             dtype=torch.bfloat16 if use_amp else torch.float32,
                             enabled=use_amp):
@@ -554,7 +670,7 @@ def main() -> int:
         p0_v = p0[doc_mask]
         b0_v = b0[doc_mask]
         if args.oracle_delims:
-            loss_router = total_rt = logits.new_zeros(())
+            loss_router = logits.new_zeros(())
         else:
             b_ste_v = b0_v.detach() + p0_v - p0_v.detach()
             loss_router = (
@@ -604,14 +720,20 @@ def main() -> int:
         if step % args.eval_every == 0 or step == args.steps:
             is_final = step == args.steps
             ev_n = args.eval_n if is_final else min(args.periodic_eval_n, args.eval_n)
+            if args.pass_mode == "fixed" and not is_final:
+                eval_passes = [cfg.inner_loops]
+            else:
+                eval_passes = list(range(1, args.max_passes + 1))
             ev, bstats, abl, samples = evaluate(
                 model, dev, eval_ents, args.block, args.max_k, args.max_passes,
-                ev_n, args.eval_seed, print_samples=is_final
+                ev_n, args.eval_seed, print_samples=is_final,
+                eval_passes=eval_passes, abl_n=args.abl_n,
             )
+            r_lo, r_hi = min(ev), max(ev)
             line = "  ".join(f"R{R}:{ev[R]['acc']:.2f}" for R in sorted(ev))
-            print(f"  EVAL step {step} (n={ev_n}) {line} | ce(R1/R6)={ev[1]['ans_ce']:.3f}/{ev[args.max_passes]['ans_ce']:.3f} "
-                  f"keep0={bstats['keep0']:.3f} p0_std={bstats['p0_std']:.3f} "
-                  f"ent_split={bstats['entity_internal_split']:.3f} "
+            print(f"  EVAL step {step} (n={ev_n}) {line} | ce(R{r_lo}/R{r_hi})={ev[r_lo]['ans_ce']:.3f}/{ev[r_hi]['ans_ce']:.3f} "
+                  f"keep0={bstats['keep0']:.3f} p0_std={bstats['p0_std']:.3f} p0_thr={bstats['p0_thr']:.3f} "
+                  f"s0_res={bstats['s0_res_rms']} ent_split={bstats['entity_internal_split']:.3f} "
                   f"colon_hit={bstats['colon_boundary_hit']:.3f}", flush=True)
             for k in range(1, args.max_k + 1):
                 row = "  ".join(f"R{R}:{ev[R]['per_k'][k]['acc']:.2f}" for R in sorted(ev))
@@ -620,18 +742,31 @@ def main() -> int:
             log_f.write(json.dumps(ev_rec) + "\n")
             log_f.flush()
             if is_final:
-                trace_rng = random.Random(args.eval_seed)
-                trace_doc, _ = make_doc(trace_rng, eval_ents, args.max_k)
-                trace_x = torch.tensor([list(trace_doc)], dtype=torch.long, device=dev)
-                if args.oracle_delims:
-                    _oracle_tokens["idx"] = trace_x
-                sc_trace = model.scale_trace(trace_x)
+                gshare = measure_cp_gshare(
+                    model, eval_ents, args.block, args.max_k, args.eval_seed, args.prompt_weight, dev
+                )
+                final_pass_norms = None
+                if cfg.inner_loops > 1:
+                    model.eval()
+                    final_pass_norms = measure_pass_norms(model, norm_xs, str(dev.type))
+                    model.train()
+
+                sc_trace = None
+                if not (cfg.inner_write_norm or cfg.inner_orthogonal_write or cfg.inner_pre_blocks or cfg.inner_post_blocks):
+                    trace_rng = random.Random(args.eval_seed)
+                    trace_doc, _ = make_doc(trace_rng, eval_ents, args.max_k)
+                    trace_x = torch.tensor([list(trace_doc)], dtype=torch.long, device=dev)
+                    if args.oracle_delims:
+                        _oracle_tokens["idx"] = trace_x
+                    sc_trace = model.scale_trace(trace_x)
                 print(f"\n  BOUNDARY SAMPLE:\n    {bstats.get('boundary_sample')}", flush=True)
-                print(f"  SCALE TRACE: {sc_trace}", flush=True)
+                print(f"  GSHARE: {gshare:.2f}% | S0_RES_RMS: {bstats.get('s0_res_rms')}", flush=True)
+                if sc_trace is not None:
+                    print(f"  SCALE TRACE: {sc_trace}", flush=True)
                 print(f"\n  ABLATIONS (R={args.max_passes}, n={abl['n']}):")
                 print(f"    baseline : acc={abl['baseline']['acc']:.4f} ce={abl['baseline']['ans_ce']:.4f}")
-                print(f"    gate_zero: acc={abl['gate_zero']['acc']:.4f} ce={abl['gate_zero']['ans_ce']:.4f}")
-                print(f"    resample : acc={abl['resample']['acc']:.4f} ce={abl['resample']['ans_ce']:.4f}")
+                print(f"    gate_zero: acc={abl['gate_zero']['acc']:.4f} ce={abl['gate_zero']['ans_ce']:.4f} (d_ce={abl['gate_zero']['delta_ce']:+.4f})")
+                print(f"    resample : acc={abl['resample']['acc']:.4f} ce={abl['resample']['ans_ce']:.4f} (d_ce={abl['resample']['delta_ce']:+.4f})")
                 print("\n  RAW SAMPLES:")
                 for R_s, rows in sorted(samples.items()):
                     for sm in rows:
@@ -641,9 +776,16 @@ def main() -> int:
                     "n": ev_n,
                     "eval_seed": args.eval_seed,
                     "entity_split_seed": ENTITY_SPLIT_SEED,
+                    "init_from": args.init_from,
+                    "init_step": init_step,
+                    "pass_mode": args.pass_mode,
+                    "uniform_entity_floor_nats": uniform_ent_floor,
+                    "gshare": gshare,
                     "eval": ev,
                     "boundary": bstats,
                     "scale_trace": sc_trace,
+                    "init_pass_norms": init_pass_norms,
+                    "final_pass_norms": final_pass_norms,
                     "ablations": abl,
                     "samples": samples,
                     "gates": [round(float(v), 5) for v in model.inner.gate.abs().mean(-1).tolist()],

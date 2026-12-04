@@ -125,5 +125,9 @@ quoting a delta.
 | `runs/step2-1s-*`, `runs/step2b-1s-L2-R6-norm` | 1337 (`999_999` for `probe_abl` 64 KB buffer) | 5000 | 1 | 160 |
 | `runs/v13-1s-d512-L{1,6}-R1` | 1337 (`fineweb_400mb.eval.npy`, seed `999_999` for `probe_abl`) | 5000 | 1 | 160 |
 | `runs/v13-ov-d384-*` | 1337 (`fineweb_11500mb.eval.npy`, seed `999_999` for `probe_abl` & `probe_pass_norms`) | 15000 | 1 | 160 |
+| `runs/v13-step3/wp1/` | `probe_v13_diag.py`: `name_split` `0`, `fineweb_11500mb.eval.npy` (`999_999`), re-emission `0..5` | — | 1 | 160 |
+| `runs/v13-step3/cp-*` | 1337 (train batches), 1234 (eval `n=1000` / `500`), 778899 (`fixed12` pool) | 8000 / 4000 | 1 | 160 |
+| `runs/v13-step3/rpg_data/` | `build_rpg_split.py`: pool split `778899`, train `1337` (9,000 rows), eval `4242` (540 rows) | — | — | — |
+| `runs/v13-step3/sft-*` & `rpg_eval/` | `sft_rpg.py` `1337` (2,250 steps); `eval_rpg_barks.py` `--gen-seed 1234`; `sample_panel.py` `--seed 1337` | 2250 | 1 | 160 |
 
 Read from each run's `config.json`, which is the authority.
