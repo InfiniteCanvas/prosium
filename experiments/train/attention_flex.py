@@ -66,9 +66,20 @@ class FlexWindowedAttention(WindowedAttention):
         return self._bm_cache[key]
 
     def forward(self, x, attn_bias=None, cache=None, shared=None, window_override=None):
-        if not _HAVE_FLEX or cache is not None or shared is not None or attn_bias is not None:
-            return super().forward(x, attn_bias=attn_bias, cache=cache, shared=shared)
         B, T, C = x.shape
+        if (
+            not _HAVE_FLEX
+            or cache is not None
+            or shared is not None
+            or attn_bias is not None
+            or window_override is not None
+            or T < 128
+            or (T % 128) != 0
+        ):
+            return super().forward(
+                x, attn_bias=attn_bias, cache=cache, shared=shared,
+                window_override=window_override,
+            )
         w = self.window
         if w is None or w <= 0:
             return super().forward(x, cache=None, shared=None)

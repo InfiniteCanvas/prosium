@@ -152,8 +152,8 @@ def run_arm_d_pass_curve(
         "init_rms": pass_norms["init_rms"],
         "loop_pos_rms": loop_inst["loop_pos_rms"],
         "caveat": (
-            "Fixed-R=6 truncation via inner._passes_override: early exit mixes lost "
-            "pass compute with readout distribution mismatch relative to R=6 training."
+            f"Fixed-R={r_max} truncation via inner._passes_override: early exit mixes lost "
+            f"pass compute with readout distribution mismatch relative to R={r_max} training."
         ),
         "passes": passes_summary,
     }
@@ -348,13 +348,34 @@ def main() -> int:
     ap.add_argument("--ckpt-b", default="runs/v13-ov-d384-L6-R1/ckpt_0015000.pt")
     ap.add_argument("--eval-npy", default="data/processed/v5cache/fineweb_11500mb.eval.npy")
     ap.add_argument("--out-dir", default="runs/v13-step3/wp1")
+    ap.add_argument("--pass-curve-only", action="store_true")
+    ap.add_argument("--ckpt", default=None)
+    ap.add_argument("--out", default=None)
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
 
     dev = args.device if torch.cuda.is_available() else "cpu"
+    eval_npy = Path(args.eval_npy)
+
+    if args.pass_curve_only:
+        if not args.ckpt or not args.out:
+            raise SystemExit("--pass-curve-only requires --ckpt and --out")
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"=== Single-checkpoint per-pass curve: {args.ckpt} ===")
+        pc = run_arm_d_pass_curve(args.ckpt, eval_npy, out_path, dev)
+        for row in pc["passes"]:
+            adj = (f"  adj={row['adj_delta_nats']:+.5f}+-{row['adj_delta_sem']:.5f} (z={row['adj_z']:+.1f})"
+                   if "adj_delta_nats" in row else "  (baseline pass 1)")
+            print(
+                f"  R={row['pass']}: {row['loss_nats']:.5f} nats ({row['bpb']:.5f} bpb) | "
+                f"step_rms={row['step_rms']:.3f} m_rms={row['m_rms']:.3f} cos_prev={row['cos_prev']:.4f}{adj}"
+            )
+        print(f"Saved pass curve to {out_path}")
+        return 0
+
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    eval_npy = Path(args.eval_npy)
 
     print("=== Part A: Arm D per-pass curve (R = 1..6) ===")
     pc = run_arm_d_pass_curve(args.ckpt_d, eval_npy, out_dir / "arm_d_pass_curve.json", dev)

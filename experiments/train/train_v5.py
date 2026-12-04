@@ -513,6 +513,8 @@ def main():
     ap.add_argument("--flex-attention", action="store_true",
                     help="use flex_attention block masks for windowed attention (must be "
                          "enabled from initialisation: it changes kernel numerics)")
+    ap.add_argument("--compile", action="store_true",
+                    help="compile outer blocks and dynamic inner module via torch.compile")
     ap.add_argument("--ratio-loss-weight", type=float, default=0.03,
                     help="Cartesia H-Net ratio-loss weight (paper uses 0.03)")
     ap.add_argument("--router-tie", action="store_true",
@@ -740,6 +742,8 @@ def main():
     random.seed(args.seed)
     np.random.seed(args.seed)
     device = args.device
+    if device == "cuda":
+        torch.set_float32_matmul_precision("high")
 
     bytes_per_step = args.batch_size * args.grad_accum * args.block_size
     steps = args.steps or int(args.target_bytes // bytes_per_step)
@@ -805,7 +809,7 @@ def main():
     groups = model.param_groups(args.lr, args.weight_decay)
     for g in groups:
         g["_mult"] = g["lr"] / args.lr
-    opt = torch.optim.AdamW(groups, betas=(0.9, 0.95))
+    opt = torch.optim.AdamW(groups, betas=(0.9, 0.95), fused=(device == "cuda"))
 
     start = 0
     if args.resume:
@@ -830,6 +834,10 @@ def main():
         if ck.get("pass_rng") is not None:
             pass_rng.setstate(ck["pass_rng"])
         print(f"resumed {args.resume} at step {start}", flush=True)
+
+    if args.compile and device == "cuda":
+        model.inner.compile(dynamic=True)
+        print("torch.compile enabled (dynamic inner)", flush=True)
 
     try:
         import subprocess

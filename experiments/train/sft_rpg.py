@@ -124,9 +124,12 @@ def main() -> int:
     ap.add_argument("--weight-decay", type=float, default=0.1)
     ap.add_argument("--log-every", type=int, default=100)
     ap.add_argument("--eval-every", type=int, default=250)
+    ap.add_argument("--replay-frac", type=float, default=0.0)
+    ap.add_argument("--replay-npy", default="data/processed/v5cache/fineweb_11500mb.train.npy")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--device", default="cuda")
     args = ap.parse_args()
+    assert 0.0 <= args.replay_frac < 1.0, f"replay-frac must be in [0, 1), got {args.replay_frac}"
 
     dev = torch.device(args.device if torch.cuda.is_available() else "cpu")
     out = Path(args.out)
@@ -134,6 +137,11 @@ def main() -> int:
 
     torch.manual_seed(args.seed)
     data_rng = random.Random(args.seed)
+    replay_arr = None
+    replay_rng = None
+    if args.replay_frac > 0.0:
+        replay_arr = np.load(args.replay_npy, mmap_mode="r")
+        replay_rng = np.random.default_rng(args.seed + 7919)
 
     ck_init = torch.load(args.init_from, map_location="cpu", weights_only=False)
     cfg = build_cfg(ck_init)
@@ -183,15 +191,15 @@ def main() -> int:
     indices: list[int] = []
     pos = 0
 
-    def next_batch_items():
+    def next_batch_items(n_items: int):
         nonlocal indices, pos
         out_items = []
-        while len(out_items) < args.batch_size:
+        while len(out_items) < n_items:
             if pos >= len(indices):
                 indices = list(range(len(encoded_train)))
                 data_rng.shuffle(indices)
                 pos = 0
-            take = min(args.batch_size - len(out_items), len(indices) - pos)
+            take = min(n_items - len(out_items), len(indices) - pos)
             out_items.extend(encoded_train[i] for i in indices[pos : pos + take])
             pos += take
         return out_items
@@ -224,7 +232,8 @@ def main() -> int:
 
     t0 = time.time()
     last_t = t0
-    acc_lm = acc_rt = 0.0
+    acc_lm = acc_rt = acc_fw = 0.0
+    n_fw_steps = 0
     keeps: list[float] = []
 
     model.train()
@@ -233,8 +242,28 @@ def main() -> int:
         for g in opt.param_groups:
             g["lr"] = lr * g["_mult"]
 
-        batch_items = next_batch_items()
-        xs, rmask, dmask = collate_train_batch(batch_items, args.block_size, dev, verify_first=(step == 1))
+        k_replay = 0
+        if replay_arr is not None:
+            exact_k = args.batch_size * args.replay_frac
+            k_replay = int(exact_k) + (1 if replay_rng.random() < (exact_k - int(exact_k)) else 0)
+            k_replay = min(k_replay, args.batch_size - 1)
+        n_rpg = args.batch_size - k_replay
+        batch_items = next_batch_items(n_rpg)
+        xs_rpg, rmask_rpg, dmask_rpg = collate_train_batch(
+            batch_items, args.block_size, dev, verify_first=(step == 1)
+        )
+        if k_replay > 0:
+            max_len = xs_rpg.shape[1]
+            starts = replay_rng.integers(0, len(replay_arr) - max_len, size=k_replay)
+            fw_np = np.stack([replay_arr[int(s) : int(s) + max_len] for s in starts], axis=0).astype(np.int64)
+            xs_fw = torch.from_numpy(fw_np).to(dev)
+            dmask_fw = torch.ones((k_replay, max_len), dtype=torch.bool, device=dev)
+            xs = torch.cat([xs_rpg, xs_fw], dim=0)
+            dmask = torch.cat([dmask_rpg, dmask_fw], dim=0)
+        else:
+            xs = xs_rpg
+            dmask = dmask_rpg
+
         with torch.autocast("cuda" if use_amp else "cpu",
                             dtype=torch.bfloat16 if use_amp else torch.float32,
                             enabled=use_amp):
@@ -245,7 +274,14 @@ def main() -> int:
             xs[:, 1:].reshape(-1),
             reduction="none",
         ).view(args.batch_size, xs.shape[1] - 1)
-        loss_lm = ce[rmask].mean()
+        loss_rpg = ce[:n_rpg][rmask_rpg].mean()
+        if k_replay > 0:
+            loss_fw = ce[n_rpg:].mean()
+            loss_lm = (1.0 - args.replay_frac) * loss_rpg + args.replay_frac * loss_fw
+            acc_fw += float(loss_fw.item())
+            n_fw_steps += 1
+        else:
+            loss_lm = loss_rpg
 
         p0, b0 = model.router_ios[0]
         p0_v = p0[dmask]
@@ -263,7 +299,7 @@ def main() -> int:
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         opt.step()
 
-        acc_lm += float(loss_lm.item())
+        acc_lm += float(loss_rpg.item())
         acc_rt += float(loss_rt.item())
         keeps.append(float(b0_v.float().mean().item()))
 
@@ -281,14 +317,18 @@ def main() -> int:
                 "lr": lr,
                 "it_per_s": round(n_win / dt, 1),
             }
+            if n_fw_steps > 0:
+                rec["train_replay_bpb"] = round((acc_fw / n_fw_steps) / LN2, 5)
             log_f.write(json.dumps(rec) + "\n")
             log_f.flush()
+            rep_s = f" replay_bpb={rec['train_replay_bpb']:.4f}" if "train_replay_bpb" in rec else ""
             print(
-                f"step {step:5d}/{args.steps} train_bpb={rec['train_bark_bpb']:.4f} "
+                f"step {step:5d}/{args.steps} train_bpb={rec['train_bark_bpb']:.4f}{rep_s} "
                 f"keep0={rec['keep0']:.3f} lr={lr:.2e} {rec['it_per_s']:.1f} it/s",
                 flush=True,
             )
-            acc_lm = acc_rt = 0.0
+            acc_lm = acc_rt = acc_fw = 0.0
+            n_fw_steps = 0
             keeps.clear()
 
         if step % args.eval_every == 0 or step == args.steps:

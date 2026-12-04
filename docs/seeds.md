@@ -31,6 +31,7 @@ number cannot be traced to one of these, it is not a measurement.
 | **probe_abl buffer** | n/a — deterministic | the prose eval buffer is the corpus constructor's own stream, **not** `--seed`; `--seed` only seeds synthetic buffers (program draws, GATE partition) | `probe_abl.py`; default `999_999` |
 | **probe_next_head marginal** | n/a — deterministic | a disjoint 1 MB slice, out of sample | `probe_next_head.py` |
 | **boundary-timing probe** | **`1234`, fixed** | the documents and packed windows | `probe_boundary_timing.py --seed` |
+| **RPG SFT replay** | **`seed + 7919`** (`9256` at `--seed 1337`) | `np.random.default_rng` sampling FineWeb train windows & stochastic replay count | `sft_rpg.py --replay-frac` |
 
 ## The held-out prompt split
 
@@ -129,5 +130,7 @@ quoting a delta.
 | `runs/v13-step3/cp-*` | 1337 (train batches), 1234 (eval `n=1000` / `500`), 778899 (`fixed12` pool) | 8000 / 4000 | 1 | 160 |
 | `runs/v13-step3/rpg_data/` | `build_rpg_split.py`: pool split `778899`, train `1337` (9,000 rows), eval `4242` (540 rows) | — | — | — |
 | `runs/v13-step3/sft-*` & `rpg_eval/` | `sft_rpg.py` `1337` (2,250 steps); `eval_rpg_barks.py` `--gen-seed 1234`; `sample_panel.py` `--seed 1337` | 2250 | 1 | 160 |
+| `runs/v14/v14-d384-*` | `1337` (`fineweb_11500mb.eval.npy`, `999_999` for `probe_abl`/`probe_pass_norms`/`probe_v13_diag`, `sample_panel` `1337`) | 15000 | 1 | 160 |
+| `runs/v14/sft-*` & `rpg_eval/` | `sft_rpg.py` `1337` + replay RNG `seed+7919` (`9256`); `eval_rpg_barks.py` `1234` | 2250 | 1 | 160 |
 
 Read from each run's `config.json`, which is the authority.

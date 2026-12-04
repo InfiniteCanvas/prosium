@@ -45,6 +45,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from attention import WindowedAttention
+from smooth_triton import smooth_chunks_fast, smooth_chunks_ref
 try:
     from attention_flex import FlexWindowedAttention
 except Exception:                      # pragma: no cover
@@ -327,49 +328,42 @@ def _no_amp_ctx():
     return nullcontext()
 
 
-def chunk_fast(x, b):
-    """Vectorised equivalent of `hnet2.chunk` (no per-batch Python loop/sync).
+def chunk_fast(x, b, bucket: int = 1):
+    """Vectorised equivalent of `hnet2.chunk` using trash-slot scatter (no `nonzero` sync).
 
-    `b` is hard 0/1; returns (chunk_seq [B,Tmax,D], index_map [B,T], Tmax)."""
+    `b` is hard 0/1; returns (chunk_seq [B,tmax,D], index_map [B,T], tmax).
+    """
     keep = b.bool()
     B, T, D = x.shape
     tmax = max(int(keep.sum(1).max().item()), 1)
-    idx = (torch.cumsum(keep.long(), dim=1) - 1).clamp(min=0)
-    out = x.new_zeros(B, tmax, D)
-    rows, cols = keep.nonzero(as_tuple=True)
-    out[rows, idx[rows, cols]] = x[rows, cols]
+    if bucket > 1:
+        tmax = min(T, ((tmax + bucket - 1) // bucket) * bucket)
+    rank = torch.cumsum(keep.long(), dim=1) - 1
+    idx = rank.clamp(min=0)
+    dst = torch.where(keep & (rank >= 0) & (rank < tmax), rank, tmax)
+    out = x.new_zeros(B, tmax + 1, D)
+    out = out.scatter(1, dst.unsqueeze(-1).expand(-1, -1, D), x)[:, :tmax, :]
     return out, idx, tmax
 
 
 def chunk_start_probs(p, b, n_chunks):
     """Boundary probability at each chunk's start, one value per chunk, padded to M."""
     keep = b.bool()
-    rank = (torch.cumsum(keep.long(), dim=1) - 1)
-    out = p.new_ones((p.shape[0], n_chunks))
-    rows, cols = keep.nonzero(as_tuple=True)
-    out[rows, rank[rows, cols]] = p[rows, cols]
-    return out
+    rank = torch.cumsum(keep.long(), dim=1) - 1
+    dst = torch.where(keep & (rank >= 0) & (rank < n_chunks), rank, n_chunks)
+    out = p.new_ones((p.shape[0], n_chunks + 1))
+    return out.scatter(1, dst, p)[:, :n_chunks]
 
 
 def smooth_chunks(x, p_starts):
     """Reference smoothing module: zbar_m = P_m z_m + (1 - P_m) zbar_{m-1}.
 
-    The Python loop is deliberate. A blockwise triangular scan matches the forward pass and
-    is ~8x faster, but its backward through the triangular exp weights produces NaNs in the
-    gradient w.r.t. P (measured on real router probabilities: p at chunk starts is often
-    exactly 1, and differentiating the scan through those saturated weights is ill-
-    conditioned). The recurrence below is the numerically stable form and its backward is
-    exact; at M <= 896 it costs only a few percent of the training step. Revisit only with a
-    custom backward that recomputes the recurrence in reverse.
+    Note (why recurrence rather than triangular scan): differentiating a blockwise triangular
+    exp scan through saturated P=1 boundaries caused NaNs in gradient w.r.t. P; the reverse
+    recurrence is exact and NaN-free. Dispatches to Triton on CUDA (`smooth_triton.py`) and
+    falls back to Python on CPU.
     """
-    B, M, D = x.shape
-    prev = x.new_zeros(B, D)
-    outs = []
-    for m in range(M):
-        pm = p_starts[:, m:m + 1].to(x.dtype)
-        prev = pm * x[:, m] + (1.0 - pm) * prev
-        outs.append(prev)
-    return torch.stack(outs, dim=1)
+    return smooth_chunks_fast(x, p_starts)
 
 def ste_weight(p_sel):
     """Reference `STE` (hnet/models/hnet.py): forward 1.0, backward identity.
@@ -422,7 +416,7 @@ class RMSBlock(nn.Module):
             # masked-out blocks and its varying T caused torch.compile to hit the recompile
             # limit and fall back to the unfused path (measured warning). Use it for the
             # stage-0 window and keep the small-window/global layers on the base module.
-            use_flex = flex and FlexWindowedAttention is not None and window >= 64
+            use_flex = flex and FlexWindowedAttention is not None and window >= 16
             cls = FlexWindowedAttention if use_flex else WindowedAttention
             # Global layers are position-capped at their trained range; allow a little
             # headroom so evaluation prompts (e.g. the recall probe's ~1070-byte prompt)
@@ -1045,10 +1039,10 @@ class HNetV5ByteLM(nn.Module):
         for blk in self.stage0.dec:
             self._scale_out(blk, n0)
         if cfg.n_stages == 1:
-            n2 = n0 + 2 * cfg.inner_layers * max(1, cfg.inner_loops)
+            n2 = n0 + 2 * (cfg.inner_layers * max(1, cfg.inner_loops) + cfg.inner_pre_blocks + cfg.inner_post_blocks)
         else:
             n1 = n0 + 2 * (cfg.middle_layers + cfg.decoder_layers)
-            n2 = n1 + 2 * cfg.inner_layers * max(1, cfg.inner_loops)
+            n2 = n1 + 2 * (cfg.inner_layers * max(1, cfg.inner_loops) + cfg.inner_pre_blocks + cfg.inner_post_blocks)
             stage1 = self.stage0.child
             for blk in stage1.enc:
                 self._scale_out(blk, n1)

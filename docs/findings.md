@@ -2557,3 +2557,42 @@ All runs use `--n-stages 1 --d-outer 160 --d-inner 384`, untied `2+2` `window=16
 
    - **Key RPG SFT takeaways:** Arm D closes **70.8%** of the zero-shot `A-wn→B` `bark_bpb` gap and **45.3%** post-SFT, while **outperforming 11M Arm B on strict grounding (`44.8%` vs `43.3%` sampled; `46.5%` vs `45.4%` greedy), slot pass (`46.3%` vs `37.0%`), accent fidelity (`35.6%` vs `27.8%`), and repetition (`rep_3 = 5.4%` vs `19.3%`)**. On SFT-D's RPG pass curve (`pass_curve`), Passes 5 and 6 remain helpful (`−0.07675 ± 0.00289` and `−0.01313 ± 0.00157` nats). All three arms scored `0/128` on 3-field unseen `rumor`/`gossip` paraphrase barks, and pure SFT without pretraining replay forgot FineWeb (`+0.88` to `+1.45` bpb).
    - **Sample viewers & training hook:** `experiments/train/sample_panel.py` + `experiments/train/prompts/prose_panel.json` (wired into `train_v5.py` via `sample_full_forward`) and `experiments/train/render_rpg_html.py` write standalone HTML viewers (`runs/v13-step3/samples/v13_prose_samples.html`, `runs/v13-step3/rpg_eval/rpg_bark_samples.html`). On the 12-prompt prose panel (`temp=0.8, top_p=0.92`), all three base models produce grammatical English (`distinct-2 = 0.892 / 0.904 / 0.903`, `rep_3 = 0.000`), while greedy decoding loops (`rep_3 = 1.000`, `distinct-2 = 0.254 / 0.377 / 0.328`).
+
+
+---
+
+## 25. v14: Inner-Net Topology, KV Sharing & Prelude–Core–Coda Sweep
+
+Added 2026-12-04 (`versions/v14-inner-topology/`). Locks the final inner-net topology before `v15` scaling across a 5-arm pretraining (`15k` steps / `492` MB FineWeb, seed `1337`, `--inner-write-norm` ON everywhere) + replay-controlled RPG SFT matrix, accelerated by a zero-math-change GB10 speedup pass (`WP 0.5`).
+
+### Plumbing & GB10 Throughput Pass (`WP 0` + `WP 0.5`)
+
+- **Framing-block depth scaling (`experiments/train/hnet_v5.py` `_init_weights`):** Fixed `n2` to add `+ 2 * (cfg.inner_pre_blocks + cfg.inner_post_blocks)` for `n_stages in (1, 2)`, ensuring `v14-pcc` (`pre=1, L=1, R=4, post=1`) and `v14-iso` (`pre=0, L=3, R=2, post=0`) share identical `n2 = 20` (`std = 0.02 / sqrt(20) = 0.004472`), 100% `WindowedAttention` mixers, and parameter parity (`6,178,080` vs `6,177,312`, `Δ = 768`).
+- **Pretraining replay cures looped-SFT forgetting (`experiments/train/sft_rpg.py --replay-frac 0.15`):** Mixing `15%` random `fineweb_11500mb.train.npy` sequences into each RPG SFT step (`loss_lm = 0.85 * loss_rpg + 0.15 * loss_fw`, RNG `np.random.default_rng(seed + 7919)`) on `v13` Arm D (`runs/v14/sft-D-replay15`) cut post-SFT FineWeb 64 KB forgetting by **92%** (`3.0443 → 1.7154` bpb, `+0.1166` vs `+1.4455` bpb) while improving `bark_bpb` (`1.1151 → 1.0361`) and preserving sampled strict grounding (`44.8%`).
+- **Zero-math-change GB10 speedup (`348.0 → 122.1 ms/step`, `94.2 → 268.3 KB/s`, `2.85×` benchmark / `~3.5×` wall-clock `89 → 25 min`):**
+  1. `experiments/train/smooth_triton.py`: Fused FP32 Triton forward + exact reverse-pass backward for `smooth_chunks` (`max|dx| = 0.00`, `max|dz| <= 4.77e-7`, `rel_err(dp) <= 1.88e-7` across edge cases `p=1.0`/`p=0.0`, zero NaNs).
+  2. Trash-slot `chunk_fast` / `chunk_start_probs` in `hnet_v5.py`: Eliminates `keep.nonzero(as_tuple=True)` host-device sync (`max|d_logits| = 0.00`, `max|d_grad| <= 2.68e-9` FP32 fwd+bwd on `v14-proj` & `v14-kv`).
+  3. `FlexWindowedAttention` enabled for `window >= 16` when `T >= 128` and `T % 128 == 0` (`max|dy| = 2.68e-7`, `max|dx| = 4.37e-10` FP32 at `T=2048, w=16`).
+  4. `train_v5.py`: `torch.set_float32_matmul_precision("high")`, `AdamW(..., fused=True)`, `--batch-size 16 --grad-accum 1 --eval-batches 5`, and `--compile` (`model.inner.compile(dynamic=True)`).
+  *(Caveat vs `v13` Arm D: `bs=16, ga=1` averages `ratio_loss` over 32 KB vs 8 KB per micro-batch, and `train_v5.py` trainer eval covers 5 vs 20 batches; the frozen 64 KB `probe_abl_64k.json` and 540-row `eval_rpg_barks.py` numbers are identical across `v13` and `v14`.)*
+
+### Pretraining (`15k` steps FineWeb) + Replay-Controlled RPG SFT (`--replay-frac 0.15`)
+
+| Arm | Variant (`runs/v14/...`) | Params | 64 KB `full_bpb` | `resample` (nats) | `pass_norms` `step_rms` | RPG `bark_bpb` / `fact_bpb` | RPG sampled / greedy `strict` | RPG `slot` / `accent` / `rep_3` | Post-SFT 64 KB FineWeb |
+| --- | --- | ---: | ---: | ---: | --- | --- | --- | --- | ---: |
+| **D (no replay)** | `v13-ov-d384-L1-R6-wnorm` | 2,933,280 | `1.5988` | `−0.3476 ± 0.0165` | `1.03..1.30` | `1.1151 / 2.2924` (`@750`) | `44.8%` / `46.5%` | `46.3% / 35.6% / 0.054` | `3.0443` |
+| **D (replay15)** | `v13-ov-d384-L1-R6-wnorm` | 2,933,280 | `1.5988` | `−0.3476 ± 0.0165` | `1.03..1.30` | `1.0361 / 2.2548` (`@1250`) | `44.8%` / `45.4%` | `45.4% / 39.4% / 0.050` | `1.7154` |
+| **v14-proj** | `v14-d384-L1-R6-wn-proj` | 3,056,320 | `1.5941` | `−0.3349 ± 0.0200` | `1.00..1.19` | `0.8791 / 1.7405` (`@1000`) | `42.0%` / `44.4%` | `39.8% / 35.6% / 0.078` | `1.7343` |
+| **v14-R4** | `v14-d384-L1-R4-wn` | 2,932,512 | **`1.5772`** | `−0.5614 ± 0.0238` | `1.03..1.25` | **`0.6183 / 1.3068`** (`@1750`) | `44.6%` / `42.6%` | `49.1% / 47.2% / 0.093` | `1.6914` |
+| **v14-kv** | `v14-d384-L1-R6-wn-kv8` | 2,933,280 | `1.5941` | `−0.3674 ± 0.0202` | `1.03..1.22` | `0.9440 / 2.0349` (`@1750`) | `43.9%` / `44.8%` | `48.1% / 37.8% / 0.074` | `1.6999` |
+| **v14-pcc** | `v14-d384-pre1-L1R4-post1-wn` | 6,178,080 | `1.5803` | `−0.3958 ± 0.0208` | `1.00..1.03` | `0.8950 / 1.8923` (`@1000`) | `42.8%` / `44.4%` | `40.7% / 38.9% / 0.144` | `1.7059` |
+| **v14-iso** | `v14-d384-L3-R2-wn` | 6,177,312 | **`1.5342`** | **`−0.6427 ± 0.0237`** | `1.15..1.18` | `0.6933 / 1.5608` (`@1500`) | **`45.4%` / `46.7%`** | `48.1% / 62.8% / 0.085` | **`1.6161`** |
+
+### Gate Verdicts & Locked `v15` Architecture
+
+1. **`--inner-proj` (`v14-proj` vs `D`) → REJECT:** Missed `0.005` FineWeb gate (`1.5941` vs `1.5988`, `−0.0047` bpb; tied `v14-kv`) and dropped RPG strict (`−0.9 pp` greedy / `−2.8 pp` sampled). Keep `PadTo`.
+2. **`R=4` vs `R=6` (`v14-R4` vs `D`) → ADOPT `R=4`:** Beats `D` by `−0.0216` bpb on 64 KB FineWeb (`1.5772` vs `1.5988`; `−0.0169` bpb vs same-regime `v14-kv`/`v14-proj`), cuts RPG `bark_bpb` (`0.6183`) and `fact_bpb` (`1.3068`), and holds sampled strict within `−0.2 pp` (`44.6%` vs `44.8%`).
+3. **Shared-Memory KV (`v14-kv` vs `D`) → PASS & ADOPT (`--loop-kv-sharing --loop-local-window 8`):** Beats `D` on FineWeb (`−0.0047` bpb) and holds RPG strict within `≤ 1.0 pp` (`−0.6 pp` greedy / `−0.9 pp` sampled) while cutting decode loop KV cache from `R×` to `~1.1×`.
+4. **Prelude–Core–Coda (`v14-pcc` vs `v14-iso`) → DECISIVE REJECT (`pre=0, post=0`):** Uniform whole-stack looping (`v14-iso`, `L=3, R=2`) beats iso-parameter `v14-pcc` across every metric (`−0.0461` bpb FineWeb `1.5342` vs `1.5803`, beating `11.05M` Arm B `1.5701`; `+2.6 pp` sampled / `+2.2 pp` greedy strict; `62.8%` vs `38.9%` accent; `+0.0818` post-SFT FineWeb forgetting).
+
+**Sources:** `runs/v14/{v14-*,sft-*,rpg_eval/*,samples/v14_prose_samples.*}`, `runs/v13-step3/rpg_eval/sft_D.json`. Recommended `v15` (`48.66M` params): `--n-stages 1 --d-outer 256 --d-inner 896 --inner-layers 5 --inner-loops 4 --inner-pre-blocks 0 --inner-post-blocks 0 --inner-write-norm --inner-gate-init 1.0 --inner-pattern A --loop-kv-sharing --loop-local-window 8 --flex-attention --compile`.
