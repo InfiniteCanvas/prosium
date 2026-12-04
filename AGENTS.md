@@ -317,6 +317,22 @@ a shallow global-attention `InnerLoopedNet` directly on the critical path:
   `residual_proj` (`s0_res = 1.874`) captured the local floor first. Test retrieval via
   prose-pretrained fine-tuning next (`docs/todo/README.md`).
 
+**v13 (2026-12-04) delivered the first confound-free prose looping win behind `v12`'s 1-stage local codec
+(`versions/v13-write-norm-loop/`, findings §24).** In a width-matched (`d_inner=384`, 15k steps, 492 MB
+FineWeb) comparison:
+- **Confound-free `R=1 → R=6` gain (`Arm D`, `--inner-write-norm`, `2.93M` params):** hits **`1.5451` bpb**
+  (`1.5988` 64 KB) vs **`1.5873`** for the `L=1, R=1 + write_norm` control (`A-wn`, `2.93M`), **`1.5959`**
+  for plain `L=1, R=1` (`A`, `2.93M`), and **`1.5153`** for unshared `L=6, R=1` (`B`, `11.05M`). Pure
+  `R=1 → R=6` looping accounts for **83%** of the gain (`−0.0422` trainer / `−0.0381` 64 KB bpb), closing
+  **58.6%** of the `A-wn → B` (`63.0%` of `A → B`) depth gap with `3.77×` fewer total params.
+- **Router & inner utility match/exceed 11M `L=6`:** `Arm D` lifts `resample` to **`−0.3476 ± 0.0165`** nats
+  (vs `−0.3288` in `B`), `gshare` to **`39.72%`**, and sharpens Stage-0 routing to `p0_std = 0.312` /
+  `p0_frac_thr = 0.033` (vs `0.247 / 0.157` in `A-wn`), while `--inner-write-norm` keeps per-pass updates
+  bounded (`step_rms = 1.04..1.30`, `gate_corr_vs_0 = +0.44..+0.76`) without `v12 2B-norm`'s fixed-point collapse.
+- **Unnormalized fixed `R=6` (`C`: `1.5793`) and `--inner-input-mix` alone (`E`: `1.5901`, `α = 0.215`)
+  missed the gate:** both blew up Pass 5–6 update norms (`step_rms = 4.98 / 5.33`, anti-correlated late
+  gates `−0.53..−0.73`). Keep `--inner-write-norm` on for fixed-`R` prose runs.
+
 
 ---
 

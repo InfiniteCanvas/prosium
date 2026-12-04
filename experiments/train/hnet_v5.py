@@ -240,6 +240,7 @@ class HNetV5Config:
     act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
     inner_input_each_pass: bool = False     # project the input into every pass's read
+    inner_input_mix: bool = False           # Closing the Loop scalar input mix (1-a)*m + a*x
     inner_orthogonal_write: bool = False
     # Normalise the increment to unit RMS so the loop cannot express itself through scale.
     inner_write_norm: bool = False
@@ -541,11 +542,14 @@ class InnerLoopedNet(nn.Module):
         # by 0.04%. inner_gate_init > 0 trades the identity start for a usable gradient.
         self.latent_init = str(getattr(cfg, "inner_latent_init", "input"))
         self.input_each_pass = bool(getattr(cfg, "inner_input_each_pass", False))
+        self.input_mix = bool(getattr(cfg, "inner_input_mix", False))
         if self.latent_init == "zero" and not self.input_each_pass:
             raise ValueError("inner_latent_init='zero' needs inner_input_each_pass=True, "
                              "otherwise the loop never sees the input")
         self.input_proj = (nn.Linear(self.d, self.d, bias=False)
                            if self.input_each_pass else None)
+        self.input_mix_logit = (nn.Parameter(torch.tensor(-2.0))
+                                if self.input_mix else None)
         self.orthogonal_write = bool(getattr(cfg, "inner_orthogonal_write", False))
         self.write_norm = bool(getattr(cfg, "inner_write_norm", False))
         self._passes_override = None
@@ -644,7 +648,12 @@ class InnerLoopedNet(nn.Module):
             acc = torch.zeros_like(m)
             passes_used = torch.zeros_like(remaining)
         for r in range(n_passes):
-            h_in = self.loop_norm(m) + self.loop_pos[r]
+            if self.input_mix and r > 0:
+                alpha = torch.sigmoid(self.input_mix_logit).to(m.dtype)
+                m_in = (1.0 - alpha) * m + alpha * x
+            else:
+                m_in = m
+            h_in = self.loop_norm(m_in) + self.loop_pos[r]
             if self.stop_scalar:
                 h_in = h_in + self.stop_proj(stop)       # the scalar rides into the read
             if x_read is not None:
@@ -1483,9 +1492,12 @@ class HNetV5ByteLM(nn.Module):
             b = b - b.mean()
             return float((a * b).sum() / (a.norm() * b.norm() + 1e-12))
         corrs = [round(corr(gates[0], gates[r]), 4) for r in range(1, gates.shape[0])]
-        return {"gate_means": [round(v, 6) for v in means],
-                "gate_corr_vs_0": corrs,
-                "loop_pos_rms": round(float(inner.loop_pos.float().pow(2).mean().sqrt()), 5)}
+        out = {"gate_means": [round(v, 6) for v in means],
+               "gate_corr_vs_0": corrs,
+               "loop_pos_rms": round(float(inner.loop_pos.float().pow(2).mean().sqrt()), 5)}
+        if getattr(inner, "input_mix_logit", None) is not None:
+            out["input_mix_alpha"] = round(float(torch.sigmoid(inner.input_mix_logit)), 5)
+        return out
 
 
 # The model's name (user, 2026-11-27): H-Net with looped inner layers.
@@ -1642,6 +1654,21 @@ def _self_test():
         m1p.inner.gate.copy_(saved_g)
         diff_idem = (lg_full - lg_two).abs().max().item()
         assert diff_idem < 1e-5, f"state_norm pass-curve idempotence failed: {diff_idem}"
+
+    # 1-stage with inner_input_mix: scalar alpha gets gradient across passes r > 0
+    cfg1m = HNetV5Config(
+        n_stages=1, d_outer=64, d_inner=128,
+        stage0_encoder_layers=2, stage0_decoder_layers=2,
+        stage0_pattern="A", stage0_window=16, router_tie_outer=False,
+        inner_layers=2, inner_pattern="A", inner_loops=3, inner_gate_init=1.0,
+        inner_input_mix=True, block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57,
+    )
+    m1m = HNetV5ByteLM(cfg1m)
+    m1m.head.weight.data.normal_(0, 0.02)
+    lg1m, ls1m = m1m(idx, idx)
+    ls1m.backward()
+    assert m1m.inner.input_mix_logit.grad is not None, "input_mix_logit received no grad"
+    assert "input_mix_alpha" in m1m.loop_instrument()
     print("HNetV5 1-stage self-test PASS")
     print("HNetV5 self-test PASS")
 

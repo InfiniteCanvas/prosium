@@ -13,6 +13,7 @@ exists changes what the network can learn.
 
 | version | what changes | status | headline |
 | --- | --- | --- | --- |
+| [v13](v13-write-norm-loop/) | **width-matched 1-stage** (`d_inner=384`, 15k steps, 492 MB FineWeb): fixed `R=6` + `--inner-write-norm` (`D`) vs `L=1,R=1` (`A`), `L=1,R=1+wn` (`A-wn`), `L=6,R=1` (`B`), fixed `R=6` (`C`), `--inner-input-mix` (`E`) | **first joint prose loop win (2026-12-04)** | **closes 58.6% of `A-wn → B` (`63.0%` of `A → B`) depth gap at `2.93M` vs `11.05M` params** (`1.5451` vs `1.5873` `A-wn` / `1.5959` `A` / `1.5153` `B` bpb; `83%` of gain is pure `R=1→R=6` looping: `−0.0422` trainer / `−0.0381` 64 KB bpb); `resample = −0.3476` nats (stronger than 11M `B`), `p0_std = 0.312` (`thr = 0.033`), bounded `step_rms = 1.04..1.30`; raw fixed `R=6` (`1.5793`) & `input_mix` (`1.5901`) blow up pass 5–6 norms (`4.98 / 5.33`) |
 | [v12](v12-1stage-loop/) | **1-stage** local byte codec (`n_stages=1`, stage-0 `2+2` window-16 attn, untied Eq. 4 router) + shallow global-attn inner core (`L=2, R∈{1,6}` vs `L=2, R=1` vs `L=12, R=1`, `21–22M` params) | **T9.3 cleared; pass delta small (2026-12-02)** | **clears T9 Item 3 by 2–5×** (`gate_zero −1.77 / −1.73 / −1.16`, `resample −0.098 / −0.265 / −0.243` nats) and beats 50M `v10-a` (`1.638–1.705` vs `1.751` bpb); `n6−n1 = −0.00138 ± 0.00035` nats (`3.9σ`) due to pass-1 norm spike (`14.67` vs `1.26`); `--inner-proj --inner-state-norm` creates a `cos=0.9999` attractor (`+0.00096` nats); cold-start synthetic pointer chasing stalls at `0.437` (`residual_proj` saddle) |
 | [flat-pointer](flat-pointer/) | no chunkers and no bypass: the only trunk is one shared block applied R times. k-hop pointer chasing, `R` drawn per batch | **first positive loop result (5 seeds)** | `acc(k=1)` jumps `0.167–0.199` at `R=1` → `0.993–1.000` at `R >= 2` across all **5 seeds** (200k steps); `acc(4, R=4) = 0.99` with `--prompt-format start_at_end` (`n = 4,000`), showing the 40k ceiling was a one-byte layout offset |
 
@@ -38,13 +39,14 @@ exists changes what the network can learn.
 
 ---
 
-## Current Synthesis (2026-12-02)
+## Current Synthesis (2026-12-04)
 
-Three findings replace the older v6–v7 conclusion:
+Four findings replace the older v6–v7 conclusion:
 
 1. **Unbypassable loops work (`flat-pointer`):** When the shared block is the only trunk (no chunkers, no residual bypass) on k-hop pointer chasing, `acc(k=1)` jumps from `0.167–0.199` at `R=1` to `0.993–1.000` at `R >= 2` across all five seeds (`runs/flat-pointer-ext/seed-*/`). Depth in weights works when the architecture cannot escape it.
 2. **In 2-stage H-Net (`v10-a` / `v11`), stage 1 absorbs the sequence work:** Demoting stage 0 to a `window=16` local codec stops stage-0 bypass (`abl = −0.20..−0.25` nats), **but** stage 1's 9 GDN layers take ~86–92% of the path's value (`gate_zero = −0.037`, `resample = −0.021`), so adding passes to the inner net buys nothing (`v11`: `R=3` vs `R=1` ties within the `0.0020` bpb seed noise bar).
-3. **In 1-stage local codec (`v12`), the inner net is genuinely load-bearing on prose (`T9 Item 3` cleared):** Dropping stage 1 (`--n-stages 1`, `2+2` `window=16` stage 0, untied Eq. 4 router) lifts `gate_zero` to `−1.158..−1.766` nats and `resample` to `−0.098..−0.265` nats at 21–22M params while beating 50M `v10-a` (`1.638–1.705` vs `1.751` bpb). What remains open is eliminating the `R ∈ 1..6` Pass-1 norm spike (`14.67` vs `1.26`) so extra passes yield substantial capacity gains over `R=1` on prose (`docs/todo/README.md`).
+3. **In 1-stage local codec (`v12`), the inner net is genuinely load-bearing on prose (`T9 Item 3` cleared):** Dropping stage 1 (`--n-stages 1`, `2+2` `window=16` stage 0, untied Eq. 4 router) lifts `gate_zero` to `−1.158..−1.766` nats and `resample` to `−0.098..−0.265` nats at 21–22M params while beating 50M `v10-a` (`1.638–1.705` vs `1.751` bpb).
+4. **In width-matched 1-stage (`v13`), fixed `R=6` + `--inner-write-norm` delivers the first confound-free prose looping win:** Removing `R=1` readout pressure, matching width (`d_inner=384`) at `L=1` over 15k steps, and normalizing only the increment (`--inner-write-norm`) closes **58.6%** of the `A-wn → B` (`63.0%` of `A → B`) depth gap (`1.5451` vs `1.5873` `A-wn` / `1.5959` `A` / `1.5153` 11M `B` bpb), with **83%** of the gain attributable to `R=1 → R=6` looping (`−0.0422` trainer bpb), bounded pass norms (`step_rms = 1.04..1.30`), and `resample = −0.3476` nats (`docs/todo/v13-depth-loop-goal.md`).
 
 ---
 
@@ -68,8 +70,9 @@ The same 64 KB buffer instruments (`experiments/train/probe_abl.py`, paired delt
 
 ```
 versions/
-  v12-1stage-loop/    current active milestone
-  flat-pointer/       unbypassable loop reference
+  v13-write-norm-loop/  current milestone (first joint prose loop win)
+  v12-1stage-loop/      1-stage T9.3 milestone
+  flat-pointer/         unbypassable loop reference
   archive/vN-name/    closed/retired historical versions (v1..v11)
     README.md         hypothesis, architecture, results table, verdict
     args.txt / *.sh   exact model config and trainer arguments (optional)

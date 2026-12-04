@@ -2491,3 +2491,46 @@ All runs use `n_stages=1`, `d_outer=160`, untied stage-0 router (`2+2` `window=1
 2. **Training with `R ∈ 1..6` (`PadTo`, `L=2`) creates a 12:1 pass-1 norm spike and does not yet beat `R=1` at 5k steps.** In `step2-1s-L2-R6` (`pass_norms.json`), pass 1 explodes from `init_rms = 0.400` to `|step| = 14.67` (`|m| = 14.68`), leaving passes 2..6 with `|step| = 1.05..1.26` (`cos_prev = 0.9966..0.9981`). While `n6 − n1 = −0.00138 ± 0.00035` nats is statistically real (`3.9σ`, monotonic through `n5`), it is ~0.002 bpb, and `step2-1s-L2-R1` (`1.6376`) + `step2-1s-L12-R1` (`1.6384`) beat `step2-1s-L2-R6` (`1.7045`) because `R ∈ 1..6` trains pass 1 under `1/sqrt(32)` init scaling while forcing it to handle `R=1` batches.
 3. **Post-update `RMSNorm` (`--inner-proj --inner-state-norm`) creates a fixed-point attractor.** In `step2b-1s-L2-R6-norm`, pass 1 emits `|step| = 14.79` into unit `RMSNorm` and passes 2..6 emit `|step| ≈ 14.0` parallel to it (`cos_prev = 0.99990`, `rel_move = 0.0139`), degrading FineWeb bpb to `1.7511`, dropping `resample` to `−0.0165`, and flipping the pass curve to `+0.00096 ± 0.00028` nats.
 4. **Entity chunking in 1-stage:** At stage-0 resolution (`~4.57` B/chunk), `probes_v5.name_split` reports `word_stage0 = 1.0` and `name_stage0 = 0.946–1.000` (subword granularity); coarse single-chunk names (`1.3%` split in §5c) were a property of stage 1 (`~37` B/chunk).
+
+
+---
+
+## 24. v13: 1-stage local codec + fixed-R loop with `--inner-write-norm` delivers the first confound-free prose looping win
+
+Added 2026-12-04 (`versions/v13-write-norm-loop/`, goal tracker `docs/todo/v13-depth-loop-goal.md`). Eliminates three confounds left open in §23: (1) width-mismatched `2A` vs `2C`, (2) `R=1` readout pressure under `random_passes=1,6`, and (3) `v12 2B-norm`'s post-update `RMSNorm` hypersphere collapse.
+
+### Step 1 — Initial width-matched probe (`d_inner=512`, 400 MB FineWeb, 5,000 steps, seed 1337)
+
+`runs/v13-1s-d512-L1-R1` (`4,226,464` params) and `runs/v13-1s-d512-L6-R1` (`18,813,344` params) both cleared T9 Item 3 (`gate_zero −1.0143` / `−1.2672`, `resample −0.0984` / `−0.1139` nats), **but** 18.8M `1B` saw only `~8.7 B/param` in 5,000 steps and crossed `1A` only at step 3,499 (`1.6840` vs `1.7043` trainer bpb; `1.7252` vs `1.7460` on 64 KB `fineweb_400mb.eval.npy`), leaving a `−0.0203` bpb depth gap below the pre-registered `≥ 0.05` bpb yardstick gate.
+
+### Step 2 & Step 2b — Width-matched 15,000-step suite (`d_inner=384`, 492 MB FineWeb from `fineweb_11500mb`, seed 1337)
+
+All runs use `--n-stages 1 --d-outer 160 --d-inner 384`, untied `2+2` `window=16` Stage-0 attention (`chunk_rate_weight=0.5`, `stage0_downsample=4.57`), `inner_pattern=A`, `pre=0, post=0`, `gate_init=1.0`, `lr=3e-4`, `lr_mults=3.0,1.7,0.9`. Arm B (`L=6, R=1`) and Arms C/D/E (`L=1, R=6` fixed) share the exact same `1/sqrt(20)` init depth scaling in `hnet_v5.py`. Uniform floor `5.5452` nats on `fineweb_11500mb.eval.npy` (64 KB); negative = path helps.
+
+| arm | run | params | `L` / `R` / option | trainer bpb @14999 | 64 KB `full_bpb` | `keep0` / `p0_std` / `p0_thr` | `gshare` | `gate_zero` (nats) | `compute` (nats) | `resample` (nats) | `n6 − n1` (nats) |
+| --- | --- | ---: | --- | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| **A** | `runs/v13-ov-d384-L1-R1` | 2,931,360 | `1 / 1 / —` | `1.5959` | `1.6445` | `0.217` / `0.187` / `0.194` | 18.85% | `−1.1368 ± 0.0169` | `−0.6013 ± 0.0108` | `−0.1580 ± 0.0098` | — |
+| **A-wn** | `runs/v13-ov-d384-L1-R1-wnorm` | 2,931,360 | `1 / 1 / write_norm` | `1.5873` | `1.6369` | `0.207` / `0.247` / `0.157` | 30.15% | `−0.3240 ± 0.0087` | `−0.1781 ± 0.0065` | `−0.2920 ± 0.0117` | — |
+| **B** | `runs/v13-ov-d384-L6-R1` | 11,045,280 | `6 / 1 / —` | **`1.5153`** | **`1.5701`** | `0.223` / `0.313` / `0.030` | 30.81% | `−1.2656 ± 0.0155` | `−0.8078 ± 0.0158` | `−0.3288 ± 0.0171` | — |
+| **C** | `runs/v13-ov-d384-L1-R6-fixed` | 2,933,280 | `1 / 6 / —` | `1.5793` | `1.6265` | `0.216` / `0.255` / `0.098` | 28.38% | `−1.3828 ± 0.0134` | `−0.9032 ± 0.0107` | `−0.1413 ± 0.0100` | `−0.9102 ± 0.0088` |
+| **D** | `runs/v13-ov-d384-L1-R6-wnorm` | 2,933,280 | `1 / 6 / write_norm` | **`1.5451`** | **`1.5988`** | `0.222` / **`0.312`** / **`0.033`** | **39.72%** | **`−1.1321 ± 0.0146`** | **`−0.6563 ± 0.0124`** | **`−0.3476 ± 0.0165`** | `−0.5859 ± 0.0124` |
+| **E** | `runs/v13-ov-d384-L1-R6-mix` | 2,933,281 | `1 / 6 / input_mix` | `1.5901` | `1.6408` | `0.212` / `0.241` / `0.110` | 26.89% | `−1.2147 ± 0.0158` | `−0.8115 ± 0.0138` | `−0.1281 ± 0.0100` | `−0.8182 ± 0.0129` |
+
+*(Arm E added scalar `input_mix_logit` learning `α = 0.21468` in `hnet_v5.py`.)*
+
+### Per-Pass Norm Traces (`experiments/train/probe_pass_norms.py` on `ckpt_0015000.pt`)
+
+| arm | `init_rms` | `step_rms` (p1..p6) | `m_rms` (p1 → p6) | `cos_prev` (p1..p6) | `rel_move` (p1 → p6) | `gate_corr_vs_0` |
+| --- | ---: | --- | --- | --- | --- | --- |
+| **C (`fixed`)** | `0.59069` | `0.98 → 0.59 → 0.66 → 0.88 → 2.56 → 4.98` | `1.11 → 8.49` | `0.62 → 0.94 → 0.80 → 0.92` | `1.66 → 1.22` | `[+0.04, −0.53, −0.69, −0.68, −0.66]` |
+| **D (`wnorm`)** | `0.54334` | **`1.04 → 1.03 → 1.08 → 1.15 → 1.25 → 1.30`** | **`1.10 → 5.07`** | `0.30 → 0.65 → 0.88 → 0.96 → 0.98 → 0.99` | `1.92 → 0.33` | **`[+0.48, +0.76, +0.74, +0.73, +0.44]`** |
+| **E (`mix`)** | `0.60763` | `0.80 → 0.99 → 1.02 → 1.41 → 2.79 → 5.33` | `0.94 → 9.83` | `0.55 → 0.93 → 0.82 → 0.92` | `1.31 → 1.00` | `[+0.04, −0.54, −0.69, −0.73, −0.73]` |
+
+### What this settles
+
+1. **Confound-free prose looping win (`A → A-wn → D`):**
+   - **Yardstick (`A → B`):** 11.05M `L=6, R=1` beats 2.93M `L=1, R=1` by **`−0.0807` bpb** trainer (`−0.0743` bpb 64 KB), clearing `≥ 0.05` bpb.
+   - **`--inner-write-norm` alone (`A → A-wn`):** `−0.0086` bpb trainer (`−0.0076` bpb 64 KB), ~17% of `A → D`.
+   - **Pure `R=1 → R=6` looping (`A-wn → D`):** **`−0.0422` bpb** trainer (`−0.0381` bpb 64 KB) — **83% of Arm D's win**, clearing `≥ 0.03` bpb and closing **58.6%** of `A-wn → B` (`63.0%` of `A → B`) trainer bpb (**57.1%** / **61.4%** 64 KB) with `1,920` extra parameters (`3.77×` smaller than Arm B, `6×` fewer inner layers).
+2. **Looping sharpens both the inner trunk and Stage-0 dynamic router.** Going `A-wn → D` lifts `gate_zero` `3.5×` (`−0.3240 → −1.1321`), `compute` `3.7×` (`−0.1781 → −0.6563`), `resample` to **`−0.3476 ± 0.0165`** nats (above 11M Arm B's `−0.3288`), `gshare` to `39.72%`, and Stage-0 router sharpness from `p0_std = 0.247 / p0_frac_thr = 0.157` to **`0.312 / 0.033`** (matching Arm B's `0.313 / 0.030`).
+3. **Normalizing the write increment (`--inner-write-norm`) vs the state (`--inner-state-norm`) vs `--inner-input-mix`:** Without write normalization, both plain fixed `R=6` (`C`) and unnormalized scalar input injection (`E`, `--inner-input-mix`) suffered Pass 5–6 update explosion (`step_rms = 4.98 / 5.33`, anti-correlated late gates `−0.53..−0.73`) and closed only `20.6%` / `7.3%` of the gap. Normalizing `delta` alone (`rms_norm(delta)`) keeps every pass well-scaled (`step_rms = 1.04..1.30`, positive gate correlations `+0.44..+0.76`) while avoiding `v12 2B-norm`'s hypersphere fixed-point collapse.

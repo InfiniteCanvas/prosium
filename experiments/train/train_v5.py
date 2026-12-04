@@ -92,6 +92,7 @@ def build_config(args) -> HNetV5Config:
                            inner_orthogonal_write=args.inner_orthogonal_write,
                            inner_latent_init=args.inner_latent_init,
                            inner_input_each_pass=args.inner_input_each_pass,
+                           inner_input_mix=args.inner_input_mix,
                            inner_write_norm=args.inner_write_norm,
                            inner_proj=args.inner_proj,
                            inner_state_norm=args.inner_state_norm,
@@ -138,6 +139,7 @@ def build_config(args) -> HNetV5Config:
                       inner_orthogonal_write=args.inner_orthogonal_write,
                       inner_latent_init=args.inner_latent_init,
                       inner_input_each_pass=args.inner_input_each_pass,
+                      inner_input_mix=args.inner_input_mix,
                       inner_write_norm=args.inner_write_norm,
                       inner_proj=args.inner_proj,
                       inner_state_norm=args.inner_state_norm,
@@ -623,6 +625,8 @@ def main():
                          "the representation instead of inheriting the input")
     ap.add_argument("--inner-input-each-pass", action="store_true",
                     help="project the inner net's input into every pass's read")
+    ap.add_argument("--inner-input-mix", action="store_true",
+                    help="Closing-the-Loop scalar input mix (1-a)*m + a*x into loop_norm on passes r >= 1")
     ap.add_argument("--inner-orthogonal-write", action="store_true",
                     help="remove the component of the loop's write along its own input, so "
                          "the loop cannot express itself as a scalar gain (measured: it did, "

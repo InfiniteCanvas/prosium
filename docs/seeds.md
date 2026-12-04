@@ -123,5 +123,7 @@ quoting a delta.
 | `runs/flat-pointer-ext/seed-1337..1341` | 1337–1341 | 200000 | — | 256 (`d`) |
 | `runs/step1*` (`chunked_pointer.py`) | 1337 (train/data; pass RNG `seed+100003`); `1234` (eval); `778899` (disjoint entity pool split) | 15000–30000 | 1 | 128 / 256 |
 | `runs/step2-1s-*`, `runs/step2b-1s-L2-R6-norm` | 1337 (`999_999` for `probe_abl` 64 KB buffer) | 5000 | 1 | 160 |
+| `runs/v13-1s-d512-L{1,6}-R1` | 1337 (`fineweb_400mb.eval.npy`, seed `999_999` for `probe_abl`) | 5000 | 1 | 160 |
+| `runs/v13-ov-d384-*` | 1337 (`fineweb_11500mb.eval.npy`, seed `999_999` for `probe_abl` & `probe_pass_norms`) | 15000 | 1 | 160 |
 
 Read from each run's `config.json`, which is the authority.

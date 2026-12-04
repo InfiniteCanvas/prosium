@@ -1,23 +1,24 @@
 # Active & Deferred Todos
 
-Open plans and follow-up tracks as of 2026-12-02 (after v12 cleared T9 Item 3).
+> **Latest milestone (`v13`, 2026-12-04):** [`v13-depth-loop-goal.md`](v13-depth-loop-goal.md) — Step 2 + Step 2b DONE (`d_inner=384`, 15k steps, `n_stages=1`). Fixed `R=6` + `--inner-write-norm` (`Arm D`) passed both gates and closed **58.6%** of the `A-wn → B` (`63.0%` of `A → B`) depth gap with **83%** of the gain attributable to pure `R=1 → R=6` looping (`−0.0422` trainer bpb).
+
+Open plans and follow-up tracks as of 2026-12-04 (unlocked by `v12` and `v13`).
 
 ---
 
-## 1. Next Joint Architecture Experiments (Unlocked by v12)
+## 1. Next Joint Architecture Experiments (`v13` Step 3)
 
-`v12` (`versions/v12-1stage-loop/`) removed Stage 1 (`--n-stages 1`) and put a shallow global-attention looped core directly behind `v10-a`'s `2+2` `window=16` local byte codec with an untied Eq. 4 router (`router_tie_outer=False`). That **cleared T9 Item 3** at 21–22M params (`gate_zero = −1.16..−1.77`, `resample = −0.098..−0.265` nats, `18.8–29.0%` gradient share), while beating 50M `v10-a` on FineWeb.
+`v13` ([`../../versions/v13-write-norm-loop/README.md`](../../versions/v13-write-norm-loop/README.md)) established that `--n-stages 1` (`2+2` `window=16` attention Stage 0, untied Eq. 4 router) combined with fixed `R=6` and `--inner-write-norm` avoids both the `random_passes=1,6` Pass-1 norm spike and `2B-norm`'s hypersphere attractor: `Arm D` (`2.93M`) hits `1.5451` bpb vs `1.5873` (`A-wn`), `1.5959` (`A`), and `1.5153` (`11.05M` `B`), with `resample = −0.3476` nats and bounded pass norms (`step_rms = 1.04..1.30`).
 
-Two problems remain before scaling:
+Next experiments on this recipe:
 
-1. **Eliminate the Pass-1 norm spike (`14.67` vs `1.26`) in `R ∈ 1..6` prose training:**
-   - Test fixed `R > 1` (e.g., `R = 4` or `R = 6` without `R = 1` batches) or `L = 1` over longer prose runs, so pass 1 is not trained under `1/sqrt(32)` scaling to solve 1-pass FineWeb solo.
-   - Measure `heldout_fineweb_bpb` and `n_R − n_1` against parameter-matched dense / `L=2, R=1` (`2A`) and `L=12, R=1` (`2C`).
-2. **Depth vs width & un-compounded LR on 1-stage prose:**
-   - `2A` (`L=2, d_inner=960`) and `2C` (`L=12, d_inner=384`) tied within `0.007` bpb at 5,000 steps; test larger / longer prose regimes where serial depth actually matters, and test un-compounded per-stage LR (`--lr-mults 2.0,1.5,1.0`, fixed in `hnet_v5.py`).
-3. **Prose-pretrained chunked pointer chasing:**
-   - Step 1 (`experiments/train/chunked_pointer.py`) hit a cold-start saddle point where Stage 0's `residual_proj` settled on the 12-entity uniform guess floor (`ans_ce = 0.437`) before the router/inner core could extract operands.
-   - Fine-tune a prose-pretrained `n_stages=1` checkpoint (where Stage 0's local codec and Eq. 4 boundaries already work) on multi-hop chunked retrieval.
+1. **Prose-pretrained chunked pointer chasing (`experiments/train/chunked_pointer.py`):**
+   - Step 1 (`v12`) hit a cold-start saddle point where Stage 0's `residual_proj` settled on the 12-entity uniform guess floor (`ans_ce = 0.437`) before the router/inner core could extract operands.
+   - Add `--init-from` and fine-tune `A-wn` (`R=1`) vs `D` (`R=6`) vs `B` (`L=6`) on multi-hop chunked retrieval behind the trained dynamic codec.
+2. **RPG-NPC world-state → bark SFT/eval (`tools/sft/gen_rpg_sft.py`):**
+   - Compare `A-wn` vs `D` vs `B` on multi-fact persona/state conditioning for the asynchronous CPU NPC dialogue target ([rpg-npc-sft.md](rpg-npc-sft.md)).
+3. **Scale up `1-stage + write_norm` (and combine tests):**
+   - Test `L=2, R=6` or wider `d_inner` (`512`–`768`) with `--inner-write-norm`, plus optionally `--inner-write-norm --inner-input-mix` together and un-compounded LR (`--lr-mults 2.0,1.5,1.0`).
 
 ---
 
