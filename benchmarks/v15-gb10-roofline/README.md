@@ -61,3 +61,21 @@ Source: [`sweep_results.jsonl`](./sweep_results.jsonl) (`20`-step warmup so `kee
 
 - Fixed `train_v5.py` off-by-one (`start = int(ck["step"])`), preserved `_mult` across `opt.load_state_dict`, saved/restored `cuda_rng`/`py_rng`/`np_rng`, and added `--stop-step`. Forking from `ckpt_0000100.pt` matched uninterrupted training: step `100` `3.030053` (`diff=0.000e+00`), step `101` `diff=3.815e-6`, step `105` `diff=1.478e-5`, step `109` `diff=3.743e-5` (exact LR `2.00e-04`).
 - **8 GB `v15a` projection locally on GB10:** `17.9 h` at pure step median (`124.3 KB/s`), or **~`22.2 h`** end-to-end at `105.3 KB/s` mean including ~`5%` eval/probe/ckpt overhead. Run `v15a` locally; save Colab A100 CUs for ~`150M` `v15b`.
+
+## 6. Width vs Depth Check: `v15a-wide` (`256/1024, L=4, R=4, 50.02M`)
+
+Matched comparison of **`v15a-wide`** (`--d-outer 256 --d-inner 1024 --inner-layers 4 --inner-loops 4 --ffn-align 128`, `50,021,632` params, `16` inner heads × `64`, SwiGLU hidden `2432`) against **`v15a`** (`256/896, L=5, R=4`, `48,661,632` params, `14` inner heads × `64`, SwiGLU hidden `2176`). Sources: [`wide_gemm_roofline.json`](./wide_gemm_roofline.json), [`wide_sweep_results.jsonl`](./wide_sweep_results.jsonl), [`stab_bf16_wide_probe_abl_64k.json`](./stab_bf16_wide_probe_abl_64k.json), [`stab_bf16_wide_probe_pass_norms.json`](./stab_bf16_wide_probe_pass_norms.json).
+
+| Metric | `v15a` (`256/896, L=5, R=4`) | `v15a-wide` (`256/1024, L=4, R=4`) |
+| --- | ---: | ---: |
+| Inner FFN GEMM Roof (BF16) | `68.93` TFLOP/s (`28672×896×2176`) | **`76.70`** TFLOP/s (`28672×1024×2432`) |
+| Roofline `bs=32` (`ms/step` / `KB/s` / `Host RAM`) | `593.24` / `110.5` / `62.17 GiB` | `619.52` / `105.8` / `43.53 GiB` |
+| Roofline `bs=64` (`ms/step` / `KB/s` / `TFLOP/s`) | **`1054.22`** / **`124.3`** / **`38.78`** | `1196.73` / `109.5` (`-11.9%`) / `35.57` |
+| Roofline `bs=64` (`PyTorch GB` / `Host RAM`) | **`37.23 GB`** / **`65.15 GiB`** | `39.11 GB` / `67.72 GiB` |
+| Trainer steady `KB/s` (`steps >= 100`, mean / med) | `105.26` / `105.17` | `109.75` / `109.39` (`+4.27%`) |
+| 8 GB projection (`+5%` trainer / pure roofline) | `22.17 h` / **`17.88 h`** | `21.26 h` / `20.29 h` |
+| 500-step `eval@499` / 64 KB `full_bpb` | **`2.2168`** / **`2.1151`** (`1.4661` nats) | `2.2207` / `2.1209` (`1.4701` nats, `+0.0058`) |
+| 64 KB `gate_zero` / `resample` / `n4-n1` (nats) | **`-1.6271`** / **`-0.0461`** / **`-0.20038`** | `-1.3405` / `-0.0348` / `-0.15935` |
+| `probe_pass_norms` `init_rms` / `cos_prev` (p1..4) | `0.50121` / **`[0.2777, 0.9354, 0.9908, 0.9979]`** | `0.47743` / `[0.3151, 0.9532, 0.9941, 0.9986]` |
+
+**Verdict — Keep `v15a` (`256/896, L=5, R=4`):** Although `v15a-wide`'s isolated `28672×1024×2432` GEMM gained `+11.3%`, end-to-end controlled `bs=64` roofline throughput fell `-11.9%` (`109.5` vs `124.3 KB/s`), trainer steady-state gain was only `+4.27%` (`< +5%` tiebreaker bar), and `v15a-wide` trailed on 64 KB FineWeb (`+0.0058` bpb), `eval@499` (`+0.0039` bpb), `resample` (`−0.0348` vs `−0.0461`), and `n4−n1` (`−0.15935` vs `−0.20038`). No 2,000-step tiebreaker needed.

@@ -68,18 +68,26 @@ def bench_gemm(m: int, k: int, n: int, warmup: int = 20, iters: int = 100) -> di
 
 def main() -> int:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--preset", choices=["v15a", "v15a-wide"], default="v15a")
     ap.add_argument("--out", default="runs/v15-bench/gemm_roofline.json")
     ap.add_argument("--iters", type=int, default=80)
     args = ap.parse_args()
 
     torch.set_float32_matmul_precision("high")
-    shapes = [
-        ("board_ref_8192", 8192, 8192, 8192),
-        ("v15_inner_ffn_req", 28672, 896, 3200),
-        ("v15_inner_ffn_actual", 28672, 896, 2176),
-        ("v15_stage0_ffn_req", 131072, 256, 896),
-        ("v15_stage0_ffn_actual", 131072, 256, 640),
-    ]
+    if args.preset == "v15a-wide":
+        shapes = [
+            ("board_ref_8192", 8192, 8192, 8192),
+            ("v15_wide_inner_ffn_actual", 28672, 1024, 2432),
+            ("v15_wide_inner_qkv", 28672, 1024, 1024),
+        ]
+    else:
+        shapes = [
+            ("board_ref_8192", 8192, 8192, 8192),
+            ("v15_inner_ffn_req", 28672, 896, 3200),
+            ("v15_inner_ffn_actual", 28672, 896, 2176),
+            ("v15_stage0_ffn_req", 131072, 256, 896),
+            ("v15_stage0_ffn_actual", 131072, 256, 640),
+        ]
     results = []
     print(f"Pre-bench GPU: {query_gpu()} | Host RAM used: {host_ram_used_gib():.2f} GiB")
     t0 = time.time()

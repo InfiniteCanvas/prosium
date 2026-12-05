@@ -31,8 +31,8 @@ def host_ram_used_gib() -> float:
 def build_v15_cfg(args) -> HNetV5Config:
     return HNetV5Config(
         n_stages=1,
-        d_outer=256,
-        d_inner=896,
+        d_outer=args.d_outer,
+        d_inner=args.d_inner,
         stage0_pattern="A",
         stage0_window=16,
         stage0_encoder_layers=2,
@@ -41,8 +41,8 @@ def build_v15_cfg(args) -> HNetV5Config:
         chunk_recon=False,
         next_chunk_head=False,
         inner_pattern="A",
-        inner_layers=5,
-        inner_loops=4,
+        inner_layers=args.inner_layers,
+        inner_loops=args.inner_loops,
         inner_pre_blocks=0,
         inner_post_blocks=0,
         inner_gate_init=1.0,
@@ -107,6 +107,10 @@ def step_flops(cfg: HNetV5Config, model: HNetV5ByteLM, bs: int, T: int, tmax: fl
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--label", required=True)
+    ap.add_argument("--d-outer", type=int, default=256)
+    ap.add_argument("--d-inner", type=int, default=896)
+    ap.add_argument("--inner-layers", type=int, default=5)
+    ap.add_argument("--inner-loops", type=int, default=4)
     ap.add_argument("--batch-size", type=int, default=16)
     ap.add_argument("--block-size", type=int, default=2048)
     ap.add_argument("--compile-scope", choices=["inner", "full"], default="full")
@@ -125,6 +129,7 @@ def main() -> int:
     ap.add_argument("--steps", type=int, default=50)
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--roof-json", default="runs/v15-bench/gemm_roofline.json")
+    ap.add_argument("--roof-inner-label", default="v15_inner_ffn_actual")
     ap.add_argument("--out-jsonl", default="runs/v15-bench/sweep_results.jsonl")
     ap.add_argument("--max-host-ram-gib", type=float, default=88.0)
     args = ap.parse_args()
@@ -235,7 +240,7 @@ def main() -> int:
         for item in rdata.get("results", []):
             if item["label"] == "board_ref_8192":
                 roof_board = float(item["tflops"])
-            elif item["label"] == "v15_inner_ffn_actual":
+            elif item["label"] == args.roof_inner_label:
                 roof_inner = float(item["tflops"])
 
     peak_gb = torch.cuda.max_memory_allocated() / 1e9
@@ -244,10 +249,16 @@ def main() -> int:
         "label": args.label,
         "bs": args.batch_size,
         "block_size": args.block_size,
+        "d_outer": args.d_outer,
+        "d_inner": args.d_inner,
+        "inner_layers": args.inner_layers,
+        "inner_loops": args.inner_loops,
         "n_params": n_params,
         "compile_scope": args.compile_scope,
         "compile_mode": args.compile_mode,
         "ffn_align": args.ffn_align,
+        "chunk_bucket": args.chunk_bucket,
+        "flex_kv_sharing": args.flex_kv_sharing,
         "residual_fp32": args.residual_fp32,
         "fp8_mode": fp8_applied,
         "warmup_s": round(warmup_s, 1),

@@ -10,6 +10,7 @@ Git-tracked benchmark reports, raw JSON/JSONL probe measurements, and standalone
   - [`sweep_results.jsonl`](./v15-gb10-roofline/sweep_results.jsonl)
   - [`stab_fp32_probe_abl_64k.json`](./v15-gb10-roofline/stab_fp32_probe_abl_64k.json) · [`stab_fp32_probe_pass_norms.json`](./v15-gb10-roofline/stab_fp32_probe_pass_norms.json)
   - [`stab_bf16_probe_abl_64k.json`](./v15-gb10-roofline/stab_bf16_probe_abl_64k.json) · [`stab_bf16_probe_pass_norms.json`](./v15-gb10-roofline/stab_bf16_probe_pass_norms.json)
+  - `v15a-wide` (`256/1024, L=4, R=4, 50.02M`) comparison: [`wide_gemm_roofline.json`](./v15-gb10-roofline/wide_gemm_roofline.json) · [`wide_sweep_results.jsonl`](./v15-gb10-roofline/wide_sweep_results.jsonl) · [`stab_bf16_wide_probe_abl_64k.json`](./v15-gb10-roofline/stab_bf16_wide_probe_abl_64k.json) · [`stab_bf16_wide_probe_pass_norms.json`](./v15-gb10-roofline/stab_bf16_wide_probe_pass_norms.json)
 
 ## Model Generation Samples
 
