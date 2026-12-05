@@ -1,0 +1,24 @@
+48.66M full-compiled bs=32 residual_fp32=False Top-15 CUDA kernels (by self CUDA time)
+
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                                   Name    Self CPU %      Self CPU   CPU total %     CPU total  CPU time avg     Self CUDA   Self CUDA %    CUDA total  CUDA time avg    # of Calls  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+                                               aten::mm         0.58%       4.319ms         0.86%       6.405ms      17.218us     282.981ms        38.28%     282.981ms     760.700us           372  
+                    aten::_efficient_attention_backward         0.02%     139.229us         0.09%     660.218us      44.015us     125.139ms        16.93%     130.003ms       8.667ms            15  
+fmha_cutlassB_bf16_aligned_64x64_k64_sm80(PyTorchMem...         0.00%       0.000us         0.00%       0.000us       0.000us     125.139ms        16.93%     125.139ms       8.343ms            15  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      68.211ms         9.23%      68.211ms       1.137ms            60  
+nvjet_sm121_tst_mma_128x224x64_2_64x56x64_tmaAB_alig...         0.00%       0.000us         0.00%       0.000us       0.000us      64.698ms         8.75%      64.698ms     808.720us            80  
+                     aten::_efficient_attention_forward         0.02%     119.504us         0.09%     700.109us      46.674us      37.749ms         5.11%      37.765ms       2.518ms            15  
+fmha_cutlassF_bf16_aligned_64x64_rf_sm80(PyTorchMemE...         0.00%       0.000us         0.00%       0.000us       0.000us      37.749ms         5.11%      37.749ms       2.517ms            15  
+nvjet_sm121_tst_mma_128x208x32_4_32x104x32_tmaAB_ali...         0.00%       0.000us         0.00%       0.000us       0.000us      33.995ms         4.60%      33.995ms     849.865us            40  
+nvjet_sm121_tst_mma_128x176x32_5_32x88x32_tmaAB_alig...         0.00%       0.000us         0.00%       0.000us       0.000us      28.864ms         3.90%      28.864ms     721.600us            40  
+triton_poi_fused__unsafe_view_mul_silu_silu_backward...         0.01%      78.654us         0.02%     172.284us       8.614us      26.128ms         3.53%      26.128ms       1.306ms            20  
+triton_poi_fused__unsafe_view_mul_silu_silu_backward...         0.00%       0.000us         0.00%       0.000us       0.000us      26.128ms         3.53%      26.128ms       1.306ms            20  
+nvjet_sm121_tst_mma_128x224x64_2_64x56x64_tmaAB_alig...         0.00%       0.000us         0.00%       0.000us       0.000us      23.467ms         3.17%      23.467ms     586.667us            40  
+void cutlass::Kernel2<cutlass_80_tensorop_bf16_s1681...         0.00%       0.000us         0.00%       0.000us       0.000us      21.190ms         2.87%      21.190ms       1.060ms            20  
+              triton_poi_fused__unsafe_view_mul_silu_29         0.02%     124.829us         0.03%     226.013us      11.301us      19.819ms         2.68%      19.819ms     990.926us            20  
+              triton_poi_fused__unsafe_view_mul_silu_29         0.00%       0.000us         0.00%       0.000us       0.000us      19.819ms         2.68%      19.819ms     990.926us            20  
+-------------------------------------------------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  ------------  
+Self CPU time total: 740.856ms
+Self CUDA time total: 739.174ms
+

@@ -90,7 +90,7 @@ Frozen split: `runs/v13-step3/rpg_data/{rpg_train.jsonl, rpg_eval.jsonl, panel_i
 | **v14-pcc** | `sft-v14-pcc @1000` | `0.8950` (`±0.0266`) | `1.8923` | `−1.6101` / `−1.6430` | `42.8%` [38.7, 47.0] | `44.4%` [40.3, 48.7] | `40.7%` / `17.2%` | `38.9%` | `0.334` / `0.144` | `1.7059` (`+0.1256`) |
 | **v14-iso** | `sft-v14-iso @1500` | `0.6933` (`±0.0232`) | `1.5608` | `−2.4297` / **`−2.3588`** | **`45.4%`** [41.2, 49.6] | **`46.7%`** [42.5, 50.9] | `48.1%` / **`19.0%`** | **`62.8%`** | `0.365` / `0.085` | **`1.6161` (`+0.0818`)** |
 
-*(All `multifact_rumor_pass` = `0/128` across every arm; `past_uniform_floor == False` on all RPG and post-SFT FineWeb ablations. Standalone HTML viewers: [`v14_prose_samples.html`](../../runs/v14/samples/v14_prose_samples.html) and [`v14_rpg_bark_samples.html`](../../runs/v14/rpg_eval/v14_rpg_bark_samples.html).)*
+*(All `multifact_rumor_pass` = `0/128` across every arm; `past_uniform_floor == False` on all RPG and post-SFT FineWeb ablations. Standalone HTML viewers: [`v14_prose_samples.html`](../../benchmarks/samples/v14/v14_prose_samples.html) and [`v14_rpg_bark_samples.html`](../../benchmarks/samples/v14/v14_rpg_bark_samples.html).)*
 
 ---
 
@@ -140,4 +140,4 @@ Keep 100% of inner parameters in a uniform looped core (`--inner-pre-blocks 0 --
 - `runs/v14/v14-d384-L1-R6-wn-kv8/{config.json, log.jsonl, ckpt_0015000.pt, probe_abl_64k.json, probe_pass_norms.json, pass_curve.json}` & `runs/v14/rpg_eval/sft_v14-kv.json`
 - `runs/v14/v14-d384-pre1-L1R4-post1-wn/{config.json, log.jsonl, ckpt_0015000.pt, probe_abl_64k.json, probe_pass_norms.json, pass_curve.json}` & `runs/v14/rpg_eval/sft_v14-pcc.json`
 - `runs/v14/v14-d384-L3-R2-wn/{config.json, log.jsonl, ckpt_0015000.pt, probe_abl_64k.json, probe_pass_norms.json, pass_curve.json}` & `runs/v14/rpg_eval/sft_v14-iso.json`
-- Viewers: `runs/v14/samples/v14_prose_samples.{html,md,json}` and `runs/v14/rpg_eval/v14_rpg_bark_samples.{html,md}`
+- Viewers: `benchmarks/samples/v14/v14_prose_samples.{html,md,json}` and `benchmarks/samples/v14/v14_rpg_bark_samples.{html,md}`

@@ -1,0 +1,58 @@
+{
+  "device": "NVIDIA GB10",
+  "torch": "2.15.0+cu132",
+  "elapsed_s": 2.32,
+  "host_ram_used_gib": 24.13,
+  "results": [
+    {
+      "m": 8192,
+      "k": 8192,
+      "n": 8192,
+      "median_ms": 11.4681,
+      "p10_ms": 11.4231,
+      "tflops": 95.88,
+      "gpu_state": "54, 87.63 W, 2307 MHz, 3003 MHz, 0x0000000000000000",
+      "label": "board_ref_8192"
+    },
+    {
+      "m": 28672,
+      "k": 896,
+      "n": 3200,
+      "median_ms": 2.344,
+      "p10_ms": 2.3136,
+      "tflops": 70.14,
+      "gpu_state": "54, 85.09 W, 2307 MHz, 3003 MHz, 0x0000000000000000",
+      "label": "v15_inner_ffn_req"
+    },
+    {
+      "m": 28672,
+      "k": 896,
+      "n": 2176,
+      "median_ms": 1.6219,
+      "p10_ms": 1.6008,
+      "tflops": 68.93,
+      "gpu_state": "54, 82.45 W, 2307 MHz, 3003 MHz, 0x0000000000000000",
+      "label": "v15_inner_ffn_actual"
+    },
+    {
+      "m": 131072,
+      "k": 256,
+      "n": 896,
+      "median_ms": 1.5317,
+      "p10_ms": 1.5029,
+      "tflops": 39.26,
+      "gpu_state": "54, 77.28 W, 2307 MHz, 3003 MHz, 0x0000000000000000",
+      "label": "v15_stage0_ffn_req"
+    },
+    {
+      "m": 131072,
+      "k": 256,
+      "n": 640,
+      "median_ms": 1.0891,
+      "p10_ms": 1.0612,
+      "tflops": 39.44,
+      "gpu_state": "47, 72.72 W, 2307 MHz, 3003 MHz, 0x0000000000000000",
+      "label": "v15_stage0_ffn_actual"
+    }
+  ]
+}

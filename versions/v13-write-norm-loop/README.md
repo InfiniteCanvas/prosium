@@ -73,4 +73,4 @@ Moves to `d_inner=384` over **15,000 steps** (`~492 MB` from cached `fineweb_115
 4. **Frozen RPG NPC bark SFT & eval (`build_rpg_split.py`, `sft_rpg.py`, `eval_rpg_barks.py`, `n=540` disjoint eval):**
    - **Zero-shot:** `bark_bpb = 2.2202` (`A-wn`) → **`2.1788`** (`D`, closes **70.8%** of gap) → `2.1617` (`B`).
    - **Matched SFT (`ckpt_best.pt`):** `D` (`best@750`) improves `bark_bpb` to `1.1151` (`A-wn` `1.1964`, `B` `1.0169`, closing **45.3%** of gap), and **beats 11M Arm B on strict grounding (`44.8%` sampled / `46.5%` greedy vs `43.3% / 45.4%` for B and `36.3% / 37.4%` for A-wn)**, slot pass (`46.3% / 50.0%`), accent markers (`35.6%` vs `27.8%` / `16.7%`), and `distinct-2` / `rep-3` (`0.288 / 0.054` vs `0.280 / 0.193`).
-   - Standalone HTML viewers: `runs/v13-step3/rpg_eval/rpg_bark_samples.html` and `runs/v13-step3/samples/v13_prose_samples.html` (`sample_panel.py`, wired into `train_v5.py`).
+   - Standalone HTML viewers: `benchmarks/samples/v13/rpg_bark_samples.html` and `benchmarks/samples/v13/v13_prose_samples.html` (`sample_panel.py`, wired into `train_v5.py`).
