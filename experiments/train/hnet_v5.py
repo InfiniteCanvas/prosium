@@ -36,6 +36,7 @@ No donor, no tokenizer, no frozen weights: the whole stack trains jointly.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 import math
 import random
 from dataclasses import dataclass
@@ -47,9 +48,10 @@ import torch.nn.functional as F
 from attention import WindowedAttention
 from smooth_triton import smooth_chunks_fast, smooth_chunks_ref
 try:
-    from attention_flex import FlexWindowedAttention
+    from attention_flex import FlexWindowedAttention, get_kv_block_mask
 except Exception:                      # pragma: no cover
     FlexWindowedAttention = None
+    get_kv_block_mask = None
 try:
     from mixers import make_linear_mixer
 except Exception:                      # pragma: no cover
@@ -261,6 +263,9 @@ class HNetV5Config:
     residual_fp32: bool = True
 
     ffn_mult: float = 3.6
+    ffn_align: int = 0
+    chunk_bucket: int = 1
+    flex_kv_sharing: bool = False
 
     # fixed per-pass loop signal, as a fraction of the unit loop input
     loop_pos_std: float = 0.10
@@ -316,7 +321,6 @@ def _amp_ctx():
     trainer's training forward already runs under autocast, so eval/diagnostics must match."""
     if torch.cuda.is_available():
         return torch.autocast("cuda", dtype=torch.bfloat16)
-    from contextlib import nullcontext
     return nullcontext()
 
 
@@ -324,7 +328,6 @@ def _no_amp_ctx():
     """Disable autocast, for the fp32 residual projections (reference keeps them fp32)."""
     if torch.cuda.is_available():
         return torch.autocast("cuda", enabled=False)
-    from contextlib import nullcontext
     return nullcontext()
 
 
@@ -335,9 +338,11 @@ def chunk_fast(x, b, bucket: int = 1):
     """
     keep = b.bool()
     B, T, D = x.shape
-    tmax = max(int(keep.sum(1).max().item()), 1)
+    tmax = keep.sum(1).clamp_min(1).max().item()
     if bucket > 1:
         tmax = min(T, ((tmax + bucket - 1) // bucket) * bucket)
+    torch._check(tmax >= 1)
+    torch._check(tmax <= T)
     rank = torch.cumsum(keep.long(), dim=1) - 1
     idx = rank.clamp(min=0)
     dst = torch.where(keep & (rank >= 0) & (rank < tmax), rank, tmax)
@@ -402,7 +407,8 @@ class RMSBlock(nn.Module):
 
     def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
                  flex: bool = False, ls_init: float = 0.0, mixer: str = "attn",
-                 layer_idx: int | None = None, residual_fp32: bool = False):
+                 layer_idx: int | None = None, residual_fp32: bool = False,
+                 ffn_align: int = 0, flex_kv_sharing: bool = False):
         super().__init__()
         self.residual_fp32 = residual_fp32
         self.norm1 = nn.RMSNorm(d_model)
@@ -415,35 +421,52 @@ class RMSBlock(nn.Module):
             # flex only pays off for genuinely local masks; a 4-token window has almost no
             # masked-out blocks and its varying T caused torch.compile to hit the recompile
             # limit and fall back to the unfused path (measured warning). Use it for the
-            # stage-0 window and keep the small-window/global layers on the base module.
-            use_flex = flex and FlexWindowedAttention is not None and window >= 16
+            # stage-0 window and keep the small-window/global layers on the base module,
+            # unless flex_kv_sharing is explicitly enabled for loop passes r >= 1.
+            use_flex = flex and FlexWindowedAttention is not None and (
+                window >= 16 or flex_kv_sharing
+            )
             cls = FlexWindowedAttention if use_flex else WindowedAttention
             # Global layers are position-capped at their trained range; allow a little
             # headroom so evaluation prompts (e.g. the recall probe's ~1070-byte prompt)
             # are not rejected by the cap.
             attn_block = block_size if window > 0 else max(block_size, 2048)
-            self.attn = cls(d_model, _heads(d_model), attn_block, window=window)
+            if use_flex and flex_kv_sharing and window < 0:
+                self.attn = cls(d_model, _heads(d_model), attn_block, window=window,
+                                flex_kv_sharing=True)
+            else:
+                self.attn = cls(d_model, _heads(d_model), attn_block, window=window)
         self.norm2 = nn.RMSNorm(d_model)
-        self.ffn = FFN(d_model, mult)
+        self.ffn = FFN(d_model, mult, align=ffn_align)
         self.ls1 = self.ls2 = None
         if ls_init > 0:
             self.ls1 = nn.Parameter(torch.full((d_model,), float(ls_init)))
             self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
 
-    def forward(self, x, cache=None, shared=None, window_override=None):
+    def forward(self, x, cache=None, shared=None, window_override=None, return_kv: bool = False):
         if self.residual_fp32:
             residual = x.float()
-            a = self.attn(self.norm1(residual), cache=cache, shared=shared,
-                          window_override=window_override).float()
+            attn_out = self.attn(self.norm1(residual), cache=cache, shared=shared,
+                                 window_override=window_override, return_kv=return_kv)
+            if return_kv:
+                a, kv_cap = attn_out
+                a = a.float()
+            else:
+                a, kv_cap = attn_out.float(), None
             residual = residual + (a * self.ls1 if self.ls1 is not None else a)
             f = self.ffn(self.norm2(residual)).float()
-            return residual + (f * self.ls2 if self.ls2 is not None else f)
-        a = self.attn(self.norm1(x), cache=cache, shared=shared,
-                      window_override=window_override)
+            out = residual + (f * self.ls2 if self.ls2 is not None else f)
+            return (out, kv_cap) if return_kv else out
+        attn_out = self.attn(self.norm1(x), cache=cache, shared=shared,
+                             window_override=window_override, return_kv=return_kv)
+        if return_kv:
+            a, kv_cap = attn_out
+        else:
+            a, kv_cap = attn_out, None
         x = x + (a * self.ls1 if self.ls1 is not None else a)
         f = self.ffn(self.norm2(x))
         x = x + (f * self.ls2 if self.ls2 is not None else f)
-        return x
+        return (x, kv_cap) if return_kv else x
 
 
 class PadTo(nn.Module):
@@ -463,7 +486,7 @@ class PadTo(nn.Module):
     def forward(self, x):
         if self.pad is None:
             return x
-        return torch.cat([x, self.pad.expand(*x.shape[:-1], self.delta)], dim=-1)
+        return torch.cat([x, self.pad.to(x.dtype).expand(*x.shape[:-1], self.delta)], dim=-1)
 
 
 def inner_block_kinds(pattern: str, linear_kind: str, n: int) -> list[str]:
@@ -480,6 +503,7 @@ class InnerLoopedNet(nn.Module):
         super().__init__()
         self.d_parent = d_parent
         self.d = cfg.d_inner
+        self.residual_fp32 = bool(cfg.residual_fp32)
         self.kv_sharing = cfg.loop_kv_sharing
         self.local_window = cfg.loop_local_window
         self.use_proj = bool(getattr(cfg, "inner_proj", False))
@@ -500,7 +524,8 @@ class InnerLoopedNet(nn.Module):
         blocks = [RMSBlock(
             self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
             ls_init=cfg.layer_scale_init, mixer=k, layer_idx=i,
-            residual_fp32=cfg.residual_fp32)
+            residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
+            flex_kv_sharing=bool(getattr(cfg, "flex_kv_sharing", False) and cfg.loop_kv_sharing))
             for i, k in enumerate(kinds)]
         self.blocks = nn.ModuleList(blocks)
         # Pre/post blocks sit outside the loop, so they run once and are not multiplied
@@ -517,7 +542,7 @@ class InnerLoopedNet(nn.Module):
                 out.append(RMSBlock(
                     self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
                     ls_init=cfg.layer_scale_init, mixer=kind, layer_idx=100 + i,
-                    residual_fp32=cfg.residual_fp32))
+                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align))
             return nn.ModuleList(out)
 
         self.pre_blocks = frame_blocks(cfg.inner_pre_blocks)
@@ -612,7 +637,12 @@ class InnerLoopedNet(nn.Module):
     def forward(self, z):
         # the input: framing blocks run on it either way. In v1 the loop's state started
         # here; in v2 the state starts empty and this is only ever read.
-        x = self.in_norm(self.proj_in(z)) if self.use_proj else self.pad(z)
+        if self.use_proj:
+            x = self.in_norm(self.proj_in(z))
+            if not self.residual_fp32:
+                x = x.to(z.dtype)
+        else:
+            x = self.pad(z)
         for blk in self.pre_blocks:
             x = blk(x)
         if self.latent_init == "zero":
@@ -648,35 +678,39 @@ class InnerLoopedNet(nn.Module):
             else:
                 m_in = m
             h_in = self.loop_norm(m_in) + self.loop_pos[r]
+            if not self.residual_fp32:
+                h_in = h_in.to(m.dtype)
             if self.stop_scalar:
                 h_in = h_in + self.stop_proj(stop)       # the scalar rides into the read
             if x_read is not None:
                 h_in = h_in + x_read
             out = h_in
-            for i, blk in enumerate(self.blocks):
-                is_attn = self.is_attn[i]
-                shared = captured[i] if (r > 0 and captured is not None and is_attn) else None
-                win = None if (r == 0 or not sharing or not is_attn) else local_w
-                if r == 0 and sharing and is_attn:
-                    blk.attn._capture = {}
-                out = blk(out, shared=shared, window_override=win)
             if r == 0 and sharing:
-                captured = []
+                caps = []
                 for i, blk in enumerate(self.blocks):
                     if self.is_attn[i]:
-                        c = blk.attn._capture
-                        captured.append((c["k"], c["v"], c["pos"]))
-                        blk.attn._capture = None
+                        out, kv_cap = blk(out, return_kv=True)
+                        caps.append(kv_cap)
                     else:
-                        captured.append(None)
+                        out = blk(out)
+                        caps.append(None)
+                captured = caps
+            else:
+                for i, blk in enumerate(self.blocks):
+                    is_attn = self.is_attn[i]
+                    shared = captured[i] if (r > 0 and captured is not None and is_attn) else None
+                    win = None if (r == 0 or not sharing or not is_attn) else local_w
+                    out = blk(out, shared=shared, window_override=win)
             delta = out - h_in
             if self.orthogonal_write:
                 hh = h_in / h_in.norm(dim=-1, keepdim=True).clamp_min(1e-6)
                 delta = delta - (delta * hh).sum(-1, keepdim=True) * hh
             if self.write_norm:
                 delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
+            if not self.residual_fp32:
+                delta = delta.to(m.dtype)
             if self.stop_scalar and not self.act:
-                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
+                m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
                 if r < self.act_min_now:
                     # forced passes: no increment, so the counter cannot reach 1 yet. Zero, not
                     # one - saturating here would force a halt at the FIRST pass, which is the
@@ -757,7 +791,7 @@ class InnerLoopedNet(nn.Module):
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta * \
                     (remaining > 1e-3).to(m.dtype)
             else:
-                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta
+                m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
                 if self.state_norm:
                     m = F.rms_norm(m.float(), (self.d,)).to(m.dtype)
         if self.out_center is not None:
@@ -836,6 +870,11 @@ class Stage(nn.Module):
         super().__init__()
         self.d_parent = d_parent
         self.d = d_stage
+        self.residual_fp32 = bool(cfg.residual_fp32)
+        self.chunk_bucket = int(getattr(cfg, "chunk_bucket", 1) or 1)
+        self.need_diag_tensors = bool(
+            cfg.chunk_recon or cfg.next_chunk_head or cfg.inner_lookback > 0
+        )
         self.pad = PadTo(d_parent, d_stage)
         pattern = stage_pattern or cfg.mixer_pattern or "A"
         hybrid = any(ch.upper() != "A" for ch in pattern)
@@ -854,7 +893,7 @@ class Stage(nn.Module):
                     d_stage, cfg.block_size, win, cfg.ffn_mult,
                     flex=cfg.flex_attention, ls_init=cfg.layer_scale_init,
                     mixer=kind, layer_idx=base + i,
-                    residual_fp32=cfg.residual_fp32))
+                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align))
             return blocks
 
         self.enc = nn.ModuleList(make_blocks(n_enc, 0))
@@ -893,8 +932,13 @@ class Stage(nn.Module):
                 return self.residual_proj(h.float())
             return self.residual_up(self.residual_down(h.float()))
 
-    def forward(self, x):
-        x = self.pad(x.float())
+    def forward(self, x, collect_ios: list | None = None):
+        if self.residual_fp32:
+            x = self.pad(x.float())
+        else:
+            x = self.pad(x)
+            if x.is_cuda and torch.is_autocast_enabled("cuda"):
+                x = x.to(torch.get_autocast_dtype("cuda"))
         h = x
         for blk in self.enc:
             h = blk(h)
@@ -908,15 +952,30 @@ class Stage(nn.Module):
                 h = h - self.enc_center.to(h.dtype)
         h = self.enc_norm(h)
         p, b = self.router(h)
-        self._last_ios = (p, b)
+        ios = (p, b)
+        if collect_ios is not None:
+            collect_ios.append(ios)
+        if not torch.compiler.is_compiling():
+            self._last_ios = ios
         residual = self.residual_of(h)      # fp32 stream, zero-init at the start, or None
-        z, idx, _ = chunk_fast(h, b)
-        self._last_idx = idx                     # byte -> chunk map, for diagnostics only
-        self._last_z = z                         # live chunk state; the loop reads stage 1's
-        out = self.child(z)                      # back at d_stage after the child truncates
-        self._last_child_out = out               # v10-b's target source, before dechunk
+        h_chunk = (
+            h if (self.residual_fp32 or not (h.is_cuda and torch.is_autocast_enabled("cuda")))
+            else h.to(torch.get_autocast_dtype("cuda"))
+        )
+        z, idx, _ = chunk_fast(h_chunk, b, bucket=self.chunk_bucket)
+        if self.need_diag_tensors or not torch.compiler.is_compiling():
+            self._last_idx = idx                     # byte -> chunk map, for diagnostics only
+            self._last_z = z                         # live chunk state; the loop reads stage 1's
+        if collect_ios is not None and isinstance(self.child, Stage):
+            out = self.child(z, collect_ios=collect_ios)
+        else:
+            out = self.child(z)                      # back at d_stage after the child truncates
+        if self.need_diag_tensors or not torch.compiler.is_compiling():
+            self._last_child_out = out               # v10-b's target source, before dechunk
         d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
         y = d if residual is None else d + residual
+        if not self.residual_fp32 and y.is_cuda and torch.is_autocast_enabled("cuda"):
+            y = y.to(torch.get_autocast_dtype("cuda"))
         for blk in self.dec:
             y = blk(y)
         y = self.dec_norm(y)
@@ -1070,11 +1129,29 @@ class HNetV5ByteLM(nn.Module):
         # 4. zero-init head: logits exactly 0 at step 0, loss ln(256) = 5.545
         nn.init.zeros_(self.head.weight)
 
+    def prebuild_flex_masks(self, T: int):
+        """Pre-populate shared FlexAttention BlockMasks before torch.compile traces."""
+        if FlexWindowedAttention is None:
+            return
+        for m in self.modules():
+            if isinstance(m, FlexWindowedAttention):
+                w = m.window
+                if w is not None and w > 0 and T > w and T >= 128 and (T % 128) == 0:
+                    m._block_mask(T)
+                if m.flex_kv_sharing and get_kv_block_mask is not None and self.cfg.loop_kv_sharing:
+                    bucket = max(1, int(getattr(self.cfg, "chunk_bucket", 1) or 1))
+                    if bucket >= 64:
+                        dev = m.qkv.weight.device
+                        for mb in range(bucket, T + 1, bucket):
+                            get_kv_block_mask(mb, self.cfg.loop_local_window, dev)
+
     # ---- forward --------------------------------------------------------------
-    def forward(self, idx, targets=None):
+    def forward(self, idx, targets=None, return_router_ios: bool = False):
         x = self.tok_emb(idx)
-        self._last_emb = x
-        h = self.stage0(x)
+        if self.cfg.inner_lookback > 0 or not torch.compiler.is_compiling():
+            self._last_emb = x
+        ios = [] if return_router_ios else None
+        h = self.stage0(x, collect_ios=ios) if return_router_ios else self.stage0(x)
         logits = self.head(h)
         loss = None
         if targets is not None:
@@ -1083,10 +1160,13 @@ class HNetV5ByteLM(nn.Module):
             loss = self._chunk_recon_loss(idx, x, loss)
         if self.cfg.next_chunk_head and self.training:
             loss = self._next_chunk_loss(idx, loss)
-        if self.cfg.n_stages == 1:
-            self.router_ios = [self.stage0._last_ios]
-        else:
-            self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
+        if return_router_ios:
+            return logits, loss, ios
+        if not torch.compiler.is_compiling():
+            if self.cfg.n_stages == 1:
+                self.router_ios = [self.stage0._last_ios]
+            else:
+                self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
         return logits, loss
 
     def _lookback_hook(self, module, args):

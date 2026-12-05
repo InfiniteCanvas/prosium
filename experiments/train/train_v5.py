@@ -58,7 +58,7 @@ def build_config(args) -> HNetV5Config:
                            outer_layers=2, middle_layers=2,
                            decoder_layers=2, inner_loops=args.inner_loops,
                            window=32, window_stage1=16, block_size=args.block_size,
-                           ffn_mult=2.0,
+                           ffn_mult=2.0, ffn_align=args.ffn_align,
                            layer_scale_init=args.layer_scale_init,
                            flex_attention=args.flex_attention,
                            stage0_downsample_factor=args.stage0_downsample,
@@ -102,6 +102,9 @@ def build_config(args) -> HNetV5Config:
         cfg = HNetV5Config.small()
         cfg = replace(cfg, n_stages=args.n_stages, inner_loops=args.inner_loops,
                       block_size=args.block_size,
+                      ffn_align=args.ffn_align,
+                      chunk_bucket=args.chunk_bucket,
+                      flex_kv_sharing=args.flex_kv_sharing,
                       window_stage1=args.window_stage1,
                       layer_scale_init=args.layer_scale_init,
                       flex_attention=args.flex_attention,
@@ -444,6 +447,9 @@ def save_ckpt(model, opt, out: Path, step: int, cfg: HNetV5Config, args,
     torch.save({"model": model.state_dict(), "opt": opt.state_dict(), "step": step,
                 "hcfg": asdict(cfg), "arch": "hnet_v8", "args": vars(args),
                 "rng": torch.get_rng_state(),
+                "cuda_rng": torch.cuda.get_rng_state_all() if torch.cuda.is_available() else None,
+                "py_rng": random.getstate(),
+                "np_rng": np.random.get_state(),
                 # review 4: the python RNGs that draw the batches and the pass count were
                 # not saved, so a resume replayed the first batches from step 0
                 "data_rng": data_rng.getstate() if data_rng is not None else None,
@@ -484,6 +490,8 @@ def main():
     ap.add_argument("--target-bytes", type=float, default=16.3e9,
                     help="data budget; steps = target-bytes / bytes-per-step")
     ap.add_argument("--steps", type=int, default=0, help="override the computed step count")
+    ap.add_argument("--stop-step", type=int, default=0,
+                    help="checkpoint and exit after completing this step (keeps total --steps WSD schedule intact)")
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--grad-accum", type=int, default=4)
     ap.add_argument("--block-size", type=int, default=1024)
@@ -514,7 +522,19 @@ def main():
                     help="use flex_attention block masks for windowed attention (must be "
                          "enabled from initialisation: it changes kernel numerics)")
     ap.add_argument("--compile", action="store_true",
-                    help="compile outer blocks and dynamic inner module via torch.compile")
+                    help="enable torch.compile optimization")
+    ap.add_argument("--compile-scope", choices=["inner", "full"], default="inner",
+                    help="compile scope when --compile is set (inner=model.inner only; full=full model)")
+    ap.add_argument("--compile-mode",
+                    choices=["default", "reduce-overhead", "max-autotune-no-cudagraphs", "max-autotune"],
+                    default="default",
+                    help="torch.compile mode")
+    ap.add_argument("--ffn-align", type=int, default=0,
+                    help="round SwiGLU FFN hidden dim to this multiple (0=legacy 64; 128=Tensor Core align)")
+    ap.add_argument("--chunk-bucket", type=int, default=1,
+                    help="round chunk_fast padded sequence length up to this multiple (1=exact)")
+    ap.add_argument("--flex-kv-sharing", action="store_true",
+                    help="use FlexAttention BlockMask for cross-loop kv_sharing passes r>=1")
     ap.add_argument("--ratio-loss-weight", type=float, default=0.03,
                     help="Cartesia H-Net ratio-loss weight (paper uses 0.03)")
     ap.add_argument("--router-tie", action="store_true",
@@ -815,8 +835,11 @@ def main():
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         model.load_state_dict(ck["model"])
+        saved_mults = [g["_mult"] for g in opt.param_groups]
         try:
             opt.load_state_dict(ck["opt"])
+            for g, mult in zip(opt.param_groups, saved_mults):
+                g["_mult"] = mult
             print(f"restored optimizer state from {args.resume}", flush=True)
         except (KeyError, RuntimeError) as e:
             # Surgery checkpoints (e.g. a replaced router) change the parameter set, so
@@ -824,10 +847,19 @@ def main():
             # schedule still continues from ck["step"].
             print(f"optimizer state not reusable ({type(e).__name__}); starting fresh",
                   flush=True)
-        start = ck["step"] + 1
+        # save_ckpt writes `step + 1` after finishing index `step` (e.g. 100 after steps 0..99),
+        # so resume continues at `ck["step"]` without skipping a step or LR index.
+        start = int(ck["step"])
         if ck.get("rng") is not None:
             torch.set_rng_state(ck["rng"].cpu())
             print(f"restored RNG state from {args.resume}", flush=True)
+        if ck.get("cuda_rng") is not None and torch.cuda.is_available():
+            torch.cuda.set_rng_state_all([t.cpu() for t in ck["cuda_rng"]])
+            print("restored CUDA RNG state", flush=True)
+        if ck.get("py_rng") is not None:
+            random.setstate(ck["py_rng"])
+        if ck.get("np_rng") is not None:
+            np.random.set_state(ck["np_rng"])
         if ck.get("data_rng") is not None:
             rng.setstate(ck["data_rng"])
             print("restored data RNG state", flush=True)
@@ -835,9 +867,31 @@ def main():
             pass_rng.setstate(ck["pass_rng"])
         print(f"resumed {args.resume} at step {start}", flush=True)
 
+    train_model = model
     if args.compile and device == "cuda":
-        model.inner.compile(dynamic=True)
-        print("torch.compile enabled (dynamic inner)", flush=True)
+        if args.compile_scope == "full":
+            model.prebuild_flex_masks(args.block_size)
+            if args.flex_kv_sharing:
+                torch._dynamo.config.capture_scalar_outputs = False
+                torch._dynamo.config.cache_size_limit = max(
+                    torch._dynamo.config.cache_size_limit, 16
+                )
+                train_model = torch.compile(model, mode=args.compile_mode, fullgraph=False)
+                print(
+                    f"torch.compile enabled (full, fullgraph=False+flex_kv, mode={args.compile_mode})",
+                    flush=True,
+                )
+            else:
+                torch._dynamo.config.capture_scalar_outputs = True
+                train_model = torch.compile(model, mode=args.compile_mode, fullgraph=True)
+                print(
+                    f"torch.compile enabled (full, fullgraph=True, mode={args.compile_mode})",
+                    flush=True,
+                )
+        else:
+            model.inner.compile(dynamic=True, mode=args.compile_mode)
+            print(f"torch.compile enabled (dynamic inner, mode={args.compile_mode})",
+                  flush=True)
 
     try:
         import subprocess
@@ -915,7 +969,11 @@ def main():
             with torch.autocast("cuda" if use_amp else "cpu",
                                 dtype=torch.bfloat16 if use_amp else torch.float32,
                                 enabled=use_amp):
-                logits, loss = model(x, y)
+                if train_model is not model:
+                    logits, loss, _router_ios = train_model(x, y, return_router_ios=True)
+                    model.router_ios = _router_ios
+                else:
+                    logits, loss = model(x, y)
             model.inner._passes_override = None
             al, keepl, anchors = ratio_loss(model, cfg, ratio_w,
                                             chunk_rate_weight=args.chunk_rate_weight,
@@ -979,9 +1037,7 @@ def main():
             dt = max(time.time() - last, 1e-9)
             last = time.time()
             km = [float(np.mean(k)) if k else float("nan") for k in keeps]
-            n1 = (float(model.stage0._last_ios[1].float().sum(1).mean())
-                  if cfg.n_stages == 1
-                  else float(model.stage0.child._last_ios[1].float().sum(1).mean()))
+            n1 = float(model.router_ios[-1][1].float().sum(1).mean())
             # `acc` accumulates the model's LM cross-entropy only: the ratio, anchor, ponder
             # and recon terms all go to their own accumulators. So acc/ln2 IS the LM bpb and
             # always matches the console print. It previously read `acc_lm`, which is only
@@ -1164,6 +1220,8 @@ def main():
                     print(f"  SAMPLE {sm['prompt']!r} -> {sm['text']!r}", flush=True)
             model.train()
 
+        if args.stop_step and (step + 1) >= args.stop_step:
+            stop["flag"] = True
         if (step + 1) % args.ckpt_every == 0 or stop["flag"] or step == steps - 1:
             cu = save_ckpt(model, opt, out, step + 1, cfg, args, data_rng=rng, pass_rng=pass_rng)
             rotate_ckpts(out, args.ckpt_keep, args.milestone_every)

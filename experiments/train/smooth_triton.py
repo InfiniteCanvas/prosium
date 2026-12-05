@@ -38,6 +38,28 @@ def smooth_chunks_ref(x: torch.Tensor, p_starts: torch.Tensor) -> torch.Tensor:
     return torch.stack(outs, dim=1) if M > 0 else x.new_zeros(B, 0, D)
 
 
+def smooth_chunks_bwd_ref(
+    x: torch.Tensor, p_starts: torch.Tensor, z: torch.Tensor, gz: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Reference Python reverse-mode backward in FP32."""
+    x_f = x.float()
+    p_f = p_starts.float()
+    z_f = z.float()
+    gz_f = gz.float()
+    B, M, D = x_f.shape
+    gx = torch.zeros_like(x_f)
+    gp = torch.zeros_like(p_f)
+    g_next = x_f.new_zeros(B, D)
+    for m in range(M - 1, -1, -1):
+        pm = p_f[:, m : m + 1]
+        g_tot = gz_f[:, m] + g_next
+        gx[:, m] = pm * g_tot
+        z_prev = z_f[:, m - 1] if m > 0 else x_f.new_zeros(B, D)
+        gp[:, m] = (g_tot * (x_f[:, m] - z_prev)).sum(dim=-1)
+        g_next = (1.0 - pm) * g_tot
+    return gx.to(x.dtype), gp.to(p_starts.dtype)
+
+
 if _HAVE_TRITON:
 
     @triton.jit
@@ -45,8 +67,8 @@ if _HAVE_TRITON:
         x_ptr,
         p_ptr,
         z_ptr,
-        M: tl.constexpr,
-        D: tl.constexpr,
+        M,
+        D,
         stride_xb,
         stride_xm,
         stride_pb,
@@ -77,8 +99,8 @@ if _HAVE_TRITON:
         gz_ptr,
         gx_ptr,
         gp_part_ptr,
-        M: tl.constexpr,
-        D: tl.constexpr,
+        M,
+        D,
         stride_xb,
         stride_xm,
         stride_pb,
@@ -121,70 +143,87 @@ if _HAVE_TRITON:
 
             g_next = (1.0 - pm) * g_tot
 
-    class _SmoothChunksFn(torch.autograd.Function):
-        @staticmethod
-        def forward(ctx, x: torch.Tensor, p_starts: torch.Tensor) -> torch.Tensor:
-            x_f = x.float().contiguous()
-            p_f = p_starts.float().contiguous()
-            B, M, D = x_f.shape
-            if M == 0:
-                ctx.save_for_backward(x_f, p_f, x_f)
-                return x_f.new_zeros(B, 0, D)
-
-            z = torch.empty_like(x_f)
+    @torch.library.triton_op("prosium::smooth_chunks", mutates_args={})
+    def smooth_chunks_op(x: torch.Tensor, p_starts: torch.Tensor) -> torch.Tensor:
+        x_f = x.float().contiguous()
+        p_f = p_starts.float().contiguous()
+        B, M, D = x_f.shape
+        z = torch.empty_like(x_f)
+        if M > 0:
             BLOCK_D = 256
-            grid = (B, triton.cdiv(D, BLOCK_D))
-            _smooth_fwd_kernel[grid](
+            grid = lambda meta: (B, triton.cdiv(D, meta["BLOCK_D"]))
+            torch.library.wrap_triton(_smooth_fwd_kernel)[grid](
                 x_f,
                 p_f,
                 z,
-                M=M,
-                D=D,
-                stride_xb=x_f.stride(0),
-                stride_xm=x_f.stride(1),
-                stride_pb=p_f.stride(0),
-                stride_pm=p_f.stride(1),
+                M,
+                D,
+                x_f.stride(0),
+                x_f.stride(1),
+                p_f.stride(0),
+                p_f.stride(1),
                 BLOCK_D=BLOCK_D,
             )
-            ctx.save_for_backward(x_f, p_f, z)
-            return z
+        return z
 
-        @staticmethod
-        def backward(ctx, gz: torch.Tensor):
-            x_f, p_f, z = ctx.saved_tensors
-            B, M, D = x_f.shape
-            if M == 0:
-                return torch.zeros_like(x_f), torch.zeros_like(p_f)
+    @smooth_chunks_op.register_kernel("cpu")
+    def _smooth_chunks_cpu(x: torch.Tensor, p_starts: torch.Tensor) -> torch.Tensor:
+        return smooth_chunks_ref(x, p_starts)
 
-            gz_f = gz.float().contiguous()
-            gx = torch.empty_like(x_f)
-            BLOCK_D = 256
-            n_d_blocks = triton.cdiv(D, BLOCK_D)
-            gp_part = torch.empty((B, n_d_blocks, M), device=x_f.device, dtype=torch.float32)
-            grid = (B, n_d_blocks)
-            _smooth_bwd_kernel[grid](
+    @torch.library.triton_op("prosium::smooth_chunks_bwd", mutates_args={})
+    def smooth_chunks_bwd_op(
+        x: torch.Tensor, p_starts: torch.Tensor, z: torch.Tensor, gz: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        x_f = x.float().contiguous()
+        p_f = p_starts.float().contiguous()
+        z_f = z.float().contiguous()
+        gz_f = gz.float().contiguous()
+        B, M, D = x_f.shape
+        gx = torch.zeros_like(x_f)
+        BLOCK_D = 256
+        n_d_blocks = (D + BLOCK_D - 1) // BLOCK_D
+        gp_part = torch.zeros((B, n_d_blocks, M), device=x_f.device, dtype=torch.float32)
+        if M > 0:
+            grid = lambda meta: (B, triton.cdiv(D, meta["BLOCK_D"]))
+            torch.library.wrap_triton(_smooth_bwd_kernel)[grid](
                 x_f,
                 p_f,
-                z,
+                z_f,
                 gz_f,
                 gx,
                 gp_part,
-                M=M,
-                D=D,
-                stride_xb=x_f.stride(0),
-                stride_xm=x_f.stride(1),
-                stride_pb=p_f.stride(0),
-                stride_pm=p_f.stride(1),
-                stride_gpb=gp_part.stride(0),
-                stride_gpk=gp_part.stride(1),
+                M,
+                D,
+                x_f.stride(0),
+                x_f.stride(1),
+                p_f.stride(0),
+                p_f.stride(1),
+                gp_part.stride(0),
+                gp_part.stride(1),
                 BLOCK_D=BLOCK_D,
             )
-            gp = gp_part[:, 0, :] if n_d_blocks == 1 else gp_part.sum(dim=1)
-            return gx, gp
+        gp = gp_part.sum(dim=1)
+        return gx.to(x.dtype), gp.to(p_starts.dtype)
+
+    @smooth_chunks_bwd_op.register_kernel("cpu")
+    def _smooth_chunks_bwd_cpu(
+        x: torch.Tensor, p_starts: torch.Tensor, z: torch.Tensor, gz: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        return smooth_chunks_bwd_ref(x, p_starts, z, gz)
+
+    def _smooth_setup_context(ctx, inputs, output):
+        x, p_starts = inputs
+        ctx.save_for_backward(x, p_starts, output)
+
+    def _smooth_backward(ctx, gz: torch.Tensor):
+        x, p_starts, z = ctx.saved_tensors
+        return smooth_chunks_bwd_op(x, p_starts, z, gz)
+
+    smooth_chunks_op.register_autograd(_smooth_backward, setup_context=_smooth_setup_context)
 
 
 def smooth_chunks_fast(x: torch.Tensor, p_starts: torch.Tensor) -> torch.Tensor:
-    """Fused Triton EMA smoothing on CUDA; exact Python fallback on CPU."""
-    if _HAVE_TRITON and x.is_cuda:
-        return _SmoothChunksFn.apply(x, p_starts)
+    """Fused Triton EMA smoothing (torch.library.triton_op); exact Python fallback if Triton absent."""
+    if _HAVE_TRITON:
+        return smooth_chunks_op(x, p_starts)
     return smooth_chunks_ref(x, p_starts)

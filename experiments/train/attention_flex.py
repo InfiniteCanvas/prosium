@@ -37,6 +37,8 @@ except Exception:                           # pragma: no cover - older torch
     _HAVE_FLEX = False
 
 _FLEX_FN = None
+_BM_CACHE: dict[tuple[int, int, object], object] = {}
+_KV_BM_CACHE: dict[tuple[int, int, object], object] = {}
 
 
 def _flex_fn():
@@ -46,39 +48,103 @@ def _flex_fn():
     return _FLEX_FN
 
 
+def get_block_mask(T: int, window: int, device):
+    """Build or fetch a shared FlexAttention causal sliding-window BlockMask."""
+    key = (int(T), int(window), device)
+    if key not in _BM_CACHE:
+        w = int(window)
+
+        def mask_mod(_b, _h, q, kv):
+            return (q >= kv) & ((q - kv) <= w)
+
+        _BM_CACHE[key] = create_block_mask(mask_mod, 1, 1, int(T), int(T), device=device)
+    return _BM_CACHE[key]
+
+
+def get_kv_block_mask(M: int, window: int, device):
+    """Build or fetch a shared FlexAttention BlockMask for cross-loop KV sharing.
+
+    Queries [0..M) attend causally to shared keys [0..M) and within causal window
+    [q - w, q] to own keys [M..2M). Matches WindowedAttention's explicit shared mask.
+    """
+    key = (int(M), int(window), device)
+    if key not in _KV_BM_CACHE:
+        m = int(M)
+        w = int(window)
+
+        def mask_mod(_b, _h, qi, kvi):
+            kpos = kvi % m
+            is_own = kvi >= m
+            return (qi >= kpos) & ((~is_own) | ((qi - kpos) <= w))
+
+        _KV_BM_CACHE[key] = create_block_mask(mask_mod, 1, 1, m, 2 * m, device=device)
+    return _KV_BM_CACHE[key]
+
+
 class FlexWindowedAttention(WindowedAttention):
     """Drop-in replacement for WindowedAttention with the same mask and faster kernels."""
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, flex_kv_sharing: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self._bm_cache: dict = {}
+        self.flex_kv_sharing = flex_kv_sharing
 
     def _block_mask(self, T: int):
-        key = (T, self.window)
-        if key not in self._bm_cache:
-            w = self.window
+        return get_block_mask(T, self.window, self.qkv.weight.device)
 
-            def mask_mod(_b, _h, q, kv):
-                return (q >= kv) & ((q - kv) <= w)
-
-            self._bm_cache[key] = create_block_mask(
-                mask_mod, 1, 1, T, T, device=self.qkv.weight.device)
-        return self._bm_cache[key]
-
-    def forward(self, x, attn_bias=None, cache=None, shared=None, window_override=None):
+    def forward(
+        self,
+        x,
+        attn_bias=None,
+        cache=None,
+        shared=None,
+        window_override=None,
+        return_kv: bool = False,
+    ):
         B, T, C = x.shape
+        if (
+            _HAVE_FLEX
+            and self.flex_kv_sharing
+            and shared is not None
+            and window_override is not None
+            and cache is None
+            and attn_bias is None
+            and not return_kv
+            and T >= 64
+        ):
+            shared_k, shared_v, _ = shared
+            if shared_k.shape[2] == T:
+                q, k, v = self.qkv(x).split(C, dim=2)
+                q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+                k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+                v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+                q, k = self._rope(q, k, T, 0)
+                k = torch.cat([shared_k, k], dim=2)
+                v = torch.cat([shared_v, v], dim=2)
+                bm = get_kv_block_mask(T, int(window_override), q.device)
+                if torch.compiler.is_compiling():
+                    o = flex_attention(q, k, v, block_mask=bm)
+                else:
+                    o = _flex_fn()(q, k, v, block_mask=bm)
+                o = o.transpose(1, 2).contiguous().view(B, T, C)
+                return self.proj(o)
         if (
             not _HAVE_FLEX
             or cache is not None
             or shared is not None
             or attn_bias is not None
             or window_override is not None
+            or return_kv
             or T < 128
             or (T % 128) != 0
         ):
             return super().forward(
-                x, attn_bias=attn_bias, cache=cache, shared=shared,
+                x,
+                attn_bias=attn_bias,
+                cache=cache,
+                shared=shared,
                 window_override=window_override,
+                return_kv=return_kv,
             )
         w = self.window
         if w is None or w <= 0:
@@ -92,6 +158,8 @@ class FlexWindowedAttention(WindowedAttention):
             o = F.scaled_dot_product_attention(
                 q, k, v, is_causal=True,
                 dropout_p=self.dropout if self.training else 0.0)
+        elif torch.compiler.is_compiling():
+            o = flex_attention(q, k, v, block_mask=self._block_mask(T))
         else:
             o = _flex_fn()(q, k, v, block_mask=self._block_mask(T))
         o = o.transpose(1, 2).contiguous().view(B, T, C)

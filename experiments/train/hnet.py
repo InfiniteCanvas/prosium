@@ -30,6 +30,7 @@ must be the gate on whether this pays off - not bpb alone.
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 import torch
@@ -127,8 +128,7 @@ class Router(nn.Module):
         if T < 2:
             p = torch.ones(B, T, device=x.device, dtype=x.dtype)
             return p, p
-        from contextlib import nullcontext
-        ctx = torch.autocast("cuda", enabled=False) if torch.cuda.is_available() else nullcontext()
+        ctx = torch.autocast("cuda", enabled=False) if x.is_cuda else nullcontext()
         with ctx:
             # Keep the router arithmetic in fp32. Under trainer autocast the projections
             # would otherwise run in bf16 and round the cosine to ~1e-3, which is the same

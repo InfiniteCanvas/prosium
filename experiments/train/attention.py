@@ -78,10 +78,9 @@ class WindowedAttention(nn.Module):
         t = torch.arange(seq_len, dtype=torch.float32, device=self.inv_freq.device)
         freqs = torch.outer(t, self.inv_freq)
         emb = torch.cat((freqs, freqs), dim=-1)
-        # plain attributes, not buffers: they must not bloat the checkpoint, and they are
-        # pure functions of the config
-        self._cos = emb.cos()
-        self._sin = emb.sin()
+        # non-persistent buffers: move with model.to(device) once, never bloat checkpoints
+        self.register_buffer("_cos", emb.cos(), persistent=False)
+        self.register_buffer("_sin", emb.sin(), persistent=False)
         self._cache_len = seq_len
 
     def _extend_rope(self, need: int):
@@ -120,7 +119,7 @@ class WindowedAttention(nn.Module):
         return q * cos + self._rotate_half(q) * sin, k * cos + self._rotate_half(k) * sin
 
     def forward(self, x, attn_bias=None, cache=None, shared=None,
-                window_override=None):
+                window_override=None, return_kv: bool = False):
         """Causal self-attention.
 
         window_override:
@@ -227,12 +226,16 @@ class WindowedAttention(nn.Module):
                     q, k, v, attn_mask=mask,
                     dropout_p=self.dropout if self.training else 0.0,
                 )
-        if getattr(self, "_capture", None) is not None:
+        kv_cap = None
+        if return_kv:
+            kv_cap = (own_k, own_v, own_pos)
+        elif getattr(self, "_capture", None) is not None:
             # save this pass's own K/V so a later loop can reuse it as shared context
             self._capture["k"], self._capture["v"] = own_k, own_v
             self._capture["pos"] = own_pos
         y = y.transpose(1, 2).contiguous().view(B, T, C)
-        return self.proj(y)
+        out = self.proj(y)
+        return (out, kv_cap) if return_kv else out
 
 class WindowedAttention2D(nn.Module):
     """Windowed attention over a 2D grid of patches, with factorised (row, col) RoPE.

@@ -86,10 +86,11 @@ def _heads(d: int) -> int:
 
 
 class FFN(nn.Module):
-    def __init__(self, d_model: int, mult: float = 3.6):
+    def __init__(self, d_model: int, mult: float = 3.6, align: int = 0):
         super().__init__()
         hidden = int(d_model * mult * 2 / 3)
-        hidden = 64 * max(1, round(hidden / 64))
+        a = int(align) if align and align > 0 else 64
+        hidden = a * max(1, round(hidden / a))
         self.w1 = nn.Linear(d_model, hidden, bias=False)
         self.w3 = nn.Linear(d_model, hidden, bias=False)
         self.w2 = nn.Linear(hidden, d_model, bias=False)
