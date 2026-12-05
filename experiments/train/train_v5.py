@@ -42,6 +42,23 @@ from sample_panel import sample_full_forward         # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def _host_ram_used_gib() -> float:
+    """Return host RAM currently used (MemTotal - MemAvailable) in GiB from /proc/meminfo."""
+    try:
+        tot = avail = 0
+        with open("/proc/meminfo", "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith("MemTotal:"):
+                    tot = int(line.split()[1])
+                elif line.startswith("MemAvailable:"):
+                    avail = int(line.split()[1])
+                if tot and avail:
+                    break
+        return (tot - avail) / 1048576.0 if tot > 0 else 0.0
+    except Exception:
+        return 0.0
+
+
 def lr_at(step: int, total: int, warmup: int, decay_frac: float) -> float:
     if step < warmup:
         return (step + 1) / max(warmup, 1)
@@ -718,6 +735,12 @@ def main():
                     help="bytes of mathematics in the mix")
     ap.add_argument("--code-path", default=str(ROOT / "data/processed/code.jsonl"))
     ap.add_argument("--math-path", default=str(ROOT / "data/processed/math.jsonl"))
+    ap.add_argument("--epub-npy", default=None,
+                    help="packed uint8 .npy training buffer for EPUB/LN prose")
+    ap.add_argument("--epub-eval-npy", default=None,
+                    help="packed uint8 .npy held-out eval buffer for EPUB/LN prose")
+    ap.add_argument("--epub-frac", type=float, default=0.0,
+                    help="fraction of training sequences drawn from --epub-npy (0.0=disabled)")
     ap.add_argument("--cache-dir", default=str(ROOT / "data/processed/v5cache"))
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--arch", choices=["small", "tiny"], default="small")
@@ -775,8 +798,14 @@ def main():
 
     # a synthetic source is unbounded - every batch is freshly generated - so its quota
     # counts as corpus for this guard. A prose-only smoke run still has to clear 300 MB.
+    epub_corpus_bytes = (
+        Path(args.epub_npy).stat().st_size
+        if (args.epub_npy and args.epub_frac > 0 and Path(args.epub_npy).exists())
+        else 0
+    )
     total_corpus_bytes = (args.fineweb_bytes + args.gutenberg_bytes +
-                          args.code_bytes + args.math_bytes + args.synth_bytes)
+                          args.code_bytes + args.math_bytes + args.synth_bytes +
+                          epub_corpus_bytes)
     if total_corpus_bytes < 300_000_000 and not (args.allow_small_corpus or args.smoke):
         sys.exit("refusing <300 MB of corpus (AGENTS.md 'Smoke tests'); pass "
                  "--allow-small-corpus or --smoke and do not use the result as evidence")
@@ -811,6 +840,8 @@ def main():
             code_path=args.code_path, math_path=args.math_path,
             code_bytes=int(args.code_bytes), math_bytes=int(args.math_bytes),
             synth_bytes=int(args.synth_bytes),
+            epub_npy=args.epub_npy, epub_eval_npy=args.epub_eval_npy,
+            epub_frac=args.epub_frac,
             cache_dir=args.cache_dir)
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
@@ -959,9 +990,13 @@ def main():
             model.inner.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
         acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = acc_recon = acc_lm = 0.0
+        acc_epub_frac = acc_fw_frac = 0.0
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
+            _bf = getattr(corpus, "last_batch_fracs", None) or {}
+            acc_epub_frac += float(_bf.get("epub", 0.0)) / args.grad_accum
+            acc_fw_frac += float(_bf.get("fineweb", 0.0)) / args.grad_accum
             if _rand_passes is not None:
                 # v11: draw the pass count per micro-batch, so the pass curve is measured in
                 # distribution. Reset to None so eval/diagnostics still use every gate.
@@ -1054,15 +1089,20 @@ def main():
                    "mem_alloc_gb": round(torch.cuda.memory_allocated() / 1e9, 1)
                    if use_amp else 0.0,
                    "mem_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 1)
-                   if use_amp else 0.0}
+                   if use_amp else 0.0,
+                   "host_ram_gib": round(_host_ram_used_gib(), 2)}
+            if args.epub_frac > 0:
+                rec["epub_frac"] = round(acc_epub_frac, 4)
+                rec["fineweb_frac"] = round(acc_fw_frac, 4)
             log_f.write(json.dumps(rec) + "\n")
             log_f.flush()
             print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
                   f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} n1={n1:.0f} "
+                  + (f"epub={acc_epub_frac:.2f} " if args.epub_frac > 0 else "")
                   + (f"passes={acc_ponder:.2f} "
                      if (args.inner_act or args.inner_stop_scalar) else "")
                   + (f"recon={rec['recon']:.3f} " if rec.get("recon") is not None else "")
-                  + f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G",
+                  + f"{rec['bytes_per_s']/1e3:.1f} KB/s mem={rec['mem_alloc_gb']:.1f}G ram={rec['host_ram_gib']:.1f}G",
                   flush=True)
             pass
 
@@ -1084,8 +1124,8 @@ def main():
                         model, corpus, "gutenberg", device, args.eval_batches,
                         args.batch_size, args.block_size)
                     rec["heldout_gutenberg_bpb"] = rec["heldout_gutenberg"] / math.log(2)
-                for extra in ("code", "math", "synth"):
-                    if extra in corpus.eval_bufs:
+                for extra in ("code", "math", "synth", "epub"):
+                    if extra in corpus.eval_bufs and len(corpus.eval_bufs[extra]) > args.block_size + 1:
                         rec[f"heldout_{extra}"] = eval_bpb(
                             model, corpus, extra, device, args.eval_batches,
                             args.batch_size, args.block_size)
@@ -1148,8 +1188,8 @@ def main():
             rc = rec["recall"].get("500", {})
             rp = rec["rep"]
             extra_str = "".join(
-                f" {k[9:13]}={rec[k]:.4f}"
-                for k in ("heldout_code_bpb", "heldout_math_bpb", "heldout_synth_bpb")
+                f" {k[8:-4]}={rec[k]:.4f}"
+                for k in ("heldout_code_bpb", "heldout_math_bpb", "heldout_synth_bpb", "heldout_epub_bpb")
                 if k in rec)
             prose = "".join(
                 f" {k}={rec[k]:.4f}" for k in ("heldout_fineweb_bpb",

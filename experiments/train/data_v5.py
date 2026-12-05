@@ -125,6 +125,9 @@ class MixedCorpus:
         code_bytes: int = 0,
         math_bytes: int = 0,
         synth_bytes: int = 0,
+        epub_npy: str | Path | None = None,
+        epub_eval_npy: str | Path | None = None,
+        epub_frac: float = 0.0,
         eval_bytes: int = 64_000_000,
         min_doc_bytes: int = 2048,
         seed: int = 0,
@@ -135,6 +138,9 @@ class MixedCorpus:
         self.eval_bufs: dict[str, np.ndarray] = {}
         self.probe_docs: list[bytes] = []
         self.seed = seed
+        self.last_batch_fracs: dict[str, float] = {}
+        if not (0.0 <= epub_frac <= 1.0):
+            raise ValueError(f"epub_frac must be in [0, 1], got {epub_frac}")
 
         # a zero quota means the source is absent, not empty: building it anyway costs a
         # pass over the whole JSONL. A curriculum stage that trains on synthetic maths alone
@@ -181,10 +187,42 @@ class MixedCorpus:
         if self.synth is not None:
             available.add("synth")
         total = float(sum(v for k, v in sizes.items() if k in available))
-        self.weights = {k: v / total for k, v in sizes.items() if k in available}
+        base_weights = {k: v / total for k, v in sizes.items() if k in available} if total > 0 else {}
+
+        if epub_frac > 0.0:
+            if not epub_npy or not Path(epub_npy).exists():
+                raise FileNotFoundError(f"epub_frac={epub_frac} requires valid --epub-npy, got {epub_npy}")
+            ebuf = self._load_npy(epub_npy)
+            self.bufs["epub"] = ebuf
+            if verbose:
+                print(f"MixedCorpus epub: train {ebuf.nbytes/1e6:.1f} MB", flush=True)
+            if base_weights and epub_frac < 1.0:
+                self.weights = {k: v * (1.0 - epub_frac) for k, v in base_weights.items()}
+                self.weights["epub"] = float(epub_frac)
+            else:
+                self.weights = {"epub": 1.0}
+        else:
+            self.weights = base_weights
+
+        if epub_eval_npy:
+            ep = Path(epub_eval_npy)
+            if not ep.exists():
+                raise FileNotFoundError(f"--epub-eval-npy not found: {ep}")
+            eeval = self._load_npy(ep)
+            self.eval_bufs["epub"] = eeval
+            if verbose:
+                print(f"MixedCorpus epub eval: {eeval.nbytes/1e6:.1f} MB", flush=True)
+
         if verbose:
             print("MixedCorpus weights: " + " ".join(
                 f"{k}={v:.3f}" for k, v in self.weights.items()), flush=True)
+
+    @staticmethod
+    def _load_npy(path: str | Path) -> np.ndarray:
+        arr = np.load(path) if os.environ.get("PROSIUM_CACHE_EAGER") == "1" else np.load(path, mmap_mode="r")
+        if arr.ndim != 1 or arr.dtype != np.uint8:
+            raise ValueError(f"expected 1D uint8 .npy at {path}, got shape={arr.shape}, dtype={arr.dtype}")
+        return arr
 
     # ------------------------------------------------------------------ sources
     def _fineweb(self, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose):
@@ -410,34 +448,88 @@ class MixedCorpus:
 
     # ------------------------------------------------------------------ batches
     def get_batch(self, batch_size, block_size, rng: random.Random, device="cuda"):
-        """One batch, drawn from one source (50/50) — the mixture is by batch."""
+        """One batch; legacy batch-level mix, or exact per-sequence mix when epub is present."""
         import torch
-        r = rng.random()
-        acc = 0.0
-        src = "fineweb"
-        for k, w in self.weights.items():
-            acc += w
-            if r <= acc:
-                src = k
-                break
-        if src == "synth":
-            # fresh documents for this batch; slice windows out of them
-            # Independent windows - see the note in curriculum.py. The old form gave every
-            # example the same ~2.3 KB of text at four offsets.
-            stride = block_size + 1 + 64
-            buf = self.synth.sample_bytes(batch_size * stride, rng)
-            starts = [i * stride + rng.randrange(64) for i in range(batch_size)]
+        if "epub" not in self.weights:
+            r = rng.random()
+            acc = 0.0
+            src = next(iter(self.weights))
+            for k, w in self.weights.items():
+                acc += w
+                if r <= acc:
+                    src = k
+                    break
+            self.last_batch_fracs = {k: (1.0 if k == src else 0.0) for k in self.weights}
+            if src == "synth":
+                # fresh documents for this batch; slice windows out of them
+                # Independent windows - see the note in curriculum.py. The old form gave every
+                # example the same ~2.3 KB of text at four offsets.
+                stride = block_size + 1 + 64
+                buf = self.synth.sample_bytes(batch_size * stride, rng)
+                starts = [i * stride + rng.randrange(64) for i in range(batch_size)]
+                x = np.stack([buf[s:s + block_size] for s in starts])
+                y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
+                return (torch.from_numpy(x.astype(np.int64)).to(device),
+                        torch.from_numpy(y.astype(np.int64)).to(device))
+            buf = self.bufs[src]
+            n = len(buf) - block_size - 1
+            if n <= 0:
+                raise ValueError(f"{src} buffer smaller than block_size")
+            starts = [rng.randrange(n) for _ in range(batch_size)]
             x = np.stack([buf[s:s + block_size] for s in starts])
             y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
             return (torch.from_numpy(x.astype(np.int64)).to(device),
                     torch.from_numpy(y.astype(np.int64)).to(device))
-        buf = self.bufs[src]
-        n = len(buf) - block_size - 1
-        if n <= 0:
-            raise ValueError(f"{src} buffer smaller than block_size")
-        starts = [rng.randrange(n) for _ in range(batch_size)]
-        x = np.stack([buf[s:s + block_size] for s in starts])
-        y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
+
+        w_epub = self.weights["epub"]
+        exact = batch_size * w_epub
+        n_epub = int(exact) + (1 if rng.random() < (exact - int(exact)) else 0)
+        n_epub = min(batch_size, max(0, n_epub))
+        n_other = batch_size - n_epub
+
+        rows: list[tuple[np.ndarray, np.ndarray]] = []
+        counts: dict[str, int] = {k: 0 for k in self.weights}
+        if n_epub > 0:
+            ebuf = self.bufs["epub"]
+            en = len(ebuf) - block_size - 1
+            if en <= 0:
+                raise ValueError("epub buffer smaller than block_size")
+            for _ in range(n_epub):
+                s = rng.randrange(en)
+                rows.append((ebuf[s:s + block_size], ebuf[s + 1:s + 1 + block_size]))
+            counts["epub"] = n_epub
+
+        if n_other > 0:
+            other_items = [(k, w) for k, w in self.weights.items() if k != "epub" and w > 0]
+            other_tot = sum(w for _, w in other_items)
+            other_norm = [(k, w / other_tot) for k, w in other_items]
+            for _ in range(n_other):
+                r = rng.random()
+                acc = 0.0
+                src = other_norm[0][0]
+                for k, w in other_norm:
+                    acc += w
+                    if r <= acc:
+                        src = k
+                        break
+                counts[src] = counts.get(src, 0) + 1
+                if src == "synth":
+                    stride = block_size + 1 + 64
+                    sbuf = self.synth.sample_bytes(stride, rng)
+                    s = rng.randrange(64)
+                    rows.append((sbuf[s:s + block_size], sbuf[s + 1:s + 1 + block_size]))
+                else:
+                    buf = self.bufs[src]
+                    n = len(buf) - block_size - 1
+                    if n <= 0:
+                        raise ValueError(f"{src} buffer smaller than block_size")
+                    s = rng.randrange(n)
+                    rows.append((buf[s:s + block_size], buf[s + 1:s + 1 + block_size]))
+
+        rng.shuffle(rows)
+        x = np.stack([xr for xr, _ in rows])
+        y = np.stack([yr for _, yr in rows])
+        self.last_batch_fracs = {k: c / batch_size for k, c in counts.items()}
         return (torch.from_numpy(x.astype(np.int64)).to(device),
                 torch.from_numpy(y.astype(np.int64)).to(device))
 
