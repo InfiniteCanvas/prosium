@@ -11,6 +11,10 @@ Git-tracked benchmark reports, raw JSON/JSONL probe measurements, and standalone
   - [`stab_fp32_probe_abl_64k.json`](./v15-gb10-roofline/stab_fp32_probe_abl_64k.json) · [`stab_fp32_probe_pass_norms.json`](./v15-gb10-roofline/stab_fp32_probe_pass_norms.json)
   - [`stab_bf16_probe_abl_64k.json`](./v15-gb10-roofline/stab_bf16_probe_abl_64k.json) · [`stab_bf16_probe_pass_norms.json`](./v15-gb10-roofline/stab_bf16_probe_pass_norms.json)
   - `v15a-wide` (`256/1024, L=4, R=4, 50.02M`) comparison: [`wide_gemm_roofline.json`](./v15-gb10-roofline/wide_gemm_roofline.json) · [`wide_sweep_results.jsonl`](./v15-gb10-roofline/wide_sweep_results.jsonl) · [`stab_bf16_wide_probe_abl_64k.json`](./v15-gb10-roofline/stab_bf16_wide_probe_abl_64k.json) · [`stab_bf16_wide_probe_pass_norms.json`](./v15-gb10-roofline/stab_bf16_wide_probe_pass_norms.json)
+- **[`v15a/`](./v15a/README.md)** — Full `60k`-step (`7.86 GB`) `48.66M` WSD pretraining (`75/25` FineWeb/LN-EPUB `0→48k`, `35/65` cooldown `48k→60k`), pre/post-cooldown 64 KB `probe_abl` & `probe_pass_norms`, full `R=1..4` pass curves, entity & chunk-boundary diagnostics, and LN-EPUB dataset audit:
+  - Phase 1 (`48k`): [`phase1_probe_abl_fineweb_64k.json`](./v15a/phase1_probe_abl_fineweb_64k.json) · [`phase1_probe_abl_epub_64k.json`](./v15a/phase1_probe_abl_epub_64k.json) · [`phase1_probe_pass_norms.json`](./v15a/phase1_probe_pass_norms.json)
+  - Phase 2 (`60k`): [`phase2_probe_abl_fineweb_64k.json`](./v15a/phase2_probe_abl_fineweb_64k.json) · [`phase2_probe_abl_epub_64k.json`](./v15a/phase2_probe_abl_epub_64k.json) · [`phase2_probe_pass_norms.json`](./v15a/phase2_probe_pass_norms.json)
+  - `R=1..4` pass curves & entity probes: [`phase2_pass_curve_fineweb_64k.json`](./v15a/phase2_pass_curve_fineweb_64k.json) · [`phase2_pass_curve_epub_64k.json`](./v15a/phase2_pass_curve_epub_64k.json) · [`entity_handling_fineweb.json`](./v15a/entity_handling_fineweb.json) · [`entity_handling_epub.json`](./v15a/entity_handling_epub.json) · [`ln_epub_audit.json`](./v15a/ln_epub_audit.json)
 
 ## Model Generation Samples
 
@@ -20,3 +24,5 @@ Git-tracked benchmark reports, raw JSON/JSONL probe measurements, and standalone
 - **`v14` (`D`, `v14-proj`, `v14-R4`, `v14-kv`, `v14-pcc`, `v14-iso`) — [`samples/v14/`](./samples/v14/):**
   - Prose panel (12 prompts): [`v14_prose_samples.html`](./samples/v14/v14_prose_samples.html) · [`v14_prose_samples.md`](./samples/v14/v14_prose_samples.md) · [`v14_prose_samples.json`](./samples/v14/v14_prose_samples.json)
   - RPG NPC barks (20 prompts, replay-controlled): [`v14_rpg_bark_samples.html`](./samples/v14/v14_rpg_bark_samples.html) · [`v14_rpg_bark_samples.md`](./samples/v14/v14_rpg_bark_samples.md)
+- **`v15a` (`v15a-48k` vs `v15a-60k`, `48.66M`) — [`samples/v15a/`](./samples/v15a/):**
+  - Prose panel (12 prompts, `400` bytes): [`v15a_prose_samples.html`](./samples/v15a/v15a_prose_samples.html) · [`v15a_prose_samples.md`](./samples/v15a/v15a_prose_samples.md) · [`v15a_prose_samples.json`](./samples/v15a/v15a_prose_samples.json)

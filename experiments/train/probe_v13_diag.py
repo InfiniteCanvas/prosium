@@ -349,6 +349,8 @@ def main() -> int:
     ap.add_argument("--eval-npy", default="data/processed/v5cache/fineweb_11500mb.eval.npy")
     ap.add_argument("--out-dir", default="runs/v13-step3/wp1")
     ap.add_argument("--pass-curve-only", action="store_true")
+    ap.add_argument("--entity-only", action="store_true")
+    ap.add_argument("--entity-ckpts", nargs="+", default=None, help="label=path pairs for --entity-only")
     ap.add_argument("--ckpt", default=None)
     ap.add_argument("--out", default=None)
     ap.add_argument("--device", default="cuda")
@@ -356,6 +358,33 @@ def main() -> int:
 
     dev = args.device if torch.cuda.is_available() else "cpu"
     eval_npy = Path(args.eval_npy)
+
+    if args.entity_only:
+        if not args.entity_ckpts or not args.out:
+            raise SystemExit("--entity-only requires --entity-ckpts and --out")
+        ckpts = {}
+        for spec in args.entity_ckpts:
+            if "=" not in spec:
+                raise SystemExit(f"expected label=path in --entity-ckpts, got {spec!r}")
+            lbl, path = spec.split("=", 1)
+            ckpts[lbl.strip()] = path.strip()
+        out_path = Path(args.out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        print(f"=== Single-corpus entity diagnostics ({eval_npy}) ===")
+        ent = run_entity_diagnostics(ckpts, eval_npy, out_path, dev)
+        for arm, d in ent["arms"].items():
+            ns = d["name_split"]
+            rec500 = d["recall_probe"]["500"]
+            inv_m = d["mention_1_to_5"]["invented"]
+            re_inv = d["re_emission"]["invented"]
+            vt_hits = re_inv["per_name"]["Vaelthorn"]
+            print(
+                f"  {arm:8s}: word0={ns['word_stage0']:.3f} name0={ns['name_stage0']:.3f} (n={ns['n']}) | "
+                f"recall500={rec500['margin']:+.4f} | inv m1->m5={inv_m['first']:.3f}->{inv_m['fifth']:.3f} | "
+                f"reemit_inv={re_inv['hits']}/{re_inv['n']} (Vaelthorn={vt_hits['hits']}/{vt_hits['n']})"
+            )
+        print(f"Saved entity diagnostics to {out_path}")
+        return 0
 
     if args.pass_curve_only:
         if not args.ckpt or not args.out:

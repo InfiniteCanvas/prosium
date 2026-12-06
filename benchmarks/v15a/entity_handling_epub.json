@@ -1,0 +1,353 @@
+{
+  "eval_npy": "data/processed/v5cache/ln_epub_eval.npy",
+  "mention_template": "The stranger called himself %s. %s had come from the north, and %s was afraid. Nobody had heard of %s before, yet %s spoke as though we knew him. ",
+  "reemission_template": "%s said that %s would arrive before dawn, and %s waited all night for %s to come.",
+  "arms": {
+    "v15a-48k": {
+      "ckpt": "runs/v15a-phase1/ckpt_0048000.pt",
+      "step": 48000,
+      "n_params": 48661632,
+      "name_split": {
+        "n": 82,
+        "word_stage0": 1.0,
+        "name_stage0": 1.0,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Shemhazar",
+          "orig_marked": "nd the s|u|rprise at|tack|-H|a|zam|a S|he|m|h|az|ar,| kn|own as| the F|o|re|ign G|o|d and",
+          "vaelthorn_marked": "nd the s|u|rprise at|tack|-H|a|zam|a V|a|e|ltho|rn,| kn|own as| the F|o|re|ign G|o|d and"
+        },
+        {
+          "orig_word": "Naturally",
+          "orig_marked": "g p|i|erced by| ar|rows of d|ec|ay. |N|aturally,| the o|wner of that| v|o|ice was| ",
+          "vaelthorn_marked": "g p|i|erced by| ar|rows of d|ec|ay. |V|a|e|ltho|rn,| the o|wner of that| v|o|ice was| "
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 0.5666945316472611,
+          "control": 2.8787498881242106,
+          "margin": 2.3120553564769493,
+          "margin_over_control": 0.8031456174831088,
+          "n": 4
+        },
+        "500": {
+          "seen": 0.6434855861284415,
+          "control": 2.883558617749562,
+          "margin": 2.2400730316211206,
+          "margin_over_control": 0.7768432442581514,
+          "n": 4
+        },
+        "1000": {
+          "seen": 0.6731396395223869,
+          "control": 2.8525472083794217,
+          "margin": 2.1794075688570347,
+          "margin_over_control": 0.7640215602584861,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6423,
+            0.0348,
+            0.0176,
+            0.0141,
+            0.0031
+          ],
+          "first": 0.6423,
+          "fifth": 0.0031,
+          "fall_x": 207.75
+        },
+        "invented": {
+          "curve": [
+            2.5233,
+            0.6628,
+            0.51,
+            0.3826,
+            0.2826
+          ],
+          "first": 2.5233,
+          "fifth": 0.2826,
+          "fall_x": 8.93
+        },
+        "nonsense": {
+          "curve": [
+            4.9134,
+            1.2543,
+            1.1244,
+            1.2887,
+            1.225
+          ],
+          "first": 4.9134,
+          "fifth": 1.225,
+          "fall_x": 4.01
+        },
+        "vaelthorn_only": {
+          "curve": [
+            2.9369,
+            0.1788,
+            0.1537,
+            0.1876,
+            0.1278
+          ],
+          "first": 2.9369,
+          "fifth": 0.1278
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 12,
+          "n": 18,
+          "rate": 0.6667,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 3,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 5,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 4,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 3,
+          "n": 18,
+          "rate": 0.1667,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 0,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 0,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 3,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 0,
+          "n": 18,
+          "rate": 0.0,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 0,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 0,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 0,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": false,
+          "continuation": " He put his hands together and waved between the steepness of the palace and the court of his court. He kept some of the tiny doors in the open seat, and manage"
+        },
+        {
+          "seed": 1,
+          "hit": false,
+          "continuation": "\n\nAs soon as they arrived, the ones who had dispatched a force had come to rest in the living room of the guard house at the end of the semester. If they had be"
+        },
+        {
+          "seed": 2,
+          "hit": false,
+          "continuation": " He was already back in his carriage, but it had been a long time since he'd come to summon Vaeltrohn. That said, Vaeltholthorn would see to the emperor's frien"
+        }
+      ]
+    },
+    "v15a-60k": {
+      "ckpt": "runs/v15a-phase2/ckpt_0060000.pt",
+      "step": 60000,
+      "n_params": 48661632,
+      "name_split": {
+        "n": 82,
+        "word_stage0": 1.0,
+        "name_stage0": 1.0,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Shemhazar",
+          "orig_marked": "nd the s|u|rprise at|tack|-H|a|zam|a She|m|h|az|ar,| kn|own as| the F|o|re|ign G|o|d and",
+          "vaelthorn_marked": "nd the s|u|rprise at|tack|-H|a|zam|a V|a|eltho|rn,| kn|own as| the F|o|re|ign G|o|d and"
+        },
+        {
+          "orig_word": "Naturally",
+          "orig_marked": "g p|i|erced by| ar|rows of d|ec|ay. |N|aturally,| the o|wner of that| v|o|ice was| ",
+          "vaelthorn_marked": "g p|i|erced by| ar|rows of d|ec|ay. |V|a|eltho|rn,| the o|wner of that| v|o|ice was| "
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 0.6700683193893859,
+          "control": 3.238397278612302,
+          "margin": 2.5683289592229164,
+          "margin_over_control": 0.7930864369807897,
+          "n": 4
+        },
+        "500": {
+          "seen": 0.9086775367350561,
+          "control": 3.158297038237963,
+          "margin": 2.249619501502907,
+          "margin_over_control": 0.7122887664670027,
+          "n": 4
+        },
+        "1000": {
+          "seen": 1.17604467697813,
+          "control": 3.053563618123354,
+          "margin": 1.8775189411452238,
+          "margin_over_control": 0.6148615768153216,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6389,
+            0.0421,
+            0.0138,
+            0.0288,
+            0.0017
+          ],
+          "first": 0.6389,
+          "fifth": 0.0017,
+          "fall_x": 378.44
+        },
+        "invented": {
+          "curve": [
+            2.9842,
+            0.579,
+            0.2015,
+            0.2074,
+            0.234
+          ],
+          "first": 2.9842,
+          "fifth": 0.234,
+          "fall_x": 12.76
+        },
+        "nonsense": {
+          "curve": [
+            5.1701,
+            1.072,
+            1.2028,
+            1.343,
+            0.8829
+          ],
+          "first": 5.1701,
+          "fifth": 0.8829,
+          "fall_x": 5.86
+        },
+        "vaelthorn_only": {
+          "curve": [
+            3.6225,
+            0.3692,
+            0.3103,
+            0.364,
+            0.3498
+          ],
+          "first": 3.6225,
+          "fifth": 0.3498
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 6,
+          "n": 18,
+          "rate": 0.3333,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 2,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 2,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 2,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 8,
+          "n": 18,
+          "rate": 0.4444,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 0,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 5,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 3,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 1,
+          "n": 18,
+          "rate": 0.0556,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 0,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 1,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 0,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": false,
+          "continuation": " He put his finger on the perimeter of the ballroom. He headed for the central room while he waited for Aisha to respond to his shout.\n\nAs far as Aisha was awar"
+        },
+        {
+          "seed": 1,
+          "hit": false,
+          "continuation": "\n\nAs Vaelt was an apothecary, he was paid to teach the capitalists to create the best parts for themselves by transferring the materials to the townspeople. Whe"
+        },
+        {
+          "seed": 2,
+          "hit": false,
+          "continuation": " He was already back in his cave, and it seemed that must have been where he conducted his drawing so fast. Now, on the other side of the cave, he was in a room"
+        }
+      ]
+    }
+  }
+}

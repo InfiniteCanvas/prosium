@@ -1,0 +1,39 @@
+{
+  "init_rms": 0.26358,
+  "passes": [
+    {
+      "pass": 1,
+      "step_rms": 0.64411,
+      "m_rms": 0.66113,
+      "cos_prev": 0.19653,
+      "cos_step": -0.18667,
+      "rel_move": 2.44366
+    },
+    {
+      "pass": 2,
+      "step_rms": 0.85725,
+      "m_rms": 1.12922,
+      "cos_prev": 0.60698,
+      "cos_step": 0.01672,
+      "rel_move": 1.29665
+    },
+    {
+      "pass": 3,
+      "step_rms": 1.49464,
+      "m_rms": 2.43023,
+      "cos_prev": 0.90135,
+      "cos_step": 0.73424,
+      "rel_move": 1.3236
+    },
+    {
+      "pass": 4,
+      "step_rms": 1.35671,
+      "m_rms": 3.17216,
+      "cos_prev": 0.91487,
+      "cos_step": 0.35024,
+      "rel_move": 0.55826
+    }
+  ],
+  "ckpt": "runs/v15a-phase1/ckpt_0048000.pt",
+  "buffer": "--eval-npy data/processed/v5cache/fineweb_11500mb.eval.npy"
+}

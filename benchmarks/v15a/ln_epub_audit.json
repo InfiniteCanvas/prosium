@@ -1,0 +1,402 @@
+{
+  "source": "/mnt/cloud/gdrive/ai/ln_pretrain.jsonl",
+  "elapsed_s": 166.86,
+  "seed": 778899,
+  "schema": {
+    "top_keys": [
+      "id",
+      "meta",
+      "text",
+      "title"
+    ],
+    "meta_keys": [
+      "chars",
+      "dialogue_ratio",
+      "skipped_sections"
+    ]
+  },
+  "records": {
+    "total": 2688,
+    "malformed": 0,
+    "skipped_short_lt_2048": 0,
+    "exact_dups_dropped": 0,
+    "opening_512_collisions": 71,
+    "near_dups_dropped": 0,
+    "unique_kept": 2688,
+    "unique_series": 494,
+    "max_series_byte_share": 0.02075
+  },
+  "bytes": {
+    "raw_utf8_total": 972394885,
+    "dedup_norm_utf8_total": 971264953,
+    "raw_doc_percentiles": {
+      "min": 5219,
+      "p50": 346764,
+      "p95": 566820,
+      "max": 1599123
+    },
+    "norm_doc_percentiles": {
+      "min": 5215,
+      "p50": 346330,
+      "p95": 566488,
+      "max": 1596935
+    }
+  },
+  "non_ascii_raw": {
+    "chars": 701498,
+    "char_share_pct": 0.0722,
+    "utf8_bytes": 2043653,
+    "byte_share_pct": 0.2102,
+    "by_category": {
+      "typography_table": 566751,
+      "accented_or_nonlatin_letter": 59961,
+      "other": 31703,
+      "cjk_kana_fullwidth": 43083
+    },
+    "top_15": [
+      {
+        "codepoint": "U+2014",
+        "char": "'—'",
+        "name": "EM DASH",
+        "category": "typography_table",
+        "count": 554503
+      },
+      {
+        "codepoint": "U+00E9",
+        "char": "'é'",
+        "name": "LATIN SMALL LETTER E WITH ACUTE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 26351
+      },
+      {
+        "codepoint": "U+300A",
+        "char": "'《'",
+        "name": "LEFT DOUBLE ANGLE BRACKET",
+        "category": "cjk_kana_fullwidth",
+        "count": 8355
+      },
+      {
+        "codepoint": "U+300B",
+        "char": "'》'",
+        "name": "RIGHT DOUBLE ANGLE BRACKET",
+        "category": "cjk_kana_fullwidth",
+        "count": 8350
+      },
+      {
+        "codepoint": "U+2013",
+        "char": "'–'",
+        "name": "EN DASH",
+        "category": "typography_table",
+        "count": 5415
+      },
+      {
+        "codepoint": "U+00FC",
+        "char": "'ü'",
+        "name": "LATIN SMALL LETTER U WITH DIAERESIS",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3876
+      },
+      {
+        "codepoint": "U+00F6",
+        "char": "'ö'",
+        "name": "LATIN SMALL LETTER O WITH DIAERESIS",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3369
+      },
+      {
+        "codepoint": "U+00E0",
+        "char": "'à'",
+        "name": "LATIN SMALL LETTER A WITH GRAVE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3342
+      },
+      {
+        "codepoint": "U+00E8",
+        "char": "'è'",
+        "name": "LATIN SMALL LETTER E WITH GRAVE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3186
+      },
+      {
+        "codepoint": "U+2060",
+        "char": "'\\u2060'",
+        "name": "WORD JOINER",
+        "category": "other",
+        "count": 3110
+      },
+      {
+        "codepoint": "U+25A0",
+        "char": "'■'",
+        "name": "BLACK SQUARE",
+        "category": "other",
+        "count": 2883
+      },
+      {
+        "codepoint": "U+25C7",
+        "char": "'◇'",
+        "name": "WHITE DIAMOND",
+        "category": "other",
+        "count": 2862
+      },
+      {
+        "codepoint": "U+00EF",
+        "char": "'ï'",
+        "name": "LATIN SMALL LETTER I WITH DIAERESIS",
+        "category": "accented_or_nonlatin_letter",
+        "count": 1995
+      },
+      {
+        "codepoint": "U+266A",
+        "char": "'♪'",
+        "name": "EIGHTH NOTE",
+        "category": "other",
+        "count": 1973
+      },
+      {
+        "codepoint": "U+00E1",
+        "char": "'á'",
+        "name": "LATIN SMALL LETTER A WITH ACUTE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 1935
+      }
+    ]
+  },
+  "non_ascii_after_normalise": {
+    "chars": 134747,
+    "char_share_pct": 0.0139,
+    "utf8_bytes": 346970,
+    "byte_share_pct": 0.0357,
+    "by_category": {
+      "accented_or_nonlatin_letter": 59961,
+      "other": 31703,
+      "cjk_kana_fullwidth": 43083
+    },
+    "top_15": [
+      {
+        "codepoint": "U+00E9",
+        "char": "'é'",
+        "name": "LATIN SMALL LETTER E WITH ACUTE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 26351
+      },
+      {
+        "codepoint": "U+300A",
+        "char": "'《'",
+        "name": "LEFT DOUBLE ANGLE BRACKET",
+        "category": "cjk_kana_fullwidth",
+        "count": 8355
+      },
+      {
+        "codepoint": "U+300B",
+        "char": "'》'",
+        "name": "RIGHT DOUBLE ANGLE BRACKET",
+        "category": "cjk_kana_fullwidth",
+        "count": 8350
+      },
+      {
+        "codepoint": "U+00FC",
+        "char": "'ü'",
+        "name": "LATIN SMALL LETTER U WITH DIAERESIS",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3876
+      },
+      {
+        "codepoint": "U+00F6",
+        "char": "'ö'",
+        "name": "LATIN SMALL LETTER O WITH DIAERESIS",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3369
+      },
+      {
+        "codepoint": "U+00E0",
+        "char": "'à'",
+        "name": "LATIN SMALL LETTER A WITH GRAVE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3342
+      },
+      {
+        "codepoint": "U+00E8",
+        "char": "'è'",
+        "name": "LATIN SMALL LETTER E WITH GRAVE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 3186
+      },
+      {
+        "codepoint": "U+2060",
+        "char": "'\\u2060'",
+        "name": "WORD JOINER",
+        "category": "other",
+        "count": 3110
+      },
+      {
+        "codepoint": "U+25A0",
+        "char": "'■'",
+        "name": "BLACK SQUARE",
+        "category": "other",
+        "count": 2883
+      },
+      {
+        "codepoint": "U+25C7",
+        "char": "'◇'",
+        "name": "WHITE DIAMOND",
+        "category": "other",
+        "count": 2862
+      },
+      {
+        "codepoint": "U+00EF",
+        "char": "'ï'",
+        "name": "LATIN SMALL LETTER I WITH DIAERESIS",
+        "category": "accented_or_nonlatin_letter",
+        "count": 1995
+      },
+      {
+        "codepoint": "U+266A",
+        "char": "'♪'",
+        "name": "EIGHTH NOTE",
+        "category": "other",
+        "count": 1973
+      },
+      {
+        "codepoint": "U+00E1",
+        "char": "'á'",
+        "name": "LATIN SMALL LETTER A WITH ACUTE",
+        "category": "accented_or_nonlatin_letter",
+        "count": 1935
+      },
+      {
+        "codepoint": "U+3010",
+        "char": "'【'",
+        "name": "LEFT BLACK LENTICULAR BRACKET",
+        "category": "cjk_kana_fullwidth",
+        "count": 1870
+      },
+      {
+        "codepoint": "U+3011",
+        "char": "'】'",
+        "name": "RIGHT BLACK LENTICULAR BRACKET",
+        "category": "cjk_kana_fullwidth",
+        "count": 1868
+      }
+    ]
+  },
+  "boilerplate_doc_hits": {
+    "translator_note": 7,
+    "broken_line_wraps": 4,
+    "copyright_isbn": 3,
+    "html_tags": 2
+  },
+  "opening_collision_samples": [
+    {
+      "first_id": "A Tale of the Secret Saint/A Tale of the Secret Saint - Vol 06 [Seven Seas][Kobo][660DD7E7].epub",
+      "first_bytes": 311248,
+      "colliding_id": "A Tale of the Secret Saint/A Tale of the Secret Saint - Vol 07 [Seven Seas][Kobo][DA15A4C4].epub",
+      "colliding_bytes": 289700
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 04 [J-Novel Club][Premium][5603FA0B].epub",
+      "first_bytes": 281577,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 05 [J-Novel Club][Premium][3013D4CA].epub",
+      "colliding_bytes": 296246
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 04 [J-Novel Club][Premium][5603FA0B].epub",
+      "first_bytes": 281577,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 08 [J-Novel Club][Premium][BA7AA29C].epub",
+      "colliding_bytes": 276846
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 04 [J-Novel Club][Premium][5603FA0B].epub",
+      "first_bytes": 281577,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 09 [J-Novel Club][Premium][5419355D].epub",
+      "colliding_bytes": 255797
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 10 [J-Novel Club][Premium][CD221FA1].epub",
+      "first_bytes": 231957,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 11 [J-Novel Club][Premium][38CD2D60].epub",
+      "colliding_bytes": 235761
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 10 [J-Novel Club][Premium][CD221FA1].epub",
+      "first_bytes": 231957,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 12 [J-Novel Club][Premium][2F283794].epub",
+      "colliding_bytes": 236762
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 10 [J-Novel Club][Premium][CD221FA1].epub",
+      "first_bytes": 231957,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 13 [J-Novel Club][Premium][5BAF3930].epub",
+      "colliding_bytes": 235828
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 10 [J-Novel Club][Premium][CD221FA1].epub",
+      "first_bytes": 231957,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 14 [J-Novel Club][Premium][7913A83A].epub",
+      "colliding_bytes": 227165
+    },
+    {
+      "first_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 04 [J-Novel Club][Premium][5603FA0B].epub",
+      "first_bytes": 281577,
+      "colliding_id": "Altina the Sword Princess/Altina the Sword Princess - Vol 07 [J-Novel Club][Premium][298B231F].epub",
+      "colliding_bytes": 249823
+    },
+    {
+      "first_id": "Banner of the Stars/Banner of the Stars - Vol 01 [J-Novel Club][Kobo][3E423081].epub",
+      "first_bytes": 368937,
+      "colliding_id": "Banner of the Stars/Banner of the Stars - Vol 02 [J-Novel Club][Kobo][8822B41E].epub",
+      "colliding_bytes": 378189
+    }
+  ],
+  "near_dup_samples": [],
+  "split": {
+    "level": "series",
+    "n_train_units": 487,
+    "n_eval_units": 7,
+    "n_train_docs": 2638,
+    "n_eval_docs": 50,
+    "train_bytes": 951993843,
+    "eval_bytes": 19273796,
+    "eval_share_pct": 1.984,
+    "eval_64k_bytes": 65536,
+    "eval_units": [
+      "Black Summoner",
+      "Bleach - Can't Fear Your Own World",
+      "ECHO",
+      "Hell Is Dark with No Flowers",
+      "How to Melt the Ice Queen's Heart",
+      "I'm in Love with the Villainess",
+      "My Daughter Left the Nest and Returned an S-Rank Adventurer"
+    ],
+    "outputs": {
+      "train_npy": "/home/chaana/repos/prosium/data/processed/v5cache/ln_epub_train.npy",
+      "eval_npy": "/home/chaana/repos/prosium/data/processed/v5cache/ln_epub_eval.npy",
+      "eval_64k_npy": "/home/chaana/repos/prosium/data/processed/v5cache/ln_epub_eval_64k.npy"
+    }
+  },
+  "excerpts": [
+    {
+      "record_index": 1100,
+      "id": "Didn't I Say to Make My Abilities Average in the Next Life!/Didn't I Say to Make My Abilities Average in the Next Life! - Vol 19 [Seven Seas][Premium][E762213E].epub",
+      "title": "Didn't I Say to Make My Abilities Average in the Next Life?! Volume 19",
+      "raw_bytes": 331331,
+      "start_excerpt": "Previously\n\n***\n\nWhen Adele von Ascham, the eldest daughter of Viscount Ascham, was ten years old, she was struck with a terrible headache and, just like that, remembered everything.\n\nShe remembered how, in her previous life, she was an eighteen-year-old Japanese girl named Kurihara Misato who died while trying to save a young girl, and that she met God...\n\nMisato had exceptional abilities, and th",
+      "mid_excerpt": " equip and remove sturdy armor at any given moment. This was no time to be petty.\n\n\"That's incredible, Mavis!\" Mile exclaimed.\n\nMavis beamed.\n\n\"Next step. Time to put it back on,\" Mavis said, then struck the same pose she had when she unequipped it. \"Borg, get on!\"\n\nKer-thwack!\n\n\"Gwah!\"\n\nThe prototype gear knocked Mavis straight to the ground as soon as it appeared. And since it was heavy, metal a"
+    },
+    {
+      "record_index": 1407,
+      "id": "Goblin Slayer/Goblin Slayer - Vol 05 [Yen Press][KindleHQ][D1510F82].epub",
+      "title": "Goblin Slayer, Vol. 5",
+      "raw_bytes": 339480,
+      "start_excerpt": "O adventurer,\n\nwhat tragedy that you should die.\n\nScant space there is on a tombstone.\n\nO adventurer, your name I do not know,\n\nbut though you have not left it to us,\n\nO adventurer, if you call me friend—\n\nO my friend,\n\nwhat tragedy that you should die.\n\n***\n\n\"It went that way!\"\n\nA voice, clear as a bell, could be heard even over the blizzard that engulfed the battlefield.\n\nIt came from a young wo",
+      "mid_excerpt": "m a dark lizard monk who walked ahead, smiling maliciously. He had been quite enthusiastic ever since his disguise had been prepared and he had painted his face and scales, using pigment to cover them in uncanny patterns.\n\nHigh Elf Archer bit her lip with a growl and changed targets.\n\n\"Hey, you know it's okay to be a little angrier!!\"\n\n\"Oh, I think...I've sort of gotten used to this kind of thing."
+    },
+    {
+      "record_index": 1152,
+      "id": "Drugstore in Another World - The Slow Life of a Cheat Pharmacist/Drugstore in Another World - The Slow Life of a Cheat Pharmacist - Vol 02 [Seven Seas][Kobo][12FBDC47].epub",
+      "title": "Drugstore in Another World: The Slow Life of a Cheat Pharmacist Vol. 2",
+      "raw_bytes": 246397,
+      "start_excerpt": "Chapter 1:\nHandle with Care\n\n***\n\nI'D STARTED USING that meadow Zeral lent me to cultivate more herbs for the drugstore. Thanks to my Cultivation Ace skill, the herbs—which were perennials—flourished. Today, I was finally harvesting them.\n\n\"Whew!\" I wiped sweat from my brow, looking down at the basket of plants I'd collected so far.\n\nThe herbs growing in the meadow could sustain the drugstore comp",
+      "mid_excerpt": "tead!\"\n\nI reminded the demon king of his plight. \"We're arguing because you don't even have the cash to pay for one.\"\n\n\"Ah...\" he sulked some more. \"That's right.\"\n\n\"You legit forgot?!\"\n\n\"Damn it all! Cursed human! I am the demon king!\" Garo Ejil was half in tears as he marched out of the drugstore.\n\nHey, look, everyone. I fought off the demon king!\n\n***\n\nThree days later, he returned.\n\nI rested m"
+    }
+  ]
+}
