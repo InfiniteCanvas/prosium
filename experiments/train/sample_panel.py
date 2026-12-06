@@ -40,6 +40,11 @@ def sample_full_forward(
     top_p: float = 0.92,
     seed: int = 1337,
     device: str | torch.device = "cuda",
+    min_p: float = 0.0,
+    dry_mult: float = 0.0,
+    dry_base: float = 1.75,
+    dry_min_len: int = 14,
+    dry_window: int = 384,
 ) -> bytes:
     """Autoregressive byte generation using full forward passes under bf16 autocast."""
     was_training = model.training
@@ -50,6 +55,7 @@ def sample_full_forward(
     max_ctx = int(getattr(model.cfg, "block_size", 1024))
     ids = torch.tensor([list(prompt_bytes)], dtype=torch.long, device=dev)
     g = torch.Generator(device=dev).manual_seed(seed) if temperature > 0.0 else None
+    hist = bytearray(prompt_bytes)
     out = bytearray()
     try:
         for _ in range(n_bytes):
@@ -57,10 +63,46 @@ def sample_full_forward(
             with amp:
                 logits, _ = model(ctx)
             lg = logits[0, -1, :].float()
+            if dry_mult > 0.0 and len(hist) >= dry_min_len:
+                w = bytes(hist[-dry_window:])
+                m = dry_min_len - 1
+                if m > 0 and len(w) > m:
+                    tail = w[-m:]
+                    max_l: dict[int, int] = {}
+                    pos = 0
+                    limit = len(w) - 1
+                    while True:
+                        idx = w.find(tail, pos)
+                        if idx < 0 or idx + m >= len(w):
+                            break
+                        if idx + m < len(w):
+                            b = w[idx + m]
+                            ext = 0
+                            tail_start = len(w) - m
+                            while ext < 48 and (idx - ext - 1) >= 0 and (tail_start - ext - 1) >= 0:
+                                if w[idx - ext - 1] == w[tail_start - ext - 1]:
+                                    ext += 1
+                                else:
+                                    break
+                            cand_l = m + 1 + ext
+                            if cand_l > max_l.get(b, 0):
+                                max_l[b] = cand_l
+                        pos = idx + 1
+                        if pos >= limit:
+                            break
+                    for b, match_l in max_l.items():
+                        pen = min(20.0, dry_mult * (dry_base ** (match_l - dry_min_len)))
+                        lg[b] = lg[b] - pen
             if temperature <= 0.0:
                 nxt = int(lg.argmax().item())
             else:
                 pr = torch.softmax(lg / max(temperature, 1e-6), dim=-1)
+                if min_p > 0.0:
+                    thresh = min_p * pr.max()
+                    keep_minp = pr >= thresh
+                    keep_minp[int(pr.argmax().item())] = True
+                    pr = pr * keep_minp
+                    pr = pr / pr.sum(dim=-1, keepdim=True)
                 if 0.0 < top_p < 1.0:
                     sp, si = torch.sort(pr, descending=True, dim=-1)
                     cs = torch.cumsum(sp, dim=-1)
@@ -70,6 +112,7 @@ def sample_full_forward(
                     pr = pr / pr.sum(dim=-1, keepdim=True)
                 nxt = int(torch.multinomial(pr, 1, generator=g).item())
             out.append(nxt)
+            hist.append(nxt)
             ids = torch.cat([ids, torch.tensor([[nxt]], dtype=torch.long, device=dev)], dim=1)
     finally:
         model.train(was_training)
@@ -248,6 +291,11 @@ def main() -> int:
     ap.add_argument("--n-bytes", type=int, default=200)
     ap.add_argument("--temp", type=float, default=0.8)
     ap.add_argument("--top-p", type=float, default=0.92)
+    ap.add_argument("--min-p", type=float, default=0.0)
+    ap.add_argument("--dry-mult", type=float, default=0.0)
+    ap.add_argument("--dry-base", type=float, default=1.75)
+    ap.add_argument("--dry-min-len", type=int, default=14)
+    ap.add_argument("--dry-window", type=int, default=384)
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--out-json", required=True)
     ap.add_argument("--out-md", default=None)
@@ -272,10 +320,14 @@ def main() -> int:
         for idx, item in enumerate(prompts):
             pb = item["prompt"].encode("utf-8")
             g_bytes = sample_full_forward(
-                model, pb, args.n_bytes, temperature=0.0, top_p=1.0, seed=args.seed + idx, device=dev
+                model, pb, args.n_bytes, temperature=0.0, top_p=1.0, seed=args.seed + idx, device=dev,
+                dry_mult=args.dry_mult, dry_base=args.dry_base,
+                dry_min_len=args.dry_min_len, dry_window=args.dry_window,
             )
             s_bytes = sample_full_forward(
-                model, pb, args.n_bytes, temperature=args.temp, top_p=args.top_p, seed=args.seed + idx, device=dev
+                model, pb, args.n_bytes, temperature=args.temp, top_p=args.top_p, seed=args.seed + idx, device=dev,
+                min_p=args.min_p, dry_mult=args.dry_mult, dry_base=args.dry_base,
+                dry_min_len=args.dry_min_len, dry_window=args.dry_window,
             )
             entries.append({
                 "id": item["id"],
@@ -303,6 +355,11 @@ def main() -> int:
         "n_bytes": args.n_bytes,
         "temperature": args.temp,
         "top_p": args.top_p,
+        "min_p": args.min_p,
+        "dry_mult": args.dry_mult,
+        "dry_base": args.dry_base,
+        "dry_min_len": args.dry_min_len,
+        "dry_window": args.dry_window,
         "seed": args.seed,
         "models": results_by_label,
     }

@@ -741,6 +741,8 @@ def main():
                     help="packed uint8 .npy held-out eval buffer for EPUB/LN prose")
     ap.add_argument("--epub-frac", type=float, default=0.0,
                     help="fraction of training sequences drawn from --epub-npy (0.0=disabled)")
+    ap.add_argument("--source-weights", default="",
+                    help="optional explicit per-source sampling weights, e.g. 'fineweb=0.45,epub=0.20,code=0.20,math=0.15' (normalized to 1.0)")
     ap.add_argument("--cache-dir", default=str(ROOT / "data/processed/v5cache"))
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     ap.add_argument("--arch", choices=["small", "tiny"], default="small")
@@ -796,11 +798,32 @@ def main():
           f"| data={total_bytes/1e9:.2f} GB | target {args.target_bytes/1e9:.2f} GB",
           flush=True)
 
+    source_weights = None
+    if args.source_weights:
+        source_weights = {}
+        for item in args.source_weights.split(","):
+            item = item.strip()
+            if not item:
+                continue
+            if "=" not in item:
+                sys.exit(f"invalid --source-weights entry {item!r}; expected key=val")
+            k, v = item.split("=", 1)
+            k = k.strip()
+            try:
+                source_weights[k] = float(v.strip())
+            except ValueError:
+                sys.exit(f"invalid weight in --source-weights {item!r}")
+        if not source_weights:
+            sys.exit("--source-weights was given but parsed empty")
+
     # a synthetic source is unbounded - every batch is freshly generated - so its quota
     # counts as corpus for this guard. A prose-only smoke run still has to clear 300 MB.
+    want_epub = args.epub_frac > 0 or (
+        source_weights is not None and source_weights.get("epub", 0.0) > 0.0
+    )
     epub_corpus_bytes = (
         Path(args.epub_npy).stat().st_size
-        if (args.epub_npy and args.epub_frac > 0 and Path(args.epub_npy).exists())
+        if (args.epub_npy and want_epub and Path(args.epub_npy).exists())
         else 0
     )
     total_corpus_bytes = (args.fineweb_bytes + args.gutenberg_bytes +
@@ -842,6 +865,7 @@ def main():
             synth_bytes=int(args.synth_bytes),
             epub_npy=args.epub_npy, epub_eval_npy=args.epub_eval_npy,
             epub_frac=args.epub_frac,
+            source_weights=source_weights,
             cache_dir=args.cache_dir)
     cfg = build_config(args)
     model = HNetV5ByteLM(cfg).to(device)
@@ -990,13 +1014,13 @@ def main():
             model.inner.act_min_now = int(round(lo))
         opt.zero_grad(set_to_none=True)
         acc = acc_aux = acc_gnorm = acc_anchor = acc_ponder = acc_conv = acc_recon = acc_lm = 0.0
-        acc_epub_frac = acc_fw_frac = 0.0
+        acc_src_fracs: dict[str, float] = {k: 0.0 for k in corpus.weights}
         keeps = [[], []]
         for _ in range(args.grad_accum):
             x, y = corpus.get_batch(args.batch_size, args.block_size, rng, device)
             _bf = getattr(corpus, "last_batch_fracs", None) or {}
-            acc_epub_frac += float(_bf.get("epub", 0.0)) / args.grad_accum
-            acc_fw_frac += float(_bf.get("fineweb", 0.0)) / args.grad_accum
+            for _sk in corpus.weights:
+                acc_src_fracs[_sk] = acc_src_fracs.get(_sk, 0.0) + float(_bf.get(_sk, 0.0)) / args.grad_accum
             if _rand_passes is not None:
                 # v11: draw the pass count per micro-batch, so the pass curve is measured in
                 # distribution. Reset to None so eval/diagnostics still use every gate.
@@ -1091,14 +1115,21 @@ def main():
                    "mem_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 1)
                    if use_amp else 0.0,
                    "host_ram_gib": round(_host_ram_used_gib(), 2)}
-            if args.epub_frac > 0:
-                rec["epub_frac"] = round(acc_epub_frac, 4)
-                rec["fineweb_frac"] = round(acc_fw_frac, 4)
+            if args.epub_frac > 0 or source_weights:
+                for _sk, _fv in acc_src_fracs.items():
+                    rec[f"{_sk}_frac"] = round(_fv, 4)
             log_f.write(json.dumps(rec) + "\n")
             log_f.flush()
+            _mix_str = ""
+            if source_weights:
+                _mix_str = "mix=" + "/".join(
+                    f"{k[:2]}:{acc_src_fracs.get(k, 0.0):.2f}" for k in corpus.weights
+                ) + " "
+            elif args.epub_frac > 0:
+                _mix_str = f"epub={acc_src_fracs.get('epub', 0.0):.2f} "
             print(f"step {step:7d}/{steps} loss={acc:.4f} bpb={acc/math.log(2):.4f} "
                   f"lr={lr:.2e} keep={km[0]:.2f}/{km[1]:.2f} n1={n1:.0f} "
-                  + (f"epub={acc_epub_frac:.2f} " if args.epub_frac > 0 else "")
+                  + _mix_str
                   + (f"passes={acc_ponder:.2f} "
                      if (args.inner_act or args.inner_stop_scalar) else "")
                   + (f"recon={rec['recon']:.3f} " if rec.get("recon") is not None else "")

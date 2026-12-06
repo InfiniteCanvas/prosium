@@ -1,6 +1,8 @@
 # Active & Deferred Todos
 
-> **Latest milestone (`v13`, 2026-12-04):** [`v13-depth-loop-goal.md`](v13-depth-loop-goal.md) — Step 2 + Step 2b DONE (`d_inner=384`, 15k steps, `n_stages=1`). Fixed `R=6` + `--inner-write-norm` (`Arm D`) passed both gates and closed **58.6%** of the `A-wn → B` (`63.0%` of `A → B`) depth gap with **83%** of the gain attributable to pure `R=1 → R=6` looping (`−0.0422` trainer bpb).
+> **Active Goal (`v16`, 2026-12-06):** [`v16-reasoning-mixer-engram-goal.md`](v16-reasoning-mixer-engram-goal.md) — **Stage 1 live (`v15a-cm`: `48k → 60k → 72k` `code+math` WSD branch)** following the [`62931ef` `v15a` 60k benchmark](../../benchmarks/v15a/README.md), followed sequentially by **Stage 2** (Stage-0 `Attn` vs `GatedDeltaNet` vs `Mamba-2` ablations) and **Stage 3** (`Qwen4`-inspired hashed n-gram Engram & Hyper-Connections). Commit + `/compact` at every stage boundary.
+>
+> **Completed milestone (`v13`, 2026-12-04):** [`v13-depth-loop-goal.md`](v13-depth-loop-goal.md) — Step 2 + Step 2b DONE (`d_inner=384`, 15k steps, `n_stages=1`). Fixed `R=6` + `--inner-write-norm` (`Arm D`) passed both gates and closed **58.6%** of the `A-wn → B` (`63.0%` of `A → B`) depth gap with **83%** of the gain attributable to pure `R=1 → R=6` looping (`−0.0422` trainer bpb).
 
 Open plans and follow-up tracks as of 2026-12-04 (unlocked by `v12` and `v13`).
 

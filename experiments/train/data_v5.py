@@ -128,6 +128,7 @@ class MixedCorpus:
         epub_npy: str | Path | None = None,
         epub_eval_npy: str | Path | None = None,
         epub_frac: float = 0.0,
+        source_weights: dict[str, float] | None = None,
         eval_bytes: int = 64_000_000,
         min_doc_bytes: int = 2048,
         seed: int = 0,
@@ -189,20 +190,54 @@ class MixedCorpus:
         total = float(sum(v for k, v in sizes.items() if k in available))
         base_weights = {k: v / total for k, v in sizes.items() if k in available} if total > 0 else {}
 
-        if epub_frac > 0.0:
+        want_epub = epub_frac > 0.0 or (
+            source_weights is not None and float(source_weights.get("epub", 0.0)) > 0.0
+        )
+        if want_epub:
             if not epub_npy or not Path(epub_npy).exists():
-                raise FileNotFoundError(f"epub_frac={epub_frac} requires valid --epub-npy, got {epub_npy}")
+                raise FileNotFoundError(
+                    f"epub sampling requested (epub_frac={epub_frac}, source_weights={source_weights}) "
+                    f"requires valid --epub-npy, got {epub_npy}"
+                )
             ebuf = self._load_npy(epub_npy)
             self.bufs["epub"] = ebuf
             if verbose:
                 print(f"MixedCorpus epub: train {ebuf.nbytes/1e6:.1f} MB", flush=True)
-            if base_weights and epub_frac < 1.0:
-                self.weights = {k: v * (1.0 - epub_frac) for k, v in base_weights.items()}
-                self.weights["epub"] = float(epub_frac)
-            else:
-                self.weights = {"epub": 1.0}
+
+        if source_weights is not None:
+            import math
+            available_all = set(self.bufs)
+            if self.synth is not None:
+                available_all.add("synth")
+            cleaned: dict[str, float] = {}
+            for k, w in source_weights.items():
+                fw = float(w)
+                if not math.isfinite(fw) or fw < 0.0:
+                    raise ValueError(f"source_weights[{k!r}] must be finite and >= 0, got {w}")
+                if fw > 0.0:
+                    if k not in available_all:
+                        raise ValueError(
+                            f"source_weights references unavailable source {k!r}; "
+                            f"available={sorted(available_all)}"
+                        )
+                    cleaned[k] = fw
+            tot = sum(cleaned.values())
+            if tot <= 0.0:
+                raise ValueError("source_weights must have positive total weight")
+            self.weights = {k: v / tot for k, v in cleaned.items()}
+            self._per_seq_mix = True
+            self._exact_multi_mix = True
         else:
-            self.weights = base_weights
+            if epub_frac > 0.0:
+                if base_weights and epub_frac < 1.0:
+                    self.weights = {k: v * (1.0 - epub_frac) for k, v in base_weights.items()}
+                    self.weights["epub"] = float(epub_frac)
+                else:
+                    self.weights = {"epub": 1.0}
+            else:
+                self.weights = base_weights
+            self._per_seq_mix = ("epub" in self.weights)
+            self._exact_multi_mix = False
 
         if epub_eval_npy:
             ep = Path(epub_eval_npy)
@@ -448,9 +483,9 @@ class MixedCorpus:
 
     # ------------------------------------------------------------------ batches
     def get_batch(self, batch_size, block_size, rng: random.Random, device="cuda"):
-        """One batch; legacy batch-level mix, or exact per-sequence mix when epub is present."""
+        """One batch; legacy batch-level mix, or exact per-sequence mix when epub/source_weights is active."""
         import torch
-        if "epub" not in self.weights:
+        if not self._per_seq_mix:
             r = rng.random()
             acc = 0.0
             src = next(iter(self.weights))
@@ -478,6 +513,54 @@ class MixedCorpus:
             starts = [rng.randrange(n) for _ in range(batch_size)]
             x = np.stack([buf[s:s + block_size] for s in starts])
             y = np.stack([buf[s + 1:s + 1 + block_size] for s in starts])
+            return (torch.from_numpy(x.astype(np.int64)).to(device),
+                    torch.from_numpy(y.astype(np.int64)).to(device))
+
+        if self._exact_multi_mix:
+            items = list(self.weights.items())
+            exacts = [batch_size * w for _, w in items]
+            floors = [int(e) for e in exacts]
+            rem = batch_size - sum(floors)
+            fracs = [e - f for e, f in zip(exacts, floors)]
+            counts_list = list(floors)
+            if rem > 0:
+                fsum = sum(fracs)
+                u = rng.random()
+                acc = 0.0
+                picked = 0
+                scale = (rem / fsum) if fsum > 0.0 else 0.0
+                for i, fr in enumerate(fracs):
+                    acc += fr
+                    if picked < rem and (u + picked) < acc * scale + 1e-12:
+                        counts_list[i] += 1
+                        picked += 1
+                while picked < rem:
+                    counts_list[-1] += 1
+                    picked += 1
+            rows: list[tuple[np.ndarray, np.ndarray]] = []
+            counts: dict[str, int] = {}
+            for (src, _), cnt in zip(items, counts_list):
+                counts[src] = cnt
+                if cnt <= 0:
+                    continue
+                if src == "synth":
+                    for _ in range(cnt):
+                        stride = block_size + 1 + 64
+                        sbuf = self.synth.sample_bytes(stride, rng)
+                        s = rng.randrange(64)
+                        rows.append((sbuf[s:s + block_size], sbuf[s + 1:s + 1 + block_size]))
+                else:
+                    buf = self.bufs[src]
+                    n = len(buf) - block_size - 1
+                    if n <= 0:
+                        raise ValueError(f"{src} buffer smaller than block_size")
+                    for _ in range(cnt):
+                        s = rng.randrange(n)
+                        rows.append((buf[s:s + block_size], buf[s + 1:s + 1 + block_size]))
+            rng.shuffle(rows)
+            x = np.stack([xr for xr, _ in rows])
+            y = np.stack([yr for _, yr in rows])
+            self.last_batch_fracs = {k: counts.get(k, 0) / batch_size for k in self.weights}
             return (torch.from_numpy(x.astype(np.int64)).to(device),
                     torch.from_numpy(y.astype(np.int64)).to(device))
 
