@@ -1,0 +1,520 @@
+{
+  "panel": "experiments/train/prompts/prose_panel.json",
+  "panel_name": "prosium_prose_panel_v1",
+  "n_bytes": 200,
+  "temperature": 0.68,
+  "top_p": 1.0,
+  "min_p": 0.06,
+  "dry_mult": 0.8,
+  "dry_base": 1.75,
+  "dry_min_len": 14,
+  "dry_window": 384,
+  "seed": 1337,
+  "models": {
+    "S0-A": {
+      "ckpt": "runs/v16-s0-attn/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 4970880,
+      "greedy_stats": {
+        "distinct_1": 0.2323,
+        "distinct_2": 0.4969,
+        "rep_3_rate": 0.9167
+      },
+      "sampled_stats": {
+        "distinct_1": 0.5352,
+        "distinct_2": 0.8824,
+        "rep_3_rate": 0.0
+      },
+      "entries": [
+        {
+          "id": "dialogue_1",
+          "register": "dialogue",
+          "prompt": "\"You shouldn't have come back here,\" she said, setting the lantern down on the wet stone. \"They're still watching the gate.\"\n\"",
+          "greedy": "I think the story is a story of the story of the world and I have a lot of things that I have to do with the story of my story and the story of this part of the story.\"\nThe story of the page is a stor",
+          "sampled": "It's coming to the dead of the land that's said and creating the trees were for the seas, and they let them turn off the water,\" he said. \"And we have something to do in the story.\"\n\"There's an assist"
+        },
+        {
+          "id": "dialogue_2",
+          "register": "dialogue",
+          "prompt": "The smith didn't look up from the anvil. \"If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.\" He spat into the bucket. \"",
+          "greedy": "It was a strong problem that was the first time that the story was still a problem.\"\nThe story of the story is a simple and a story of the problem of the story. The story of this page is a simple part",
+          "sampled": "All of the flowers are a pleasant life. However, the more than a man will stop the down with the beauty and the dark meal.\" When the shoe is approached and dispensed and watered, the stone is gone. \"A"
+        },
+        {
+          "id": "fantasy_entity_1",
+          "register": "fantasy_entity",
+          "prompt": "Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without",
+          "greedy": " a sense of the same problem. The story of the story is the same as the story of the passage of the story. The story of a story is a story of the context of the property of the past and the story of t",
+          "sampled": " striking it was not a messy record. In the face of the present significant climate change controls and more forested on the water possibly after a seasonal and strong surface of the storm is a tempor"
+        },
+        {
+          "id": "fantasy_entity_2",
+          "register": "fantasy_entity",
+          "prompt": "Mirielle opened the ledger to the last page, where Kaelorrow's mark had been scratched out in red ink. \"Mirielle,\" the clerk whispered, \"",
+          "greedy": "and the state of the country was a strong problem of the constitution.\" The story of the story was a strong and strong and sometimes called \"the \"state\" of the \"state\" and \"the state of the people\" (\"",
+          "sampled": "the power of the mosaics.\" (Figure 1) \"The historic period of the Williams of the Old World (1871),\" \"La Schwell and Greenwar (1919),\" in 1850 wrote, \"I am shared in the story of the second father, I "
+        },
+        {
+          "id": "description_1",
+          "register": "description",
+          "prompt": "By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds",
+          "greedy": " were still struck by the stone and the streets were still considered to be the same as the state of the country. The streets were also a significant part of the state of this construction and the str",
+          "sampled": " were surprisingly felt by the few friends of the Hernia. The plant was in the early fall of the the years of the 14th century. The stone was present and the part of the place being the merchant would"
+        },
+        {
+          "id": "description_2",
+          "register": "description",
+          "prompt": "Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with",
+          "greedy": " a strip of the stream and the strip of the bark of the stream. The stream is a strong string of the stream, and the stream is the same as the stream of the stream.\nThe street is a strong control syst",
+          "sampled": " the pot and bulge a conventional distance of the ball.\nAnd the standard range of care techniques include:\n- Hard cut to the outer sound to the room and the condition of the seeds with low wall poster"
+        },
+        {
+          "id": "action_1",
+          "register": "action",
+          "prompt": "The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and",
+          "greedy": " the strip was still started to start the street and the street was started to stop the street and started to stay in the street and could be started and the stream was started and then the store was ",
+          "sampled": " all the tried to his window. So that the recess becomes a man took the ground on the board to get the first table. After the gas was lost, the part was ready to fire to rotate a plane.\nAfter he climb"
+        },
+        {
+          "id": "interior_1",
+          "register": "interior",
+          "prompt": "For three days she had told herself the silence meant nothing\u2014only that the courier had taken the lower road around the flooded ford. Yet",
+          "greedy": " the students were not able to see the story of the story of this part of the story. The story was also a sign of the story and the story of his work was a story of the property of the story.\nThe stor",
+          "sampled": " in this article I was considered that it was possible to leave an antique space of the first team in the cloud to form a red or blue light on the park. The model was subject to the leading and contro"
+        },
+        {
+          "id": "multichar_1",
+          "register": "multichar",
+          "prompt": "Corin leaned against the doorframe while Berta counted the coins on the table. \"That's short by four,\" Berta said flatly. Corin shrugged. \"Ask",
+          "greedy": " the story of the story of this plant and the story of that story.\"\nThe story of the colony is a story of the past and the story is a story of a story of the world. The story of the book is a story of",
+          "sampled": " yourself that is a good food and it is a house of potato stick.\"\nJefferson died in 1978 and has served as a cancer marriage professor of mortality. In 1995, the American Journal of Medicine determine"
+        },
+        {
+          "id": "fineweb_tech_1",
+          "register": "fineweb_tech",
+          "prompt": "When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache",
+          "greedy": " is a series of statements that are available to the company and the program is a series of products that are all accessible to the community. The statement is that the program is the same as a statem",
+          "sampled": " is used to provide a lot of information on the content of the computer and more data to analyze the data. In a few countries with recent experiments and spacecraft, the students will discover the mea"
+        },
+        {
+          "id": "fineweb_hist_1",
+          "register": "fineweb_hist",
+          "prompt": "During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and",
+          "greedy": " the energy production process and the energy-efficient products and the energy. The project was conducted by the National Academy of Sciences and Engineering at the University of California and the U",
+          "sampled": " production of the production sector. The average increase in the limits of the industry management and the energy efficiency storage and distribution of consumers was 75 percent in the 1980s. The tre"
+        },
+        {
+          "id": "fineweb_sci_1",
+          "register": "fineweb_sci",
+          "prompt": "Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are",
+          "greedy": " stored in the soil, they are also able to see the soil and the soil is able to see that the soil is still a source of carbon dioxide and the soil contains a solution to the soil. The soil is a soluti",
+          "sampled": " present in a closed source of water (see figure 2), the results of the study will be subject to the effect of the presence of flow in atmospheric changes and increase in the intensity of the soil con"
+        }
+      ]
+    },
+    "S0-GDN": {
+      "ckpt": "runs/v16-s0-gdn/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 6044576,
+      "greedy_stats": {
+        "distinct_1": 0.187,
+        "distinct_2": 0.5141,
+        "rep_3_rate": 1.0
+      },
+      "sampled_stats": {
+        "distinct_1": 0.46,
+        "distinct_2": 0.8333,
+        "rep_3_rate": 0.25
+      },
+      "entries": [
+        {
+          "id": "dialogue_1",
+          "register": "dialogue",
+          "prompt": "\"You shouldn't have come back here,\" she said, setting the lantern down on the wet stone. \"They're still watching the gate.\"\n\"",
+          "greedy": "I was a lot of the water that I was going to be a lot of water and I was a lot of water. I was a lot of people who were all at the same time and I was a water and I would have to be a lot of the lot o",
+          "sampled": "It's because the stones are more likely than they can spread. They can't see the lanterns around the stone and the stones aren't good for the stones. They're not protecting them from the stones,\" said"
+        },
+        {
+          "id": "dialogue_2",
+          "register": "dialogue",
+          "prompt": "The smith didn't look up from the anvil. \"If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.\" He spat into the bucket. \"",
+          "greedy": "I was a bucket of smiling and I was a bucket.\"\nThe smiling bucket was a smiling bucket. The bucket was a bucket that was a bucket. The buck was a bucket which was a bucket and was a bucket starting at",
+          "sampled": "All of the bucket is supposed to be a block of complete hands,\" she said.\n\"If you're so watching the bucket you didn't have to do,\" she said. \"We shouldn't do that. I have to say that we shouldn't tel"
+        },
+        {
+          "id": "fantasy_entity_1",
+          "register": "fantasy_entity",
+          "prompt": "Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without",
+          "greedy": " a strap of the strap on the strap on their strap on the back of the strap. The strap is a strap of the back of the back and the strap of the river and the strap is strap on the river and is strap on ",
+          "sampled": " stripping the mountain and into the streets and all the straps in the streets of the vast part of the eastern part of the strap.\nThe strap strap is a strap and a strap for the strap to display the st"
+        },
+        {
+          "id": "fantasy_entity_2",
+          "register": "fantasy_entity",
+          "prompt": "Mirielle opened the ledger to the last page, where Kaelorrow's mark had been scratched out in red ink. \"Mirielle,\" the clerk whispered, \"",
+          "greedy": "the story of the story of the color of the story.\" The story of the last story was a story of the page of the story and the story of this story was a part of the story that was a story that was stored",
+          "sampled": "the piece of ledgers,\" the ledgers showed that the two installed markers were brought by the rest of the screen. \"The screen is repeated,\" says Kaelorrow's Mirielle by a screen. \"Of course, the miriel"
+        },
+        {
+          "id": "description_1",
+          "register": "description",
+          "prompt": "By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds",
+          "greedy": " were still stronger than the smoke and the smoke was still a smoke and the reeds were also stronger than a smoke and a smoke was still smoked. The smoke was also a smoke and was also a smoking smoke ",
+          "sampled": " were substantially heated by the pressure of the cruiser surface of the complete smoke. The long heat proportions of the smoke produced at the end of the body and the smoke had been increased to one "
+        },
+        {
+          "id": "description_2",
+          "register": "description",
+          "prompt": "Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with",
+          "greedy": " a shell of brass and a shell of bras. The crooked shell is a shell that is a shell of bras and a shell is a shelter shell and a shell that can be used to create a shell of brasilic and a shell shell.",
+          "sampled": " the polymer building.\nSome of the best ways to get the best best and sustained best on the crooked children is to get the brass window in the crooked best. The crooked beside the brass was also the r"
+        },
+        {
+          "id": "action_1",
+          "register": "action",
+          "prompt": "The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and",
+          "greedy": " the slate was slated to the slate and the slate at the slate wall. The slate was the slate which was the slate and was the slate that the slate was allowed to slate the slate and slate wall. This was",
+          "sampled": " all the trips to the wall. The prince was standing on the candle, the time and the transparency was transported to the stairs and the slashed walls were removed from the stairs to the transparent sla"
+        },
+        {
+          "id": "interior_1",
+          "register": "interior",
+          "prompt": "For three days she had told herself the silence meant nothing\u2014only that the courier had taken the lower road around the flooded ford. Yet",
+          "greedy": " the first thing that the first time the first third thing was that the first silence was the first to be the first to the first time. The first thing was that it was the first time a first time that ",
+          "sampled": ", as the long as the novel merry was the most popular conscious and primitive people who had passed through the tribe of the most humble soul. The more spiritual member is set up for his own support o"
+        },
+        {
+          "id": "multichar_1",
+          "register": "multichar",
+          "prompt": "Corin leaned against the doorframe while Berta counted the coins on the table. \"That's short by four,\" Berta said flatly. Corin shrugged. \"Ask",
+          "greedy": " me to say that the door was a short door to the shore.\"\nThe doorframe is a short door which is a short door. The doorframe is still a short door and the door is a short door, and the doorframe is the",
+          "sampled": " yourself to help you get the attitude of how you can do the world that has been looking at in the beginning of the morning. This is a good idea to be able to imagine that the painters begin to show i"
+        },
+        {
+          "id": "fineweb_tech_1",
+          "register": "fineweb_tech",
+          "prompt": "When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache",
+          "greedy": " and cache are also used to consider the cache and cache. The cache also can be used to construct a cache and cache, and the cache allows the cache to be used to cache and caches and cache and cache t",
+          "sampled": " when producing a second database can be implemented in the database of a database compiled by a design constraint or a cache when reading a cache to a database or a database that may be stated at a d"
+        },
+        {
+          "id": "fineweb_hist_1",
+          "register": "fineweb_hist",
+          "prompt": "During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and",
+          "greedy": " the expansion of the country's economic growth and economic growth. The economic growth of the economic growing growth of the countries was also a complex and stable country in the country. The econo",
+          "sampled": " production of the production of markets for the market. In 1988, the country realized the market needs to be explored and compared to the international population of the market network population. Th"
+        },
+        {
+          "id": "fineweb_sci_1",
+          "register": "fineweb_sci",
+          "prompt": "Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are",
+          "greedy": " stored in the surface, they are stored in some containers and stored in the water surface. The surface is a surface surface and the surface is stored in the container of the surface and surface it is",
+          "sampled": " present in a closed soil, they are totally flavored to freshest surfaces. The steam is stored as an energy through the soil soil in the soil as the soil is considered the same soil soil as the result"
+        }
+      ]
+    },
+    "S0-GDN-Hyb": {
+      "ckpt": "runs/v16-s0-gdn-ga/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 5507728,
+      "greedy_stats": {
+        "distinct_1": 0.225,
+        "distinct_2": 0.5427,
+        "rep_3_rate": 0.9167
+      },
+      "sampled_stats": {
+        "distinct_1": 0.4607,
+        "distinct_2": 0.8789,
+        "rep_3_rate": 0.1667
+      },
+      "entries": [
+        {
+          "id": "dialogue_1",
+          "register": "dialogue",
+          "prompt": "\"You shouldn't have come back here,\" she said, setting the lantern down on the wet stone. \"They're still watching the gate.\"\n\"",
+          "greedy": "I think the stone is a good stone for the stone and the stone is the stone with a stone with a large stone with a color and a stone with an arm of stone with a bathroom and a stone which is a stone wi",
+          "sampled": "It's been a good story to the reader that is concerning the reading problem,\" she said. \"It's also a short amount of time for the stone to take a hunt. It's because the problem is a very small enough "
+        },
+        {
+          "id": "dialogue_2",
+          "register": "dialogue",
+          "prompt": "The smith didn't look up from the anvil. \"If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.\" He spat into the bucket. \"",
+          "greedy": "I want to start the star and the star is a good star.\"\nThe star is a star that is a star that can be used to star that is star that is the star that is used to star. The star is a strand of star that ",
+          "sampled": "All of the flowers are a very different place for me to have a break on the noon with the body so I can all be there in the noon then I can make the flower and any other breakfast. I want to make this"
+        },
+        {
+          "id": "fantasy_entity_1",
+          "register": "fantasy_entity",
+          "prompt": "Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without",
+          "greedy": " the strange strange strands of the strand. The strand was a strand of strand which was a strand which is a strand of a strand which can be seen as a strand of particles and a strand of structure that",
+          "sampled": " strapping the mountains. The town was at the top of the strap on the strap with the caste of the strap. The forest was also used to stand up a garden and a beautiful strap that was set up in the stra"
+        },
+        {
+          "id": "fantasy_entity_2",
+          "register": "fantasy_entity",
+          "prompt": "Mirielle opened the ledger to the last page, where Kaelorrow's mark had been scratched out in red ink. \"Mirielle,\" the clerk whispered, \"",
+          "greedy": "the story of the last page is the story of the story.\" The story was a story of the page of the story of this page. The story was the first page of the page that was published in the 19th century. The",
+          "sampled": "murdered him.\"\nLearning the environment in the school site for the details of the students served the time to explore the above records. The school state student then said that \"all of the students, a"
+        },
+        {
+          "id": "description_1",
+          "register": "description",
+          "prompt": "By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds",
+          "greedy": " were still starting to start the smoke and the smoke was still starting. The smoke was also still starting in the smoke and started to start the reed and the smoke and was still still a smoke and the",
+          "sampled": " were shocked and the mud was slept in the back of the bridge. It was not only the record of the the city, but the boat and hand of the home were the only ones to deal with.\nStarting in the 19th centu"
+        },
+        {
+          "id": "description_2",
+          "register": "description",
+          "prompt": "Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with",
+          "greedy": " a short strip of shelves and a shelve of the shelves of the shelves. The shelves were shelves of a shelve of a shelve shelve of a sheep and a shelves of a few shelves of a brass of a shelves of the f",
+          "sampled": " the neck of a sound containing a distance of much more complex stands. The second accomplishment of the second accommodation in the United States was a triangular section of the crooked and largely r"
+        },
+        {
+          "id": "action_1",
+          "register": "action",
+          "prompt": "The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and",
+          "greedy": " started to slamm the slammed back to the slammed back. The slammed back on the slammed back, and the slammed backs of the slammed backwards and the slammed. The slammed bacteria were still starting t",
+          "sampled": " all the trips were still deep in the right track. When the country was good and disturbed, the stairs were wearing a radio stone and light were all in the stairs. The tracker was like a wall and a ha"
+        },
+        {
+          "id": "interior_1",
+          "register": "interior",
+          "prompt": "For three days she had told herself the silence meant nothing\u2014only that the courier had taken the lower road around the flooded ford. Yet",
+          "greedy": " the flooded flooded flooded, and the flooded floor was still a strong start of the war. The flooded flood was also a strong strange strange strand of flooded flooded. The flooded flowers were also st",
+          "sampled": " in this age she could not keep in the room and the sheer left behind. The sheer route that the battle should take for the battle is no small will. It is not possible that she would not be able to rec"
+        },
+        {
+          "id": "multichar_1",
+          "register": "multichar",
+          "prompt": "Corin leaned against the doorframe while Berta counted the coins on the table. \"That's short by four,\" Berta said flatly. Corin shrugged. \"Ask",
+          "greedy": " your children to see the door and the door will be a good thing.\"\nThe door was a strong strange strange strand of strand of strand. The door was the door which was a strand of strands and a strand of",
+          "sampled": "ing the biggest question is what will happen.\"\nThe principal problem was the law and state of the faithful decision making of the corporate attack in 1886, the minister of the principal decision makin"
+        },
+        {
+          "id": "fineweb_tech_1",
+          "register": "fineweb_tech",
+          "prompt": "When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache",
+          "greedy": " cache cache can be used to design a cache cache caching system that can be used to connect to a cache cache. The cache cache caches can be used to make a cache cache connected to a cache cache called",
+          "sampled": " will provide the second data on the ability to conduct the data analysis but will conduct a data set to consider whether the data is appropriate for a database or a database.\nDatabase modeling also i"
+        },
+        {
+          "id": "fineweb_hist_1",
+          "register": "fineweb_hist",
+          "prompt": "During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and",
+          "greedy": " ensuring that the expansion offers a strong and effective way to reduce the expansion of the expansion process. The expansion of expansion of reduced expansion of renewable energy in the United State",
+          "sampled": " preserving the market by reducing costs for the mining and mining industries. The development of the region became discredited by the regional and state governments. The mining project was also extre"
+        },
+        {
+          "id": "fineweb_sci_1",
+          "register": "fineweb_sci",
+          "prompt": "Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are",
+          "greedy": " stored in the surge of the surge energy, the surge energies are stored at the surge energetic storm that can be stored in the water surge energy system. The surge energy is also a surge energy energy",
+          "sampled": " placed in the water source when the water covers the particles that are not recycled or water should be made for the water supply. The tree produces the carbon channel which is common in the soil and"
+        }
+      ]
+    },
+    "S0-M2": {
+      "ckpt": "runs/v16-s0-mamba2/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 5649376,
+      "greedy_stats": {
+        "distinct_1": 0.23,
+        "distinct_2": 0.5303,
+        "rep_3_rate": 0.8333
+      },
+      "sampled_stats": {
+        "distinct_1": 0.4889,
+        "distinct_2": 0.8699,
+        "rep_3_rate": 0.0
+      },
+      "entries": [
+        {
+          "id": "dialogue_1",
+          "register": "dialogue",
+          "prompt": "\"You shouldn't have come back here,\" she said, setting the lantern down on the wet stone. \"They're still watching the gate.\"\n\"",
+          "greedy": "I think the story is a good thing to do it and I don't know what the teacher is the story of the world. I think it is a good thing. I think it was a good time to see the world and I was able to see th",
+          "sampled": "It's been a good story to know the animal is contributing to the trend in the region.\"\nSo the animal shows how to stay in the rainy soil, the researchers conclude that the storm was a very slow toward"
+        },
+        {
+          "id": "dialogue_2",
+          "register": "dialogue",
+          "prompt": "The smith didn't look up from the anvil. \"If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.\" He spat into the bucket. \"",
+          "greedy": "I was a small piece of small bucket that was a small bucket. I was a small small bucket of small buckets and the bucket was a small compact small bucket.\" The bucket was still a bucket of bucket and t",
+          "sampled": "All of the buckets were planted in the long term and the anticipation of the shelf and beaten the buckets would be too early. He didn't get there, but the bucket was dispelled and the buckets wore the"
+        },
+        {
+          "id": "fantasy_entity_1",
+          "register": "fantasy_entity",
+          "prompt": "Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without",
+          "greedy": " the straight strain of the straight bridge. The straight bride was a straight bridge that was a straightforward straight bridge, and the straight brand was a straight strange straight bridge and the ",
+          "sampled": " the reading of the last color. And the transportation line is not on a marked start but also the same for the winner.\nThe story of the market was the most popular theme that made the transformation i"
+        },
+        {
+          "id": "fantasy_entity_2",
+          "register": "fantasy_entity",
+          "prompt": "Mirielle opened the ledger to the last page, where Kaelorrow's mark had been scratched out in red ink. \"Mirielle,\" the clerk whispered, \"",
+          "greedy": "the story of the clothes is the story of the story of a story and the story of this story is a story of the project.\"\nThe story of the Story of the Stories of the Story is a story that is a story of s",
+          "sampled": "the pieleller took the strength of the color of the containers to spend the last three months in the house, where the student was not able to report the corrupt colors and the harmful enemies they cou"
+        },
+        {
+          "id": "description_1",
+          "register": "description",
+          "prompt": "By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds",
+          "greedy": " were still able to see the small ship and the small ships were still shipped and the smaller the small ship was able to see them as they were all about. The small small small ships weren't allowed to",
+          "sampled": " were surprising to the discovery of the expedition in the field. A candidate to get a fire that the city was to achieve the same media and its easy way to locate the continental colonies the world as"
+        },
+        {
+          "id": "description_2",
+          "register": "description",
+          "prompt": "Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with",
+          "greedy": " a sharp shell of shell and shell the shell and the shell shell and the cracker shell are also a great shell of shell. The shell is a shell that is shelly shell and shell. The shelf shell is a shelf s",
+          "sampled": " the pocket and shooting it on the wall. Also make sure that it will pass through the head with the cheeks.\nAs a result, the cracker is about to be exposed to the air from the pump to the wing of the "
+        },
+        {
+          "id": "action_1",
+          "register": "action",
+          "prompt": "The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and",
+          "greedy": " then started to see the shutter shutter and the shutter slutter shutters and the shutters are still shuttered. The shutter shuttle shutters around the shutter and shuttered the shutter to the shutter",
+          "sampled": " all the trips for the same casualties. The cast was burned in the town in 1876 that sandwiched the hard slate of the railway. It was a bridge that was the slate to build a ball of modern hill buildin"
+        },
+        {
+          "id": "interior_1",
+          "register": "interior",
+          "prompt": "For three days she had told herself the silence meant nothing\u2014only that the courier had taken the lower road around the flooded ford. Yet",
+          "greedy": " the court was a sign of the court of the court. The court was still a sign of a court of the Court of Court. The courts were also a court of the contract and the court was not a court of the silent c",
+          "sampled": " it was also that the law was a dry and huge memory in the entire bank and the town of the lower state and the record for the order the army and the court had to deliver the law.\nA man with a bitter c"
+        },
+        {
+          "id": "multichar_1",
+          "register": "multichar",
+          "prompt": "Corin leaned against the doorframe while Berta counted the coins on the table. \"That's short by four,\" Berta said flatly. Corin shrugged. \"Ask",
+          "greedy": " the story about the story of the story and the story of a story.\"\nThe story of the Story of the Stories of the Story is a story of the stories of the story. The story is a story. The stories are also",
+          "sampled": " yourself the flag and have a good firm find the way to commit the end of the flag.\"\nThe average shrink and stripe recorded corin corin lands in the season. The main temperature is that it was the big"
+        },
+        {
+          "id": "fineweb_tech_1",
+          "register": "fineweb_tech",
+          "prompt": "When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache",
+          "greedy": " is a complete statement that is a completely strong and consistent with the construction of a complete construction system. The construction process is a construction that is considered a constant co",
+          "sampled": " is used to provide a lot of solutions to many significant databases of an appropriate communication management project. The best way to prepare the layers is to avoid the statement in a statement. Si"
+        },
+        {
+          "id": "fineweb_hist_1",
+          "register": "fineweb_hist",
+          "prompt": "During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and",
+          "greedy": " reducing the risk of reducing the export of railway streets and the reduction in railway street streets. The reduction of railways in the railway streets, which are also a major concern for the railw",
+          "sampled": " promoting the business of railway construction.\nThe Market Transfer Transfer Transformation (RTTT) transfer transfer transformations from the Market Transformation Act (RTTT) received a significant n"
+        },
+        {
+          "id": "fineweb_sci_1",
+          "register": "fineweb_sci",
+          "prompt": "Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are",
+          "greedy": " stored in the summer, they are also able to store the surface of the surface and the surface of a surface of the water and the surface. The surface of this surface is a surface of surface water and t",
+          "sampled": " present in a closed southwestern river post from the parish coast of the Middle East, the south wall is moving along the Sumatransverse region. The area is considered the same as an assembly of rainf"
+        }
+      ]
+    },
+    "S0-M2-Hyb": {
+      "ckpt": "runs/v16-s0-mamba2-ga/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 5310128,
+      "greedy_stats": {
+        "distinct_1": 0.2283,
+        "distinct_2": 0.5228,
+        "rep_3_rate": 0.8333
+      },
+      "sampled_stats": {
+        "distinct_1": 0.5011,
+        "distinct_2": 0.8594,
+        "rep_3_rate": 0.0
+      },
+      "entries": [
+        {
+          "id": "dialogue_1",
+          "register": "dialogue",
+          "prompt": "\"You shouldn't have come back here,\" she said, setting the lantern down on the wet stone. \"They're still watching the gate.\"\n\"",
+          "greedy": "The start of the story is the start of the world and the star is the sun and the sun is the sun that is still starting to see it and the sun is still a star of the sun. The sun is a star of the galaxy",
+          "sampled": "It's bad for them to work, and they talk about their track and bathroom.\" Also said her son was a clergy to the post of the market.\n\"It was one of the country's most interesting tales in the world. I "
+        },
+        {
+          "id": "dialogue_2",
+          "register": "dialogue",
+          "prompt": "The smith didn't look up from the anvil. \"If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.\" He spat into the bucket. \"",
+          "greedy": "It was a strange stone that was a stranger than the stone of the stone was the stone of a stone book.\"\nThe story of the story is the story of the company and the company was a strong story of the past",
+          "sampled": "All of the foundations are reading the love of the community.\"\nThe first pronouncement composed of the barren was the temple of the name \"Samuel of the Realm\", and a discussion of the seventh conclude"
+        },
+        {
+          "id": "fantasy_entity_1",
+          "register": "fantasy_entity",
+          "prompt": "Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without",
+          "greedy": " the same strength and the strength of the street. The state of the country was the same as the town of the county and the country of the country. The country was a state of the state of the Canadian ",
+          "sampled": " the turn of the car. A committee was determined by the president and a member of the Federal Army. The most famous faith was the Patrick Catherine and a colleague of the human beings to see that it i"
+        },
+        {
+          "id": "fantasy_entity_2",
+          "register": "fantasy_entity",
+          "prompt": "Mirielle opened the ledger to the last page, where Kaelorrow's mark had been scratched out in red ink. \"Mirielle,\" the clerk whispered, \"",
+          "greedy": "The Santa Charles was a strange story of the company and the state of the country was a strong state of the property of the companies and the company was a strong property of the properties of the cou",
+          "sampled": "We can get a long pick of modern stories on the main cable for the debate.\"\nIn this way, the researchers observed a series of electric big boxes on the base of the second layer. The result is the prop"
+        },
+        {
+          "id": "description_1",
+          "register": "description",
+          "prompt": "By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds",
+          "greedy": " are still strong and strong and short of the stream are still still striking and the stream of the stream. The stream is a strange stream of the coast and the southern stream of the river and the sou",
+          "sampled": " of the Antarctic water would be spread westward from the sun and the summer had been brought to the city.\nThe coast of Mexico was made at the site of the Indian Hong Kong of the South of the East and"
+        },
+        {
+          "id": "description_2",
+          "register": "description",
+          "prompt": "Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with",
+          "greedy": " a string of stripes and strips of the street and the string of the strip and the strip of the stripe and the strings of the string and the string. The string was a strange string of the color and the",
+          "sampled": " the postoperation of the tube to determine the gravity of the ground and the water for a few days. The pressure of the cloud in the past few days of the road was about 2 days provided by the crew to "
+        },
+        {
+          "id": "action_1",
+          "register": "action",
+          "prompt": "The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and",
+          "greedy": " then started to start the stone and started to see the strip of the battle. The stone was still a strange straight and the strip was still stripped of the battery and the strike was still started to ",
+          "sampled": " all the tried face on the seat. He sent the letter to the channel to his face at the bottom of the hand on the back of the ground, which she and he went on to him to hear the particle.\nAfter he climb"
+        },
+        {
+          "id": "interior_1",
+          "register": "interior",
+          "prompt": "For three days she had told herself the silence meant nothing\u2014only that the courier had taken the lower road around the flooded ford. Yet",
+          "greedy": " the story of the story was the same as the story of this story and the story of their homes was the same thing as the story of his son. The story of the character was the story of a story of the poem",
+          "sampled": ", and if a remarkable long land is the rest of the site, she will be the responsibility to look at the spaces that would be developed, says Martin.\nIn the heroic memories of the heroic site as well as"
+        },
+        {
+          "id": "multichar_1",
+          "register": "multichar",
+          "prompt": "Corin leaned against the doorframe while Berta counted the coins on the table. \"That's short by four,\" Berta said flatly. Corin shrugged. \"Ask",
+          "greedy": " the story of the story of this particular story of the country and the construction of the country, and the state of the country's continued state of the world, and the constitution of the city of th",
+          "sampled": " yourself that is a good start to go through the hospital of a floor. You're looking for a little fatal and strawberry for the bees to get the start of a minute.\" \"Because of the poor weight and conti"
+        },
+        {
+          "id": "fineweb_tech_1",
+          "register": "fineweb_tech",
+          "prompt": "When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache",
+          "greedy": " contains a set of computer systems that are used to determine the data and the data collected from the station. The second process is the second procedure that is used to determine, and the same as t",
+          "sampled": " was developed by a computer science and information science and art operations and the use of products for exploring the computer system. In the 1990s the Manchester News Construction Agency provided"
+        },
+        {
+          "id": "fineweb_hist_1",
+          "register": "fineweb_hist",
+          "prompt": "During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and",
+          "greedy": " the production of the company to produce a small amount of consumer production. The construction of the production and the construction and the product of the community was also a significant problem",
+          "sampled": " promotes a vital resource for the coastal countries. The remaining revolution was one of the most important benefits of the modern starving trade streams and stormwater resources was the foundation o"
+        },
+        {
+          "id": "fineweb_sci_1",
+          "register": "fineweb_sci",
+          "prompt": "Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are",
+          "greedy": " considered a significant response to the surface of the surface and the surface is a strong surface that is considered a more susceptible to the surface. The stream of the stream is a significant pro",
+          "sampled": " present in a high availability of poor pollution, they are completely suspected to the storm basin.\nIn the first place, the potato region of the stratum is considered to be the surrounding production"
+        }
+      ]
+    }
+  }
+}

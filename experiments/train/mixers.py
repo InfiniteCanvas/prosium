@@ -37,8 +37,8 @@ class _FLAMixer(nn.Module):
         out = self.mixer(x)
         return out[0] if isinstance(out, tuple) else out
 
-    def forward(self, x, cache=None, shared=None, window_override=None):
-        if cache is not None or shared is not None:
+    def forward(self, x, cache=None, shared=None, window_override=None, return_kv: bool = False):
+        if cache is not None or shared is not None or return_kv:
             raise NotImplementedError(
                 "hybrid linear mixers do not support cross-pass/cached decoding yet")
         return self._run(x)
@@ -74,9 +74,34 @@ class GLAMixer(_FLAMixer):
             expand_k=0.5, expand_v=1.0, use_short_conv=True, layer_idx=layer_idx)
 
 
+class Mamba2Mixer(_FLAMixer):
+    """Mamba-2 SSD linear mixer (requires mamba_ssm CUDA/Triton SSD kernels)."""
+
+    def __init__(self, d_model: int, layer_idx: int | None = None):
+        super().__init__()
+        from fla.layers import mamba2 as _m2
+        if not (
+            _m2.is_fast_path_available
+            and _m2.mamba_chunk_scan_combined is not None
+            and _m2.mamba_split_conv1d_scan_combined is not None
+            and _m2.causal_conv1d_fn is not None
+        ):
+            raise RuntimeError(
+                "Mamba2 fast-path CUDA/Triton SSD kernel unavailable "
+                "(mamba_ssm or causal_conv1d missing); refusing naive PyTorch fallback"
+            )
+        self.mixer = _m2.Mamba2(
+            hidden_size=d_model, head_dim=64, expand=2, state_size=64,
+            n_groups=1, conv_kernel=4, chunk_size=64, rmsnorm=True,
+            layer_idx=layer_idx, backend="cuda",
+        )
+
+
 def make_linear_mixer(kind: str, d_model: int, layer_idx: int | None = None):
     if kind == "gdn":
         return GatedDeltaNetMixer(d_model, layer_idx)
     if kind == "gla":
         return GLAMixer(d_model, layer_idx)
+    if kind == "mamba2":
+        return Mamba2Mixer(d_model, layer_idx)
     raise ValueError(f"unknown linear mixer {kind!r}")

@@ -520,7 +520,7 @@ def main():
                     help="dynamic-chunking stages (1 = stage0 -> inner; 2 = stage0 -> stage1 -> inner)")
     ap.add_argument("--inner-loops", type=int, default=4)
     ap.add_argument("--window-stage1", type=int, default=32)
-    ap.add_argument("--mixer-kind", choices=["attn", "gdn", "gla"], default="attn",
+    ap.add_argument("--mixer-kind", choices=["attn", "gdn", "gla", "mamba2"], default="attn",
                     help="linear mixer for the hybrid pattern (needs CUDA kernels)")
     ap.add_argument("--loop-kv-sharing", action="store_true",
                     help="GLM-5.4 cross-loop KV: pass 0 full K/V, later passes share it "

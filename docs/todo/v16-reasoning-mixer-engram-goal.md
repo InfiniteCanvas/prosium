@@ -1,7 +1,7 @@
 # v16 Goal — Reasoning-Injection Eval (`v15a-cm`), Stage-0 Linear Mixers & Qwen4 Engram Upgrades
 
 **Created:** 2026-12-06  
-**Status:** Stage 1 DONE & Promoted (`v15a-cm`); Proceeding to Stage 2 (Stage-0 Linear Mixers)
+**Status:** Stage 2 DONE & Promoted (`S0-GDN-Hyb` `GA / gdn` Winner); Proceeding to Stage 3a (Qwen4 Engram)
 
 ---
 
@@ -91,9 +91,9 @@ Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-
 3. **Router stability:** `0.18 <= keep0 <= 0.26`, `p0_std >= 0.25`, `p0_frac_thr <= 0.10`, `stage0_cos_mean <= 0.85`, bounded `probe_pass_norms`.
 4. **Compute efficiency:** Steady-state `KB/s >= 70%` of `S0-A`.
 
-**Stage 2 Completion Actions:**
-- Promote Stage-2 comparison tables & JSONs to `benchmarks/v16-stage0-mixers/`, append `docs/findings.md` §29, and update this goal doc.
-- **Commit** Stage 2 code + benchmarks + docs, then run **`/compact`** before starting Stage 3.
+**Stage 2 Measured Outcome (DONE, 2026-12-07 — `benchmarks/v16-stage0-mixers/README.md`):**
+- **Winner: `S0-GDN-Hyb` (`--stage0-pattern GA --stage0-window 16 --mixer-kind gdn`, `5.51M`):** Cleared **every** Stage-2 gate unanimously — `full_bpb = 1.3970` (**`−0.1414` vs `S0-A` `1.5384`**), `resample = −0.2708` (`<= −0.25`), `n6−n1 = −0.7194` (`<= −0.40`), `gshare = 36.39%` (`>= 25%`), `keep0 = 0.226`, `p0_std = 0.289`, `209.2 KB/s` (`82.1%` of `S0-A`), `word0 = 0.374`, `recall500 = +1.4725`, invented `re_emission = 15/18` (`Vaelthorn 4/6` vs `0/18` in `S0-A`).
+- Pure `S0-GDN` (`1.4256`, `−0.1128`, `14/18`) and `S0-M2` (`1.4552`, `−0.0832`, `5/18`) failed the `resample <= −0.25` bypass gate (`−0.1072` / `−0.1542`); `S0-M2-Hyb` scored `1.5269` (`0/18`). `S0-GDN-Hyb` is locked as the Stage-0 backbone for Stage 3.
 
 ---
 
@@ -127,7 +127,7 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 | Stage | Description | Target Outcome | Status | Commit |
 | --- | --- | --- | --- | --- |
 | **Stage 0** | `--source-weights`, `bal_minp` DRY, `v15a-cm` launch (`bs=32×2`), goal doc | Pipeline running safely (`< 55 GiB` RAM) | **DONE** | `37de1d1` |
-| **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | FineWeb `1.1990`, Code `0.7802`, Math `1.1229`, `n4−n1 −1.033` | **DONE** | *(pending commit)* |
-| **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | Clear `>= 0.015` bpb & `resample/nR-n1` gates | **NEXT** | — |
-| **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | Clear `>= 0.03` bpb @ iso-FLOPs | Pending Stage 2 | — |
+| **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | FineWeb `1.1990`, Code `0.7802`, Math `1.1229`, `n4−n1 −1.033` | **DONE** | `56a4141` |
+| **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | **`S0-GDN-Hyb` (`1.3970`, `−0.1414`, `n6−n1 −0.719`, `15/18` inv)** | **DONE** | *(pending commit)* |
+| **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | Clear `>= 0.03` bpb @ iso-FLOPs | **NEXT** | — |
 | **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) + `v16` calibration | Clear `>= 0.015` bpb + bounded pass norms | Pending Stage 3a | — |

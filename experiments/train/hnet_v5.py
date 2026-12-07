@@ -102,7 +102,7 @@ class HNetV5Config:
     # Hybrid stack: 'A' = full attention, 'G' = the linear mixer named by mixer_kind.
     # The reference H-Net interleaves Mamba-2 and attention (m4 / T1m4); with mamba_ssm
     # unavailable we tested fla's GatedDeltaNet and GLA instead. "GGGA" = 3:1.
-    mixer_kind: str = "attn"          # "attn" | "gdn" | "gla"
+    mixer_kind: str = "attn"          # "attn" | "gdn" | "gla" | "mamba2"
     mixer_pattern: str = "A"
     # Inner-loop mixer cycle. The user's choice is 7 linear : 1 full attention, i.e.
     # "GGGGGGGA" (8-block cycle). The single attention layer stays GLOBAL (the exact
@@ -1031,11 +1031,19 @@ class HNetV5ByteLM(nn.Module):
             self.next_pos = nn.Embedding(cfg.next_chunk_bytes, cfg.d_outer)
         self.last_next = None
         self.router_ios = []
-        pattern = cfg.mixer_pattern or "A"
+        pattern = cfg.stage0_pattern or cfg.mixer_pattern or "A"
         inner_pattern = cfg.inner_pattern or "A"
-        self.supports_incremental = ((cfg.mixer_kind == "attn"
-                                      or all(ch.upper() == "A" for ch in pattern))
-                                     and all(ch.upper() == "A" for ch in inner_pattern))
+        mid_pattern = cfg.mixer_pattern or "A"
+        self.supports_incremental = (
+            (
+                cfg.mixer_kind == "attn"
+                or (
+                    all(ch.upper() == "A" for ch in pattern)
+                    and (cfg.n_stages == 1 or all(ch.upper() == "A" for ch in mid_pattern))
+                )
+            )
+            and all(ch.upper() == "A" for ch in inner_pattern)
+        )
         self._last_emb = None
         if cfg.inner_lookback > 0:
             W = int(cfg.inner_lookback)
@@ -1056,8 +1064,12 @@ class HNetV5ByteLM(nn.Module):
         std = 0.02 / math.sqrt(max(n_residuals, 1))
         if hasattr(block.attn, "proj"):
             nn.init.normal_(block.attn.proj.weight, mean=0.0, std=std)
-        elif hasattr(block.attn, "mixer") and hasattr(block.attn.mixer, "o_proj"):
-            nn.init.normal_(block.attn.mixer.o_proj.weight, mean=0.0, std=std)
+        elif hasattr(block.attn, "mixer"):
+            mx = block.attn.mixer
+            if hasattr(mx, "o_proj"):
+                nn.init.normal_(mx.o_proj.weight, mean=0.0, std=std)
+            elif hasattr(mx, "out_proj"):
+                nn.init.normal_(mx.out_proj.weight, mean=0.0, std=std)
         nn.init.normal_(block.ffn.w2.weight, mean=0.0, std=std)
 
     def _init_weights(self, cfg: HNetV5Config):
@@ -1473,6 +1485,7 @@ class HNetV5ByteLM(nn.Module):
                 or "gate" in name
                 or ".pad" in name
                 or "loop_pos" in name
+                or getattr(p, "_no_weight_decay", False)
             )
             wd = 0.0 if no_decay else weight_decay
             key = (round(base_lr * self.lr_multiplier_for(name), 12), wd)
