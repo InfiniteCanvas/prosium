@@ -121,6 +121,9 @@ def build_config(args) -> HNetV5Config:
                            engram_heads_per_ngram=args.engram_heads_per_ngram,
                            engram_orders=_engram_orders,
                            engram_conv_kernel=args.engram_conv_kernel,
+                           hc_count=args.hc_count,
+                           hc_lowrank=args.hc_lowrank,
+                           hc_sinkhorn_iters=args.hc_sinkhorn_iters,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
@@ -184,6 +187,9 @@ def build_config(args) -> HNetV5Config:
                       engram_heads_per_ngram=args.engram_heads_per_ngram,
                       engram_orders=_engram_orders,
                       engram_conv_kernel=args.engram_conv_kernel,
+                      hc_count=args.hc_count,
+                      hc_lowrank=args.hc_lowrank,
+                      hc_sinkhorn_iters=args.hc_sinkhorn_iters,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -714,6 +720,10 @@ def main():
     ap.add_argument("--engram-heads-per-ngram", type=int, default=2)
     ap.add_argument("--engram-orders", default="2,3,4,6")
     ap.add_argument("--engram-conv-kernel", type=int, default=4)
+    # ---- Stage 3b (mHC 4-branch Hyper-Connections inside InnerLoopedNet) ----
+    ap.add_argument("--hc-count", type=int, default=1)
+    ap.add_argument("--hc-lowrank", type=int, default=32)
+    ap.add_argument("--hc-sinkhorn-iters", type=int, default=10)
     ap.add_argument("--random-passes", default="",
                     help="v11: draw the pass count uniformly from LO,HI per step, so the pass "
                          "curve is in-distribution (e.g. '1,3'). Empty = always use every gate.")

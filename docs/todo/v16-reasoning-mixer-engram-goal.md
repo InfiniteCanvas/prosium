@@ -121,6 +121,9 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 2. **Optional Hybrid Inner Check (`GGGA` vs `A` at `T=4096`):** Only if latency/long-context scaling motivates it; defer 256-expert MoE and Qwen Sparse Attention MQA indexer until scaling past `150M+` active params / `> 8K` context.
 - **Commit + `/compact`:** Commit HC code, benchmarks, `docs/findings.md` §31, then **`/compact`**.
 
+**Stage 3b Measured Outcome (DONE — REJECTED, 2026-12-07 — `benchmarks/v16-hc/README.md`):**
+- **`HC4-mHC` (`--hc-count 4 --hc-lowrank 32 --hc-sinkhorn-iters 10`, `14.13M`) failed the quality & recall bars behind `S0-GDN-Hyb + E1-Stage0`:** Regressed 64 KB FineWeb `full_bpb` by **`+0.0254` bpb** (`1.3903` vs `1.3649`; trainer `1.3799` vs `1.3602`) at `166.5 KB/s` (`−12.6%`), halved iterative loop gain (`n6−n1 = −0.2434` vs `−0.5063`), weakened `resample` (`−0.2058` vs `−0.2238`), and cut `recall500` (`+0.614` vs `+1.723`, `14/18` inv / `4/18` nons), despite functioning Sinkhorn/stream specialization (`stream_cos_mean = 0.836..0.965`, `exit_weights = [0.412, 0.305, 0.163, 0.120]`). Lock **`hc_count=1`** (`S0-GDN-Hyb + E1-Stage0 + --inner-write-norm`) for Stage 3c.
+
 ### Stage 3c — Calibrated `v16` Scale-Up Spec (`~50M` Active + Engram)
 - Combine the verified winners from Stages 1 (`code+math` WSD schedule), 2 (Stage-0 mixer), and 3 (`Engram` + optional `HC`), run a 500-step LR + RAM calibration check, and commit the `v16` full-run spec + `/compact` before launching a multi-day run.
 
@@ -133,5 +136,6 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 | **Stage 0** | `--source-weights`, `bal_minp` DRY, `v15a-cm` launch (`bs=32×2`), goal doc | Pipeline running safely (`< 55 GiB` RAM) | **DONE** | `37de1d1` |
 | **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | FineWeb `1.1990`, Code `0.7802`, Math `1.1229`, `n4−n1 −1.033` | **DONE** | `56a4141` |
 | **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | **`S0-GDN-Hyb` (`1.3970`, `−0.1414`, `n6−n1 −0.719`, `15/18` inv)** | **DONE** | `aa238b8` |
-| **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | **`E1-Stage0` (`1.3649`, `−0.0321`, `190.4 KB/s`, `16/18` inv)** | **DONE** | *(pending commit)* |
-| **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) + `v16` calibration | Clear `>= 0.015` bpb + bounded pass norms | **NEXT** | — |
+| **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | **`E1-Stage0` (`1.3649`, `−0.0321`, `190.4 KB/s`, `16/18` inv)** | **DONE** | `6b71f35` |
+| **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) in `InnerLoopedNet` | **Rejected (`1.3903` `+0.0254` bpb, `166.5 KB/s`; keep `hc_count=1`)** | **DONE** | *(pending commit)* |
+| **Stage 3c** | Calibrated `v16` Scale-Up Spec (`~50M` active + Engram, 500-step LR/RAM check) | Verified launch spec + `v16` goal ready | **NEXT** | — |

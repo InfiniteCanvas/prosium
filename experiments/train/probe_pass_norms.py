@@ -60,10 +60,15 @@ def measure_pass_norms(model: HNetV5ByteLM, x_bytes: torch.Tensor, dev: str) -> 
         n_passes = int(inner.gate.shape[0])
 
         init_rms = round(_rms(m), 5)
+        hc = getattr(inner, "hc", None)
+        H = hc.expand(m) if hc is not None else None
         passes = []
         for r in range(n_passes):
             m_prev = m
-            if inner.input_mix and r > 0:
+            if H is not None:
+                H_pre, H_post, H_res = hc.routing(H, r)
+                m_in = hc.read(H, H_pre)
+            elif inner.input_mix and r > 0:
                 alpha = torch.sigmoid(inner.input_mix_logit).to(m.dtype)
                 m_in = (1.0 - alpha) * m + alpha * x
             else:
@@ -94,10 +99,22 @@ def measure_pass_norms(model: HNetV5ByteLM, x_bytes: torch.Tensor, dev: str) -> 
                 delta = delta - (delta * hh).sum(-1, keepdim=True) * hh
             if inner.write_norm:
                 delta = F.rms_norm(delta, (delta.shape[-1],))
-            step_vec = inner.gate[r].unsqueeze(0).unsqueeze(0) * delta
-            m = m + step_vec
-            if inner.state_norm:
-                m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
+            step_vec_raw = inner.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
+            if H is not None:
+                active = (inner.gate[r].detach().abs().amax() > 0).to(H.dtype)
+                H = hc.write(H, step_vec_raw, H_post, H_res, active)
+                m = hc.collapse(H)
+                step_vec = m - m_prev
+                Hf = F.normalize(H.float(), dim=-1)
+                sim = torch.einsum("bmcd,bmed->bmce", Hf, Hf)
+                off_mask = ~torch.eye(H.shape[2], dtype=torch.bool, device=H.device)
+                stream_cos = float(sim[:, :, off_mask].mean())
+            else:
+                step_vec = step_vec_raw
+                m = m + step_vec
+                if inner.state_norm:
+                    m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
+                stream_cos = None
 
             cos_state = float(
                 F.cosine_similarity(m.float(), m_prev.float(), dim=-1).mean()
@@ -107,16 +124,22 @@ def measure_pass_norms(model: HNetV5ByteLM, x_bytes: torch.Tensor, dev: str) -> 
             )
             prev_rms = max(_rms(m_prev), 1e-8)
             step_rms = _rms(step_vec)
-            passes.append({
+            entry = {
                 "pass": r + 1,
                 "step_rms": round(step_rms, 5),
                 "m_rms": round(_rms(m), 5),
                 "cos_prev": round(cos_state, 5),
                 "cos_step": round(cos_step, 5),
                 "rel_move": round(step_rms / prev_rms, 5),
-            })
+            }
+            if stream_cos is not None:
+                entry["stream_cos_mean"] = round(stream_cos, 5)
+            passes.append(entry)
 
     rep = {"init_rms": init_rms, "passes": passes}
+    if hc is not None:
+        w = F.softmax(hc.exit_logits.float(), dim=0)
+        rep["exit_weights"] = [round(float(v), 5) for v in w]
     if getattr(inner, "input_mix_logit", None) is not None:
         rep["input_mix_alpha"] = round(float(torch.sigmoid(inner.input_mix_logit)), 5)
     return rep

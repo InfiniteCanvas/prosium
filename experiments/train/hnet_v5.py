@@ -57,6 +57,7 @@ try:
 except Exception:                      # pragma: no cover
     make_linear_mixer = None
 from engram import ByteEngram, gather_chunk_hash_ids
+from hyper_conn import InnerHyperConnection
 from hnet import Router
 from hnet2 import FFN, _heads, chunk, chunk_start_positions
 
@@ -305,6 +306,11 @@ class HNetV5Config:
     engram_heads_per_ngram: int = 2
     engram_orders: tuple[int, ...] = (2, 3, 4, 6)
     engram_conv_kernel: int = 4
+
+    # ---- Stage 3b (mHC 4-branch Hyper-Connections inside InnerLoopedNet) ----
+    hc_count: int = 1
+    hc_lowrank: int = 32
+    hc_sinkhorn_iters: int = 10
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -632,6 +638,20 @@ class InnerLoopedNet(nn.Module):
                 nn.init.zeros_(self.halt_head.bias)
             self.halt_bias = nn.Parameter(torch.zeros(cfg.inner_loops))
         self.out_norm = nn.RMSNorm(self.d)
+        self.hc_count = int(getattr(cfg, "hc_count", 1))
+        if self.hc_count > 1:
+            assert not self.act and not self.stop_scalar and not self.input_mix, (
+                "hc_count > 1 requires fixed-R mode (not act/stop_scalar/input_mix)"
+            )
+            self.hc = InnerHyperConnection(
+                self.d,
+                cfg.inner_loops,
+                hc_count=self.hc_count,
+                lowrank=int(getattr(cfg, "hc_lowrank", 32)),
+                sinkhorn_iters=int(getattr(cfg, "hc_sinkhorn_iters", 10)),
+            )
+        else:
+            self.hc = None
         if cfg.center_inner:
             self.register_buffer("out_center", torch.zeros(self.d))
         else:
@@ -680,8 +700,12 @@ class InnerLoopedNet(nn.Module):
             cum = torch.zeros_like(remaining)
             acc = torch.zeros_like(m)
             passes_used = torch.zeros_like(remaining)
+        H = self.hc.expand(m) if self.hc is not None else None
         for r in range(n_passes):
-            if self.input_mix and r > 0:
+            if H is not None:
+                H_pre, H_post, H_res = self.hc.routing(H, r)
+                m_in = self.hc.read(H, H_pre)
+            elif self.input_mix and r > 0:
                 alpha = torch.sigmoid(self.input_mix_logit).to(m.dtype)
                 m_in = (1.0 - alpha) * m + alpha * x
             else:
@@ -800,9 +824,16 @@ class InnerLoopedNet(nn.Module):
                 m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta * \
                     (remaining > 1e-3).to(m.dtype)
             else:
-                m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
-                if self.state_norm:
-                    m = F.rms_norm(m.float(), (self.d,)).to(m.dtype)
+                if H is not None:
+                    step = self.gate[r].to(H.dtype).unsqueeze(0).unsqueeze(0) * delta
+                    active = (self.gate[r].detach().abs().amax() > 0).to(H.dtype)
+                    H = self.hc.write(H, step, H_post, H_res, active)
+                else:
+                    m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
+                    if self.state_norm:
+                        m = F.rms_norm(m.float(), (self.d,)).to(m.dtype)
+        if H is not None:
+            m = self.hc.collapse(H)
         if self.out_center is not None:
             if self.training:
                 with torch.no_grad():
@@ -1123,8 +1154,13 @@ class HNetV5ByteLM(nn.Module):
         #    (so v2/v3 routers actually started random). Here identity is restored below and
         #    nothing re-inits afterwards.
         for name, m in self.named_modules():
-            if ".attn.mixer" in name or ".engram.table" in name or ".engram.conv1d" in name:
-                continue          # fla mixers keep their init; engram table/zero-conv keep theirs
+            if (
+                ".attn.mixer" in name
+                or ".engram.table" in name
+                or ".engram.conv1d" in name
+                or ".hc." in name
+            ):
+                continue          # fla mixers, engram table/conv, and hc keep their own init
             if isinstance(m, nn.Linear):
                 nn.init.normal_(m.weight, mean=0.0, std=0.02)
             elif isinstance(m, nn.Embedding):
@@ -1378,7 +1414,8 @@ class HNetV5ByteLM(nn.Module):
         rms = lambda t: round(t.float().pow(2).mean().sqrt().item(), 5)  # noqa: E731
         out = {"_matches_trained_forward": not (
             self.inner.pre_blocks or self.inner.post_blocks
-            or self.inner.orthogonal_write or self.inner.write_norm)}
+            or self.inner.orthogonal_write or self.inner.write_norm
+            or getattr(self.inner, "hc", None) is not None)}
         x = self.tok_emb(idx)
         out["emb"] = rms(x)
         s0 = self.stage0

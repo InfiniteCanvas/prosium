@@ -1,0 +1,67 @@
+{
+  "init_rms": 0.79302,
+  "passes": [
+    {
+      "pass": 1,
+      "step_rms": 0.86745,
+      "m_rms": 1.18524,
+      "cos_prev": 0.64945,
+      "cos_step": 0.04213,
+      "rel_move": 1.09385,
+      "stream_cos_mean": 0.83984
+    },
+    {
+      "pass": 2,
+      "step_rms": 1.11396,
+      "m_rms": 1.81807,
+      "cos_prev": 0.92155,
+      "cos_step": 0.50138,
+      "rel_move": 0.93986,
+      "stream_cos_mean": 0.84766
+    },
+    {
+      "pass": 3,
+      "step_rms": 0.89677,
+      "m_rms": 2.32747,
+      "cos_prev": 0.94136,
+      "cos_step": 0.43539,
+      "rel_move": 0.49325,
+      "stream_cos_mean": 0.83594
+    },
+    {
+      "pass": 4,
+      "step_rms": 1.40561,
+      "m_rms": 3.3167,
+      "cos_prev": 0.93805,
+      "cos_step": 0.58507,
+      "rel_move": 0.60392,
+      "stream_cos_mean": 0.91016
+    },
+    {
+      "pass": 5,
+      "step_rms": 1.31483,
+      "m_rms": 4.20581,
+      "cos_prev": 0.96324,
+      "cos_step": 0.58578,
+      "rel_move": 0.39643,
+      "stream_cos_mean": 0.96484
+    },
+    {
+      "pass": 6,
+      "step_rms": 1.56338,
+      "m_rms": 5.19402,
+      "cos_prev": 0.96341,
+      "cos_step": 0.54709,
+      "rel_move": 0.37172,
+      "stream_cos_mean": 0.96094
+    }
+  ],
+  "exit_weights": [
+    0.41238,
+    0.30541,
+    0.16263,
+    0.11958
+  ],
+  "ckpt": "runs/v16-hc4/ckpt_0015000.pt",
+  "buffer": "held-out FineWeb eval buffer fineweb_11500mb.eval.npy"
+}
