@@ -1,7 +1,7 @@
 # v16 Goal — Reasoning-Injection Eval (`v15a-cm`), Stage-0 Linear Mixers & Qwen4 Engram Upgrades
 
 **Created:** 2026-12-06  
-**Status:** ACTIVE — Stage 0 Committed; Stage 1 Training Live in `tmux` (`v15a-cm`)
+**Status:** Stage 1 DONE & Promoted (`v15a-cm`); Proceeding to Stage 2 (Stage-0 Linear Mixers)
 
 ---
 
@@ -59,11 +59,8 @@ Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-
 3. **Loop & entity retention:** FineWeb 64 KB `n4 − n1 <= -0.80` nats, `resample <= -0.95` nats, `recall500 >= +2.30` nats/B, invented `re_emission >= 6/18`, bounded `probe_pass_norms`, all `past_uniform_floor == False`.
 4. **Qualitative semantic coherence:** Inspect `ab_samples_bal_minp.md`/`.html` side-by-side (`v15a-cm-72k` vs `v15a-60k`) for coherence, logical continuity, and reduced non-LN register bleed (e.g., fewer `Yoshimura`/`guild` drifts on general prose/code/dialogue prompts).
 
-**Stage 1 Completion Actions:**
-- Wait for `runs/v15a-cm-run.log` to print `=== v15a-cm COMPLETE ===` (verify all probes exist and pass uniform-floor sanity).
-- Promote curated JSON/MD/HTML results into `benchmarks/v15a-cm/` and `benchmarks/samples/v15a-cm/`.
-- Append `docs/findings.md` §28 and update this goal doc with the Stage 1 table & verdict.
-- **Commit** Stage 1 deliverables, then run **`/compact`** before starting Stage 2.
+**Stage 1 Measured Outcome (DONE, 2026-12-07 — `benchmarks/v15a-cm/README.md`):**
+- **Passed:** FineWeb 64 KB `1.1990` (`<= 1.215`, beats `v15a-60k` `1.2083`), LN-EPUB `1.1748` (`<= 1.185`), Code `0.7802` (`−0.8687` vs zero-shot) & Math `1.1229` (`−0.5334`), stronger loop (`n4−n1 = −1.0334 / −1.2427`, `resample = −1.0127 / −1.3731`, `gshare = 46.82%`), LN-EPUB `recall500 = +2.2611` (`1000 B = +2.1997`), `re_emission` fam `11/18` / inv `7/18` / nons `7/18`, bounded pass norms, zero NaNs/alarms, lower `rep-3` (`0.667 → 0.500`), cleaner factual/historical grounding. Soft miss: FineWeb `recall500 = +2.1915` (vs `+2.30` gate), and semantic slips past ~1–2 sentences persist at `48.66M`.
 
 ---
 
@@ -129,8 +126,8 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 
 | Stage | Description | Target Outcome | Status | Commit |
 | --- | --- | --- | --- | --- |
-| **Stage 0** | `--source-weights`, `bal_minp` DRY, `v15a-cm` launch (`bs=32×2`), goal doc | Pipeline running safely (`< 55 GiB` RAM) | **DONE** | *(this commit)* |
-| **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | Pass prose/loop retention + Code/Math drop | **RUNNING** in `tmux` | — |
-| **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | Clear `>= 0.015` bpb & `resample/nR-n1` gates | Pending Stage 1 | — |
+| **Stage 0** | `--source-weights`, `bal_minp` DRY, `v15a-cm` launch (`bs=32×2`), goal doc | Pipeline running safely (`< 55 GiB` RAM) | **DONE** | `37de1d1` |
+| **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | FineWeb `1.1990`, Code `0.7802`, Math `1.1229`, `n4−n1 −1.033` | **DONE** | *(pending commit)* |
+| **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | Clear `>= 0.015` bpb & `resample/nR-n1` gates | **NEXT** | — |
 | **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | Clear `>= 0.03` bpb @ iso-FLOPs | Pending Stage 2 | — |
 | **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) + `v16` calibration | Clear `>= 0.015` bpb + bounded pass norms | Pending Stage 3a | — |

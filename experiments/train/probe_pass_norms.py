@@ -128,12 +128,15 @@ def main() -> int:
     ap.add_argument("--batch", type=int, default=2)
     ap.add_argument("--block", type=int, default=2048)
     ap.add_argument("--seed", type=int, default=999_999)
+    ap.add_argument("--bytes", type=int, default=None,
+                    help="optional buffer size hint for build_buffer; defaults to batch * block")
     ap.add_argument("--eval-npy", default=None)
     ap.add_argument("--build-run-corpus", action="store_true")
     ap.add_argument("--device", default="cuda")
     ap.add_argument("--out", required=True)
     args = ap.parse_args()
-    args.bytes = args.batch * args.block
+    if args.bytes is None:
+        args.bytes = args.batch * args.block
 
     dev = args.device if torch.cuda.is_available() else "cpu"
     run_args = json.loads((Path(args.ckpt).parent / "config.json").read_text())["args"]

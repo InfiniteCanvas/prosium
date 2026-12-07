@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>prosium_prose_panel_v1</title>
+<style>
+  :root { --bg:#f6f8fa; --card:#ffffff; --bd:#d0d7de; --fg:#1f2328; --muted:#656d76; --acc:#0969da; --hi:#0a3069; --hibg:#eef6ff; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:1440px; margin:0 auto; }
+  h1 { margin:0 0 6px; font-size:22px; }
+  .sub { color:var(--muted); margin-bottom:16px; font-size:13px; }
+  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--bd); border-radius:8px; overflow:hidden; margin-bottom:18px; }
+  th,td { padding:8px 12px; border-bottom:1px solid var(--bd); text-align:left; font-size:13px; }
+  th { background:#f0f3f6; font-weight:600; }
+  .toolbar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin-bottom:18px; position:sticky; top:0; background:var(--bg); padding:8px 0; z-index:10; }
+  .pills { display:flex; flex-wrap:wrap; gap:6px; }
+  .pill,.mbtn { border:1px solid var(--bd); background:var(--card); color:var(--fg); padding:5px 11px; border-radius:999px; cursor:pointer; font-size:12px; }
+  .pill.active,.mbtn.active { background:var(--acc); color:#fff; border-color:var(--acc); }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card-hdr { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  .idx { font-weight:700; color:var(--muted); }
+  .reg-badge { background:#eaeef2; padding:2px 8px; border-radius:999px; font-size:12px; color:#24292f; }
+  .prompt-box { margin:0 0 12px; padding:10px 12px; background:#f6f8fa; border:1px solid var(--bd); border-radius:6px; white-space:pre-wrap; word-break:break-word; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12.5px; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:12px; }
+  .col { border:1px solid var(--bd); border-radius:8px; padding:10px; background:#fbfcfd; }
+  .col-hdr { font-weight:700; margin-bottom:8px; font-size:13px; border-bottom:1px solid var(--bd); padding-bottom:4px; }
+  .mode-block { margin-bottom:10px; }
+  .mode-block:last-child { margin-bottom:0; }
+  .tag { display:inline-block; font-size:11px; font-weight:600; padding:1px 6px; border-radius:4px; margin-bottom:4px; }
+  .tag-s { background:#ddf4ff; color:#0969da; }
+  .tag-g { background:#eaeef2; color:#57606a; }
+  .gen-box { white-space:pre-wrap; word-break:break-word; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; font-size:12px; line-height:1.45; background:#fff; border:1px solid #eaeef2; border-radius:6px; padding:8px; }
+  .pr-dim { color:var(--muted); }
+  .gen-hi { color:var(--hi); background:var(--hibg); font-weight:500; }
+  body[data-mode="sampled"] .mode-greedy { display:none; }
+  body[data-mode="greedy"] .mode-sampled { display:none; }
+</style>
+</head>
+<body data-mode="sampled">
+<div class="wrap">
+  <h1>Inference Sample Panel — prosium_prose_panel_v1</h1>
+  <div class="sub">n_bytes=400 | sampled: temp=0.68, top_p=1.0, seed=1337 | greedy: temp=0.0</div>
+  <table>
+    <thead><tr><th>Model</th><th>Step</th><th>Params</th><th>Greedy d2 / rep-3</th><th>Sampled d2 / rep-3</th></tr></thead>
+    <tbody><tr><td><strong>v15a-60k</strong></td><td>60000</td><td>48,661,632</td><td><code>0.594</code> / <code>1.000</code></td><td><code>0.847</code> / <code>0.667</code></td></tr><tr><td><strong>v15a-cm-72k</strong></td><td>72000</td><td>48,661,632</td><td><code>0.611</code> / <code>0.917</code></td><td><code>0.838</code> / <code>0.500</code></td></tr></tbody>
+  </table>
+  <div class="toolbar">
+    <div class="pills"><button class="pill active" data-reg="all">All</button><button class="pill" data-reg="action">action</button><button class="pill" data-reg="description">description</button><button class="pill" data-reg="dialogue">dialogue</button><button class="pill" data-reg="fantasy_entity">fantasy_entity</button><button class="pill" data-reg="fineweb_hist">fineweb_hist</button><button class="pill" data-reg="fineweb_sci">fineweb_sci</button><button class="pill" data-reg="fineweb_tech">fineweb_tech</button><button class="pill" data-reg="interior">interior</button><button class="pill" data-reg="multichar">multichar</button></div>
+    <div class="pills">
+      <button class="mbtn active" data-mode="sampled">Sampled</button>
+      <button class="mbtn" data-mode="greedy">Greedy</button>
+      <button class="mbtn" data-mode="both">Both</button>
+    </div>
+  </div>
+  <section class="card" data-reg="dialogue"><div class="card-hdr"><span class="idx">#1</span> <code>dialogue_1</code> <span class="reg-badge">dialogue</span></div><pre class="prompt-box">&quot;You shouldn&#x27;t have come back here,&quot; she said, setting the lantern down on the wet stone. &quot;They&#x27;re still watching the gate.&quot;
+&quot;</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">&quot;You shouldn&#x27;t have come back here,&quot; she said, setting the lantern down on the wet stone. &quot;They&#x27;re still watching the gate.&quot;
+&quot;</span><span class="gen-hi">It&#x27;s been a while since I&#x27;ve last seen the ship and it&#x27;s a huge beach,&quot; she said. &quot;They say it&#x27;s a lot of work to see the moon and the sun.&quot;
+The ship is still in the middle of its ascent, but it should be on time for a full mission. The last of the decades would be spent with the students of the German Society for the Advancement of Science and the Sun of the Arts.
+In addition to the projects with</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">&quot;You shouldn&#x27;t have come back here,&quot; she said, setting the lantern down on the wet stone. &quot;They&#x27;re still watching the gate.&quot;
+&quot;</span><span class="gen-hi">I don&#x27;t know what they want to do,&quot; said the state magistrate. &quot;I don&#x27;t know where they want to go.&quot;
+The state magistratus said the state was a problem of the city and the country was a problem. The city was a problem for the city and it was a problem forever. The city was still a problem for it. The city was not a problem for that city. The city was an issue for the city. The city had to be a pro</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">&quot;You shouldn&#x27;t have come back here,&quot; she said, setting the lantern down on the wet stone. &quot;They&#x27;re still watching the gate.&quot;
+&quot;</span><span class="gen-hi">It&#x27;s coming to us,&quot; said the lantern. &quot;I&#x27;m so glad you came.&quot; The door was locked, and the reception stood on the side of the road.
+&quot;What are you doing here?&quot; asked a commander at the entrance.
+The state was still under particularly long daylight hours. But the spring sun had begun to fall. The two commanders had returned to their rooms and were now sitting in the corner of the room that had been </span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">&quot;You shouldn&#x27;t have come back here,&quot; she said, setting the lantern down on the wet stone. &quot;They&#x27;re still watching the gate.&quot;
+&quot;</span><span class="gen-hi">I was so surprised that I couldn&#x27;t see them anywhere,&quot; said the student. &quot;I was so surprising that I couldn&#x27;t get there.&quot;
+The student was still staring at the gate and said, &quot;I was so surprise that I couldn&#x27;t have got there.&quot;
+The study said the student was also saying, &quot;I was so surpriSince that I couldn&#x27;t...&quot;
+&quot;I was so surreptitious that I couldn&#x27;t tell you what I was seeing.&quot;
+&quot;I was so surprisy </span></div></div></div></div></section><section class="card" data-reg="dialogue"><div class="card-hdr"><span class="idx">#2</span> <code>dialogue_2</code> <span class="reg-badge">dialogue</span></div><pre class="prompt-box">The smith didn&#x27;t look up from the anvil. &quot;If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.&quot; He spat into the bucket. &quot;</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">The smith didn&#x27;t look up from the anvil. &quot;If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.&quot; He spat into the bucket. &quot;</span><span class="gen-hi">All right, I guess I&#x27;ll put the rest of the bag up for you today. You go ahead and do that.&quot;
+
+&quot;Understood,&quot; the doctor replied.
+
+&quot;We should get going,&quot; the doctor said as he left.
+
+But the doctor was still smiling as he stood up. He was still a little worried about the tiny old man&#x27;s waking up to see him at the bar, but the doctor showed no signs of exhaustion.
+
+&quot;If you say that you want it, we ca</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">The smith didn&#x27;t look up from the anvil. &quot;If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.&quot; He spat into the bucket. &quot;</span><span class="gen-hi">I want to see it for myself.&quot;
+
+&quot;I see. I want to see it.&quot;
+
+&quot;I want to see the sea for myself.&quot;
+
+The boy smiled at him. &quot;I want to see your smile.&quot;
+
+&quot;I want to send you a message.&quot;
+
+&quot;I want to hear your voice.&quot;
+
+&quot;I want to know what you want to see.&quot;
+
+&quot;I want to be with you.&quot;
+
+&quot;I want to go to the sea.&quot;
+
+&quot;I want to talk to you.&quot;
+
+&quot;I want you to talk to me.&quot;
+
+&quot;I want you there to talk to me. I want </span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">The smith didn&#x27;t look up from the anvil. &quot;If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.&quot; He spat into the bucket. &quot;</span><span class="gen-hi">All right, I guess you&#x27;re free today?&quot;
+
+His bearing and handsome manner sped up his character, so he laid his hand on the back of his horse and got off the bucket. He headed for the back of the garden with a bucket of condom in his arms. The shopkeeper was the first to notice his presence, but the man in black called out to him.
+
+&quot;Thank you for coming, Master.&quot;
+
+&quot;It&#x27;s no problem at all. I&#x27;m an ang</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">The smith didn&#x27;t look up from the anvil. &quot;If you want it by morning, it costs twice as much. If you want it sharp, leave it till noon.&quot; He spat into the bucket. &quot;</span><span class="gen-hi">I want it by noon.&quot;
+
+&quot;I want it by night.&quot;
+
+&quot;I want it by.&quot;
+
+&quot;I want it by, like, the night before.&quot;
+
+&quot;I want it by!&quot;
+
+&quot;I want it by mornin&#x27;.&quot;
+
+&quot;I want it by-&quot;
+
+&quot;I want it by evenin&#x27;.&quot;
+
+&quot;I want this by morning.&quot;
+
+&quot;I want it by?&quot;
+
+&quot;I want it by afternoon.&quot;
+
+&quot;I want that by night.&quot;
+
+&quot;Then I want it by night again.&quot;
+
+&quot;I want it this by night.&quot;
+
+&quot;You want it by night?&quot;
+
+&quot;Yes.&quot;
+
+&quot;I want it by the night</span></div></div></div></div></section><section class="card" data-reg="fantasy_entity"><div class="card-hdr"><span class="idx">#3</span> <code>fantasy_entity_1</code> <span class="reg-badge">fantasy_entity</span></div><pre class="prompt-box">Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without</span><span class="gen-hi"> strapped by the car. He was just as surprised to see the vehicle and all the white clouds he saw standing there in a parked car.
+
+&quot;This is the gate!&quot; said Kaname, the surge of the melted clouds hidden behind the crowd. &quot;And this is where we are now!&quot;
+
+&quot;All right. I&#x27;ll go see what we&#x27;re doing next, then.&quot;
+
+&quot;Thank you very much, sir!&quot; Kaname said, hurrying over to the car. It was a tiny brand-new c</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without</span><span class="gen-hi"> a pass. The strap was a sign of the pride of the people of the country.
+
+&quot;I see. I suppose that means the pride of this country is the same as the one in the capital.&quot;
+
+&quot;I see. I support that means there&#x27;s no need to worry about the pride of that country.&quot;
+
+&quot;I see. In that case, I shall take the throne.&quot;
+
+The two of them stepped onto the bridge. The strap was still standing in the middle of the r</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without</span><span class="gen-hi"> stepping on the bridge.
+
+&quot;The chancellor of an earthquake was a senior member of the magic corps,&quot; Regis said. &quot;So, we&#x27;ve got to return home.&quot;
+
+&quot;I see... Thank you, Regis.&quot;
+
+&quot;I shall take my leave.&quot;
+
+Regis paused for a moment, then smiled and said, &quot;You all right. I think I&#x27;ll leave this to you.&quot;
+
+&quot;What about you two, Regis?&quot;
+
+&quot;Ah, yes. We don&#x27;t have any relatives.&quot;
+
+&quot;Oh, you have a place to stay</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Vaelthorn checked the strap on his pack before stepping onto the bridge. Everyone in the valley knew Vaelthorn never crossed the river without</span><span class="gen-hi"> a passenger station. The strap was a straight line that could be called a straight line. The strap was the same as the straight line on the river when it was carried by a straight line, but the straight link was a straight length of line that could not be called a straw line. The straight lines were also called a straight-line line. The straigh-line line was a straight-line. The straight-line was</span></div></div></div></div></section><section class="card" data-reg="fantasy_entity"><div class="card-hdr"><span class="idx">#4</span> <code>fantasy_entity_2</code> <span class="reg-badge">fantasy_entity</span></div><pre class="prompt-box">Mirielle opened the ledger to the last page, where Kaelorrow&#x27;s mark had been scratched out in red ink. &quot;Mirielle,&quot; the clerk whispered, &quot;</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Mirielle opened the ledger to the last page, where Kaelorrow&#x27;s mark had been scratched out in red ink. &quot;Mirielle,&quot; the clerk whispered, &quot;</span><span class="gen-hi">there was a path through the forest and a path through it. I saw it coming.&quot;
+
+Kaeropon laughed, but he didn&#x27;t look as if he was reading his mind.
+
+&quot;Anyway, I&#x27;m going to have a talk with Mirielle and ask her to take care of the damage to the forest. It&#x27;s a bit of a stretch to say that we&#x27;re going to have to wait until we&#x27;ve done a bit of research on the damage to this place. And with that, it&#x27;s goo</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Mirielle opened the ledger to the last page, where Kaelorrow&#x27;s mark had been scratched out in red ink. &quot;Mirielle,&quot; the clerk whispered, &quot;</span><span class="gen-hi">the sound of the stone is the same as the one in the cave.&quot;
+
+&quot;I see.&quot;
+
+&quot;I see.&quot;
+
+The mark was a sign that the stone had been scraped out of the red ink. It was a sign that, if it was still there, the corpse would be a sign of the stone.
+
+&quot;I see. I suppose that means the stone is still there.&quot;
+
+&quot;I see.&quot;
+
+Kaerore was still staring at the mark, but she seemed to be thinking about something. She stare</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Mirielle opened the ledger to the last page, where Kaelorrow&#x27;s mark had been scratched out in red ink. &quot;Mirielle,&quot; the clerk whispered, &quot;</span><span class="gen-hi">there was a patch of paper on the wall, and it seemed to be connecting to the back of the ledger. The text was displayed on the right side of the page.&quot;
+
+&quot;There was a patch?&quot; I asked. &quot;But it was there and there and there.&quot;
+
+&quot;Yes. It was there that I had to check. It was a staircase that was a little deeper than the one on the other side. There were the marks on the wall that looked like they were</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Mirielle opened the ledger to the last page, where Kaelorrow&#x27;s mark had been scratched out in red ink. &quot;Mirielle,&quot; the clerk whispered, &quot;</span><span class="gen-hi">the signature of the statue of the second prince is a sign of the strength of the second prime minister.&quot;
+
+&quot;I see. I see.&quot;
+
+&quot;I see. In that case, I shall take the throne and serve as the count&#x27;s second prime mini-the moment I receive the news.&quot;
+
+&quot;Thank you.&quot;
+
+&quot;I am glad to hear that.&quot;
+
+&quot;I am glad that you are so kind to me.&quot;
+
+&quot;I am glad I can see you again.&quot;
+
+&quot;I am glad you are so kind.&quot;
+
+&quot;I am gl</span></div></div></div></div></section><section class="card" data-reg="description"><div class="card-hdr"><span class="idx">#5</span> <code>description_1</code> <span class="reg-badge">description</span></div><pre class="prompt-box">By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds</span><span class="gen-hi"> of the blazing sun had been covered by the green cream creeler, which shook the water from their heads and back as the sea cleared. The world was a lot closer to the continent than the mermaid had expected.
+
+&quot;I thought it was the earliest summer than the one in the last two,&quot; I muttered.
+
+&quot;It&#x27;s like the one in the heavens the most in the heavens. The sun&#x27;s rays are the most dangerous.&quot;
+
+The heave</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds</span><span class="gen-hi"> of the black smoke were still streaming through the windows. The smell of the smoke was still there. The smell of blood was still there, and the smell of the blood of the smell of blood. The smell of smoke was still here.
+
+&quot;What are you doing?&quot; Asumi asked.
+
+&quot;I was just trying to get a little closer to the student council president. I was trying to get him to stop talking about it.&quot;
+
+&quot;I see. I wa</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds</span><span class="gen-hi"> of the beach had been thoroughly reduced to a state of crimson, which seemed to gradually grow heavier and heavier. The red and blue winds of the house were caused by the leaves of the trees, and the buildings were poisoned out of the ground, with the houses of the late addition and the destruction of the house. The house of the daughter of the King, who was the last of the Kings, was besieged an</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">By dusk the wind had shifted off the marsh, bringing the smell of peat smoke and cold mud across the road. Along the ditch, the reeds</span><span class="gen-hi"> of the black smoke stretched out and shattered the streets of the stalls.
+
+The stalls were still standing in the streets of Arabia. The stalls were all still standing, but the streets were still filled with the streets of smoke. The streets were all still, but the street still stood out. The streets of this street were still still standing. The streets of still stood were still still. The streets</span></div></div></div></div></section><section class="card" data-reg="description"><div class="card-hdr"><span class="idx">#6</span> <code>description_2</code> <span class="reg-badge">description</span></div><pre class="prompt-box">Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with</span><span class="gen-hi"> a stack of large candy on it. It was a gift from a man named Ashley.
+
+&quot;Thank you. I&#x27;m glad you could come by again sometime. I will be here as well,&quot; said the girl.
+
+&quot;You can come too, can&#x27;t you? I&#x27;m so glad I&#x27;m here,&quot; said Ashley.
+
+&quot;Here you go,&quot; said the man sitting across from her.
+
+&quot;Thank you,&quot; said Ashley. &quot;I didn&#x27;t realize you were here,&quot; he said with a smile.
+
+&quot;Thank you, ma&#x27;am. I did real</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with</span><span class="gen-hi"> a single stone in it. The shelves were set in a standard pattern on the bottom of the shelves. The shelves weren&#x27;t the only thing that was stuffed with gold and silver. The shelves were, of course, made of gold and silver and were made of silver and gold coins. The shelves had a silver color that was a little strange and was a little bit strange. The shelves were... they were all made of gold. Th</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with</span><span class="gen-hi"> a stack of boxes containing the sounds of clothes and metal armor. She sat on the sofa and closed her eyes, slowly returning to the main room.
+
+As she stood there, she let out a sigh of relief and looked up at the bright sky. The candlelight was still on, and it was the same day when the carriage was shown up.
+
+The group remained on the ground, and the forest had been destroyed, so the sun had al</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Inside the workshop, rows of brass gauges and cracked glass jars lined the crooked shelves. Beneath the counter sat a heavy iron box with</span><span class="gen-hi"> a small box of containers and a small bottle of water in it. The container was a small bottle, and the bottle was a small box of salt and pepper. The box was a small bottom of salt and peppeRead more
+The container wasn&#x27;t a small bottle. It was a small bottline of salt and peppe. The bottle was a large bottle of salt and pepPear the bottle of salt. The bottle was small bottle of salt with a small </span></div></div></div></div></section><section class="card" data-reg="action"><div class="card-hdr"><span class="idx">#7</span> <code>action_1</code> <span class="reg-badge">action</span></div><pre class="prompt-box">The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and</span><span class="gen-hi"> whirled the boots into the air. He showed the monster the map and the time and the transformation point on the boots. He could see the burned blade in the staircase.
+
+&quot;The boss monster is going to hit the staircase!&quot;
+
+He could see it clearly.
+
+&quot;Shut up!&quot; he cried.
+
+The boss monster&#x27;s form began to move in the same direction. A burst of light shot out of the staircase to cause the staircase that h</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and</span><span class="gen-hi"> started to run away.
+
+&quot;What the hell is this?!&quot; he shouted.
+
+&quot;What the hell?!&quot; the crowd shouted.
+
+&quot;Who are you?!&quot; the crowd cried.
+
+&quot;What the heck is this?!&quot; the crowd asked.
+
+&quot;What the heeeeeeeeeeeeeeeell?!&quot; the crowds cried.
+
+&quot;What&#x27;s the matter?&quot; the crowd asked again.
+
+&quot;What the hell&#x27;s the heck is that?!&quot; the crowd exclaimed.
+
+&quot;What the help is that?!&quot; the screaming crowd shouted angrily.
+
+&quot;W</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and</span><span class="gen-hi"> whirled the bat around. The shutter was probably half rigged on the corner of the stairs, and the bullet was already right in the face of the blast.
+
+&quot;Good grief.&quot;
+
+&quot;...!&quot;
+
+A shock of tragedy could be seen in the destructive leader. It was almost as if he&#x27;d been killed by a parasite and fat and sandwiched between the two bats.
+
+&quot;H-hold on...!&quot;
+
+&quot;What&#x27;s that supposed to mean?&quot;
+
+&quot;What?!&quot;
+
+&quot;Everyone</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">The shutter slammed back against the wall as boots hit the stairs two at a time. He grabbed the ledger off the desk, blew out the candle, and</span><span class="gen-hi"> started to run away.
+
+&quot;What the hell are you doing?!&quot; he shouted.
+
+&quot;What are you doing?&quot; the stairs manager said.
+
+&quot;I don&#x27;t know what you&#x27;re talking about,&quot; the shot said. &quot;I just want to see you again.&quot;
+
+&quot;What are you talking about?&quot; the stairs managing asked.
+
+&quot;I want to see you. I want to see your face.&quot;
+
+&quot;What?&quot;
+
+&quot;I want to see. I want to see the students who were staring at you with their ey</span></div></div></div></div></section><section class="card" data-reg="interior"><div class="card-hdr"><span class="idx">#8</span> <code>interior_1</code> <span class="reg-badge">interior</span></div><pre class="prompt-box">For three days she had told herself the silence meant nothing—only that the courier had taken the lower road around the flooded ford. Yet</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">For three days she had told herself the silence meant nothing—only that the courier had taken the lower road around the flooded ford. Yet</span><span class="gen-hi">, as she looked up at the sky and the silence in the air, she could not see a single thing in the silence. It was a dream of morning, a storm with no self-awareness. She was sure of it too. The courier had been there. She had been there for her own dream. She had been she had been there, and when she had that smile, she was the one to be saved.
+
+That was how she had gotten to know her country the </span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">For three days she had told herself the silence meant nothing—only that the courier had taken the lower road around the flooded ford. Yet</span><span class="gen-hi"> she had not been able to see the state of the court of the same magnitude as the court of this court. The court of the court was not a state of the property of the court, but of a state of the state of that court. The courts of the court of all the courts of the same magnate had not been set up in the same magnitudinal as the court of one of the same magnum. The court of all courts of the samidar</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">For three days she had told herself the silence meant nothing—only that the courier had taken the lower road around the flooded ford. Yet</span><span class="gen-hi"> in that moment, she had not realized she was in the middle of a street meeting with the other four classmates, and now she could hear them all tensing up as she stood up and approached the group of classmates on the stairs that led to the stairs.
+
+&quot;Ah, the other students are here!&quot; the girl called out to her as she stepped into the room. &quot;This is a real room, right? This is a long way from the ca</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">For three days she had told herself the silence meant nothing—only that the courier had taken the lower road around the flooded ford. Yet</span><span class="gen-hi"> the stairs were so strong that she couldn&#x27;t stand the stairs and the stairs weren&#x27;t allowed to continue to flow through the courier. The stairs were also so strong that the courier&#x27;s hand was still strong and her hand was still firmly strong. She had no idea what the courier was doing to her.
+
+&quot;I was so scared that I couldn&#x27;t stand it. I was so scared. I was so scared, I was scared that I was sca</span></div></div></div></div></section><section class="card" data-reg="multichar"><div class="card-hdr"><span class="idx">#9</span> <code>multichar_1</code> <span class="reg-badge">multichar</span></div><pre class="prompt-box">Corin leaned against the doorframe while Berta counted the coins on the table. &quot;That&#x27;s short by four,&quot; Berta said flatly. Corin shrugged. &quot;Ask</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Corin leaned against the doorframe while Berta counted the coins on the table. &quot;That&#x27;s short by four,&quot; Berta said flatly. Corin shrugged. &quot;Ask</span><span class="gen-hi"> your friends for advice on that. If you don&#x27;t have any more complaints, just let me know.&quot;
+
+&quot;I will. You must be tired after your battle.&quot;
+
+&quot;Well, I have been worried about you. I&#x27;m a bit worried about how you act.&quot;
+
+&quot;I know. I want to try not to ruin anything. What I want to ask you is what you can do.&quot;
+
+&quot;Hm... Well, it&#x27;s a simple question, but when I was trying to find someone to ask you, the p</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Corin leaned against the doorframe while Berta counted the coins on the table. &quot;That&#x27;s short by four,&quot; Berta said flatly. Corin shrugged. &quot;Ask</span><span class="gen-hi"> me anything.&quot;
+
+&quot;I don&#x27;t mind. I don&#x27;t mind if you don&#x27;t mind.&quot;
+
+&quot;I don&#x27;t mind at all. I don&#x27;t mind.&quot;
+
+Corin smiled at her and said, &quot;I see. I will take you up on that offer.&quot;
+
+&quot;I will take you.&quot;
+
+&quot;I will take the two of you.&quot;
+
+&quot;I will.&quot;
+
+&quot;I will take him.&quot;
+
+&quot;I will take my two.&quot;
+
+&quot;I will take a step back.&quot;
+
+&quot;I will take it.&quot;
+
+&quot;I will take what you take.&quot;
+
+&quot;I will take.&quot;
+
+&quot;I will.&quot;
+
+Corin smiled. </span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Corin leaned against the doorframe while Berta counted the coins on the table. &quot;That&#x27;s short by four,&quot; Berta said flatly. Corin shrugged. &quot;Ask</span><span class="gen-hi"> your friends to come in for a chat with you.&quot;
+
+&quot;Oh, you think I&#x27;ll be able to have a chat with you?&quot;
+
+&quot;That&#x27;s a bit of a long story, but we should be able to get a chat with each other.&quot;
+
+&quot;Huh?!&quot; Corin looked up at Berta, who was still staring at her with a confused expression.
+
+&quot;I&#x27;m not sure about that,&quot; she said as she took the bracelet. &quot;I can make it up to you.&quot;
+
+&quot;What are you saying?&quot;
+
+&quot;The </span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Corin leaned against the doorframe while Berta counted the coins on the table. &quot;That&#x27;s short by four,&quot; Berta said flatly. Corin shrugged. &quot;Ask</span><span class="gen-hi"> for the contract and the payment.&quot;
+
+&quot;I don&#x27;t mind,&quot; Corin replied. &quot;I want to see the contract.&quot;
+
+&quot;I want to see it.&quot;
+
+&quot;I want to know what the contract is.&quot;
+
+&quot;I want to knooow.&quot;
+
+&quot;I want to knock on the door.&quot;
+
+&quot;I want to kno what the contracts are.&quot;
+
+&quot;I want to knot what the contract.&quot; Corin shook her head. &quot;I want to know how to do the contract. I want to know the contract that was sent to me.</span></div></div></div></div></section><section class="card" data-reg="fineweb_tech"><div class="card-hdr"><span class="idx">#10</span> <code>fineweb_tech_1</code> <span class="reg-badge">fineweb_tech</span></div><pre class="prompt-box">When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache</span><span class="gen-hi"> is not a sufficient and indiscriminate action.
+For example, an internet service provider must balance access to the database with a comprehensive cache and recovery database. A comprehensive package allows the database to be recovered from the same database, and a standard package must be added to the database. This comprehensive access to the recovered database is essential to installing a read-</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache</span><span class="gen-hi"> is a simple way to replace a cache with a cache that is not a cache. The cache is a simplified way to replace the cache with a caching that is not a cace. The cache is the same as a cache that is a cache. The caching is a simple way for a distributed-database to replace a caching with a cache. The cach is a simple way of replacing a cache with a distributed-datebase. The cache is simply a simple </span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache</span><span class="gen-hi"> is useful because it is not so much a database as a software development management system. An engineer must have a ready access to the data by using a specific architecture that makes it accessible to engineers and managers. The database must also have a software develow management system that is used to provide access to the contents of the database. The architecture of the database must be sec</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">When designing a caching layer for a distributed database, engineers must balance read latency against consistency guarantees. A write-through cache</span><span class="gen-hi"> is a cache that can be used to control the database and the consistency of the guarantees and the consequences of the guarantores. The cache can be used to send a signal to a database or to control the sending of the database. The cache can also be used to send the signal to a consistency guardeate or to control a consistency gual to a consistent guarantee or to control sending the database to a </span></div></div></div></div></section><section class="card" data-reg="fineweb_hist"><div class="card-hdr"><span class="idx">#11</span> <code>fineweb_hist_1</code> <span class="reg-badge">fineweb_hist</span></div><pre class="prompt-box">During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and</span><span class="gen-hi"> promoting the production of farming and commercial fish products. The price of indigenous fish became more established in the mid-19th century and was expanded to include indigenous fish, which were still produced in the towns and cities of the country.
+In 1856, the French invested into the fish market in the North Sea. The transport of indigenous cattle was seriously problematic and the fish com</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and</span><span class="gen-hi"> increasing the production of the cost of the railway system. The railway system was also introduced in the 1960s and 1970s as a means of transporting goods and services to and from the commercial centers of the city. The railway systole was also introducing in the 1970s as a mean of transporting the goods and servicing to and from the production centers of the commercial city. The railways were a</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and</span><span class="gen-hi"> promoting the benefits of railway construction.
+The realization of the expansion and construction of railways in the 19th century was a fully developed part of the national energy and economic strategies of the Indian trade industry. In 1882, the first major railways were built to secure the grain supply and service of the Indians. The industry could not be considered as a proper place for transp</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">During the late nineteenth century, the expansion of railway networks transformed regional grain markets by reducing transport costs and</span><span class="gen-hi"> increasing the production of the commodity and increasing production of commodities. The railway industry was also increasingly increasingly dependent on the construction of the railway and the industrial reservoir of the farming system. The railway was also involved in the increase of the production and consumption of commodity grains and in the increasing produce of the commodities and increasi</span></div></div></div></div></section><section class="card" data-reg="fineweb_sci"><div class="card-hdr"><span class="idx">#12</span> <code>fineweb_sci_1</code> <span class="reg-badge">fineweb_sci</span></div><pre class="prompt-box">Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are</pre><div class="grid"><div class="col"><div class="col-hdr">v15a-60k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are</span><span class="gen-hi"> present in areas where slow conservation is necessary, they can be used to protect the sediment from intense sun damage.
+In some cases, a storm can also cause water to evaporate, and so the cold season is often the hottest season in the area. Seasonal fluctuations in temperature and precipitation are common and can be harmful for the season.
+The reasons why seasonal fluctuating should be avoided </span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are</span><span class="gen-hi"> destroyed, the sediment is released into the sea and the sediment becomes solid and stone in the sediment. The sediment is then released into this sediment and the sediments are released into that sea. The sediment begins to settle and the sediment, which is then released, is released into sea water and the sediment.
+The sediment is also released into these sediments and the sedimentation is rele</span></div></div></div><div class="col"><div class="col-hdr">v15a-cm-72k</div><div class="mode-block mode-sampled"><span class="tag tag-s">Sampled</span><div class="gen-box"><span class="pr-dim">Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are</span><span class="gen-hi"> present in areas where storm surge extent is slow, these waters are absorbed by the marshes and the environment. This effect of the transport of air to the water can be used to carry out the same chemical reaction as in the transportation of water to the environment and the overall effect of this transportation. All of these factors affect the water chemistry and can affect the waters of the surr</span></div></div><div class="mode-block mode-greedy"><span class="tag tag-g">Greedy</span><div class="gen-box"><span class="pr-dim">Coastal wetlands absorb storm surge energy by slowing incoming waves through dense vegetation and shallow sediment beds. When these marshes are</span><span class="gen-hi"> destroyed, they can be damaged by storms and storm surges. The storm surge can be damaged to a large extent by the storm surge. The storm surge, which is a stream of water that flows through the storm surge, is a consequence of the stream of water. The storm surges can be damaged if the storm surge is not damaged by storm surges.
+The storm surge of a storm surge is a stream of streams that flows </span></div></div></div></div></section>
+</div>
+<script>
+document.querySelectorAll('.pill[data-reg]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.pill[data-reg]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    const r = btn.dataset.reg;
+    document.querySelectorAll('.card').forEach(c => {
+      c.style.display = (r === 'all' || c.dataset.reg === r) ? '' : 'none';
+    });
+  };
+});
+document.querySelectorAll('.mbtn[data-mode]').forEach(btn => {
+  btn.onclick = () => {
+    document.querySelectorAll('.mbtn[data-mode]').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.body.dataset.mode = btn.dataset.mode;
+  };
+});
+</script>
+</body>
+</html>
