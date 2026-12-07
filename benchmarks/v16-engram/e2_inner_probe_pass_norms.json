@@ -1,0 +1,55 @@
+{
+  "init_rms": 0.6252,
+  "passes": [
+    {
+      "pass": 1,
+      "step_rms": 0.99024,
+      "m_rms": 1.15703,
+      "cos_prev": 0.47981,
+      "cos_step": -0.03289,
+      "rel_move": 1.58388
+    },
+    {
+      "pass": 2,
+      "step_rms": 1.00017,
+      "m_rms": 1.37757,
+      "cos_prev": 0.68649,
+      "cos_step": -0.19908,
+      "rel_move": 0.86443
+    },
+    {
+      "pass": 3,
+      "step_rms": 0.99924,
+      "m_rms": 2.01132,
+      "cos_prev": 0.88477,
+      "cos_step": 0.41298,
+      "rel_move": 0.72536
+    },
+    {
+      "pass": 4,
+      "step_rms": 1.01834,
+      "m_rms": 2.75011,
+      "cos_prev": 0.95416,
+      "cos_step": 0.60721,
+      "rel_move": 0.50631
+    },
+    {
+      "pass": 5,
+      "step_rms": 1.00291,
+      "m_rms": 3.47913,
+      "cos_prev": 0.97438,
+      "cos_step": 0.639,
+      "rel_move": 0.36468
+    },
+    {
+      "pass": 6,
+      "step_rms": 0.92907,
+      "m_rms": 4.18444,
+      "cos_prev": 0.98699,
+      "cos_step": 0.69732,
+      "rel_move": 0.26704
+    }
+  ],
+  "ckpt": "runs/v16-engram-inner/ckpt_0015000.pt",
+  "buffer": "held-out FineWeb eval buffer fineweb_11500mb.eval.npy"
+}

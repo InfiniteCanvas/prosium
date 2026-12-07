@@ -69,6 +69,7 @@ def lr_at(step: int, total: int, warmup: int, decay_frac: float) -> float:
 
 
 def build_config(args) -> HNetV5Config:
+    _engram_orders = tuple(int(x) for x in args.engram_orders.split(",") if x.strip())
     if args.arch == "tiny":
         cfg = HNetV5Config(n_stages=args.n_stages,
                            d_outer=64, d_middle=96, d_inner=128,
@@ -114,6 +115,12 @@ def build_config(args) -> HNetV5Config:
                            inner_write_norm=args.inner_write_norm,
                            inner_proj=args.inner_proj,
                            inner_state_norm=args.inner_state_norm,
+                           engram_mode=args.engram_mode,
+                           engram_vocab_size=args.engram_vocab_size,
+                           engram_head_dim=args.engram_head_dim,
+                           engram_heads_per_ngram=args.engram_heads_per_ngram,
+                           engram_orders=_engram_orders,
+                           engram_conv_kernel=args.engram_conv_kernel,
                            lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     else:
         cfg = HNetV5Config.small()
@@ -171,6 +178,12 @@ def build_config(args) -> HNetV5Config:
                       next_chunk_head=args.next_chunk_head,
                       next_chunk_bytes=args.next_chunk_bytes,
                       next_chunk_weight=args.next_chunk_weight,
+                      engram_mode=args.engram_mode,
+                      engram_vocab_size=args.engram_vocab_size,
+                      engram_head_dim=args.engram_head_dim,
+                      engram_heads_per_ngram=args.engram_heads_per_ngram,
+                      engram_orders=_engram_orders,
+                      engram_conv_kernel=args.engram_conv_kernel,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -693,6 +706,14 @@ def main():
                     help="v10-b: forward next-J-bytes head on the stage-1 output")
     ap.add_argument("--next-chunk-bytes", type=int, default=8)
     ap.add_argument("--next-chunk-weight", type=float, default=0.2)
+    # ---- Stage 3a (Qwen4-inspired hashed n-gram Engram memory) ----
+    ap.add_argument("--engram-mode", default="none", choices=["none", "stage0", "inner"],
+                    help="Stage 3a ByteEngram placement: none | stage0 (E1) | inner (E2)")
+    ap.add_argument("--engram-vocab-size", type=int, default=262144)
+    ap.add_argument("--engram-head-dim", type=int, default=32)
+    ap.add_argument("--engram-heads-per-ngram", type=int, default=2)
+    ap.add_argument("--engram-orders", default="2,3,4,6")
+    ap.add_argument("--engram-conv-kernel", type=int, default=4)
     ap.add_argument("--random-passes", default="",
                     help="v11: draw the pass count uniformly from LO,HI per step, so the pass "
                          "curve is in-distribution (e.g. '1,3'). Empty = always use every gate.")

@@ -111,6 +111,10 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 - **Gate:** `>= 0.03` bpb improvement on 64 KB FineWeb over Stage-2 baseline at matched active FLOPs (`< 15%` throughput penalty), preserved `resample` & `n6 − n1`, improved entity/lexical probes (`mention_1_to_5`, `re_emission`).
 - **Commit + `/compact`:** Commit `engram.py`, benchmarks, `docs/findings.md` §30, then **`/compact`**.
 
+**Stage 3a Measured Outcome (DONE, 2026-12-07 — `benchmarks/v16-engram/README.md`):**
+- **Winner: `E1-Stage0` (`--engram-mode stage0`, `14.04M` total = `5.64M` active + `8.40M` O(1) lookup):** Cut 64 KB FineWeb `full_bpb` by **`−0.0321` bpb** (`1.3649 <= 1.3670`; trainer `1.3602`) at **`190.4 KB/s`** (`91.0%` of `S0-GDN-Hyb`, `−9.0%` overhead), `n6−n1 = −0.5063` (`<= −0.40`), `gshare = 38.79%`, `p0_std = 0.312`, `name0 = 0.758`, `recall500 = +1.723`, `inv m1→m5 = 222.4×`, invented re-emission `16/18` (`Vaelthorn 6/6`), nonsense `14/18` (`resample = −0.2238 ± 0.0123`, `0.026` nats shy of `−0.25`; monitor in Stage 3b).
+- **`E2-Inner` (`--engram-mode inner`, `198.1 KB/s`) failed the quality gate:** `full_bpb = 1.3921` (`−0.0050`), `recall500 = +0.808`, invented re-emission `9/18`. Advance `--engram-mode stage0` into Stage 3b.
+
 ### Stage 3b — Hyper-Connections (`hc_count=4`) & Inner Hybrid Check
 1. **4-Branch Low-Rank Hyper-Connections (`--hc-count 4`, Qwen4 `attn_hyper_connection` / `mlp_hyper_connection`):** Expand residual highway width `4×` inside `InnerLoopedNet` with identity-initialized low-rank mixing weights so passes `r = 1..R` can maintain dedicated read-only, scratchpad, and readout streams.
    - **Gate:** `>= 0.015` bpb over Stage-3a winner on 64 KB FineWeb, bounded `probe_pass_norms`, `< 15%` throughput cost.
@@ -128,6 +132,6 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 | --- | --- | --- | --- | --- |
 | **Stage 0** | `--source-weights`, `bal_minp` DRY, `v15a-cm` launch (`bs=32×2`), goal doc | Pipeline running safely (`< 55 GiB` RAM) | **DONE** | `37de1d1` |
 | **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | FineWeb `1.1990`, Code `0.7802`, Math `1.1229`, `n4−n1 −1.033` | **DONE** | `56a4141` |
-| **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | **`S0-GDN-Hyb` (`1.3970`, `−0.1414`, `n6−n1 −0.719`, `15/18` inv)** | **DONE** | *(pending commit)* |
-| **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | Clear `>= 0.03` bpb @ iso-FLOPs | **NEXT** | — |
-| **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) + `v16` calibration | Clear `>= 0.015` bpb + bounded pass norms | Pending Stage 3a | — |
+| **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | **`S0-GDN-Hyb` (`1.3970`, `−0.1414`, `n6−n1 −0.719`, `15/18` inv)** | **DONE** | `aa238b8` |
+| **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | **`E1-Stage0` (`1.3649`, `−0.0321`, `190.4 KB/s`, `16/18` inv)** | **DONE** | *(pending commit)* |
+| **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) + `v16` calibration | Clear `>= 0.015` bpb + bounded pass norms | **NEXT** | — |

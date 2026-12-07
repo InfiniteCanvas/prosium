@@ -56,6 +56,7 @@ try:
     from mixers import make_linear_mixer
 except Exception:                      # pragma: no cover
     make_linear_mixer = None
+from engram import ByteEngram, gather_chunk_hash_ids
 from hnet import Router
 from hnet2 import FFN, _heads, chunk, chunk_start_positions
 
@@ -296,6 +297,14 @@ class HNetV5Config:
     next_chunk_head: bool = False
     next_chunk_bytes: int = 8
     next_chunk_weight: float = 0.2
+
+    # ---- Stage 3a (Qwen4-inspired hashed n-gram Engram memory) ----
+    engram_mode: str = "none"            # "none" | "stage0" (E1) | "inner" (E2)
+    engram_vocab_size: int = 262144
+    engram_head_dim: int = 32
+    engram_heads_per_ngram: int = 2
+    engram_orders: tuple[int, ...] = (2, 3, 4, 6)
+    engram_conv_kernel: int = 4
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -920,6 +929,21 @@ class Stage(nn.Module):
             nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList(make_blocks(n_dec, n_enc))
         self.dec_norm = nn.RMSNorm(d_stage)
+        self.engram_mode = str(getattr(cfg, "engram_mode", "none"))
+        assert self.engram_mode in ("none", "stage0", "inner"), (
+            f"engram_mode must be none|stage0|inner, got {self.engram_mode!r}"
+        )
+        if not stage_is_middle and self.engram_mode != "none":
+            self.engram = ByteEngram(
+                d_stage,
+                vocab_size_target=int(cfg.engram_vocab_size),
+                head_dim=int(cfg.engram_head_dim),
+                heads_per_ngram=int(cfg.engram_heads_per_ngram),
+                orders=tuple(cfg.engram_orders),
+                conv_kernel=int(cfg.engram_conv_kernel),
+            )
+        else:
+            self.engram = None
         self._last_ios = None
 
     def residual_of(self, h):
@@ -932,16 +956,28 @@ class Stage(nn.Module):
                 return self.residual_proj(h.float())
             return self.residual_up(self.residual_down(h.float()))
 
-    def forward(self, x, collect_ios: list | None = None):
+    def forward(self, x, collect_ios: list | None = None, byte_idx: torch.Tensor | None = None):
         if self.residual_fp32:
             x = self.pad(x.float())
         else:
             x = self.pad(x)
             if x.is_cuda and torch.is_autocast_enabled("cuda"):
                 x = x.to(torch.get_autocast_dtype("cuda"))
+        byte_hashes = (
+            self.engram.hash_bytes(byte_idx)
+            if (self.engram is not None and byte_idx is not None)
+            else None
+        )
         h = x
-        for blk in self.enc:
+        for i_blk, blk in enumerate(self.enc):
             h = blk(h)
+            if (
+                i_blk == 0
+                and self.engram is not None
+                and self.engram_mode == "stage0"
+                and byte_hashes is not None
+            ):
+                h = h + self.engram(h, byte_hashes)
         if self.enc_center is not None:
             if self.training:
                 with torch.no_grad():
@@ -963,6 +999,15 @@ class Stage(nn.Module):
             else h.to(torch.get_autocast_dtype("cuda"))
         )
         z, idx, _ = chunk_fast(h_chunk, b, bucket=self.chunk_bucket)
+        if (
+            self.engram is not None
+            and self.engram_mode == "inner"
+            and byte_hashes is not None
+        ):
+            chunk_hashes = gather_chunk_hash_ids(
+                byte_hashes, b, bucket=self.chunk_bucket, tmax=z.shape[1]
+            )
+            z = z + self.engram(z, chunk_hashes)
         if self.need_diag_tensors or not torch.compiler.is_compiling():
             self._last_idx = idx                     # byte -> chunk map, for diagnostics only
             self._last_z = z                         # live chunk state; the loop reads stage 1's
@@ -1078,8 +1123,8 @@ class HNetV5ByteLM(nn.Module):
         #    (so v2/v3 routers actually started random). Here identity is restored below and
         #    nothing re-inits afterwards.
         for name, m in self.named_modules():
-            if ".attn.mixer" in name:
-                continue          # fla mixers ship their own init (A_log, dt_bias, conv)
+            if ".attn.mixer" in name or ".engram.table" in name or ".engram.conv1d" in name:
+                continue          # fla mixers keep their init; engram table/zero-conv keep theirs
             if isinstance(m, nn.Linear):
                 nn.init.normal_(m.weight, mean=0.0, std=0.02)
             elif isinstance(m, nn.Embedding):
@@ -1109,6 +1154,12 @@ class HNetV5ByteLM(nn.Module):
             self._scale_out(blk, n0)
         for blk in self.stage0.dec:
             self._scale_out(blk, n0)
+        if getattr(self.stage0, "engram", None) is not None:
+            nn.init.normal_(
+                self.stage0.engram.value_proj.weight,
+                mean=0.0,
+                std=0.02 / math.sqrt(max(n0, 1)),
+            )
         if cfg.n_stages == 1:
             n2 = n0 + 2 * (cfg.inner_layers * max(1, cfg.inner_loops) + cfg.inner_pre_blocks + cfg.inner_post_blocks)
         else:
@@ -1163,7 +1214,11 @@ class HNetV5ByteLM(nn.Module):
         if self.cfg.inner_lookback > 0 or not torch.compiler.is_compiling():
             self._last_emb = x
         ios = [] if return_router_ios else None
-        h = self.stage0(x, collect_ios=ios) if return_router_ios else self.stage0(x)
+        h = (
+            self.stage0(x, collect_ios=ios, byte_idx=idx)
+            if return_router_ios
+            else self.stage0(x, byte_idx=idx)
+        )
         logits = self.head(h)
         loss = None
         if targets is not None:
@@ -1327,15 +1382,28 @@ class HNetV5ByteLM(nn.Module):
         x = self.tok_emb(idx)
         out["emb"] = rms(x)
         s0 = self.stage0
+        byte_hashes = s0.engram.hash_bytes(idx) if s0.engram is not None else None
         h = s0.pad(x)
-        for blk in s0.enc:
+        for i_blk, blk in enumerate(s0.enc):
             h = blk(h)
+            if (
+                i_blk == 0
+                and s0.engram is not None
+                and s0.engram_mode == "stage0"
+                and byte_hashes is not None
+            ):
+                h = h + s0.engram(h, byte_hashes)
         h = s0.enc_norm(h)
         out["s0_enc"] = rms(h)
         _r0 = s0.residual_of(h)
         out["s0_res"] = rms(h if _r0 is None else _r0)
         p0, b0 = s0.router(h)
         z, idx0, _ = chunk_fast(h, b0)
+        if s0.engram is not None and s0.engram_mode == "inner" and byte_hashes is not None:
+            chunk_hashes = gather_chunk_hash_ids(
+                byte_hashes, b0, bucket=s0.chunk_bucket, tmax=z.shape[1]
+            )
+            z = z + s0.engram(z, chunk_hashes)
         out["s0_chunk"] = rms(z)
 
         if self.cfg.n_stages == 1:
@@ -1510,9 +1578,21 @@ class HNetV5ByteLM(nn.Module):
         F = torch.nn.functional
         with _amp_ctx():
             h = self.tok_emb(x)
+            byte_hashes = (
+                self.stage0.engram.hash_bytes(x)
+                if (self.stage0.engram is not None and self.stage0.engram_mode == "stage0")
+                else None
+            )
             h = self.stage0.pad(h)
-            for blk in self.stage0.enc:
+            for i_blk, blk in enumerate(self.stage0.enc):
                 h = blk(h)
+                if (
+                    i_blk == 0
+                    and self.stage0.engram is not None
+                    and self.stage0.engram_mode == "stage0"
+                    and byte_hashes is not None
+                ):
+                    h = h + self.stage0.engram(h, byte_hashes)
             h = self.stage0.enc_norm(h)
         c0 = F.cosine_similarity(h[:, :-1].float(), h[:, 1:].float(), dim=-1).flatten()
         with _amp_ctx():
