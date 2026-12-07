@@ -127,6 +127,9 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 ### Stage 3c — Calibrated `v16` Scale-Up Spec (`~50M` Active + Engram)
 - Combine the verified winners from Stages 1 (`code+math` WSD schedule), 2 (Stage-0 mixer), and 3 (`Engram` + optional `HC`), run a 500-step LR + RAM calibration check, and commit the `v16` full-run spec + `/compact` before launching a multi-day run.
 
+**Stage 3c Measured Outcome (DONE, 2026-12-07 — `benchmarks/v16-cal/README.md`, `docs/todo/v16-scaleup-spec.md`):**
+- Verified `66.11M` total (`49.33M` active + `16.78M` `524K×32` Engram) over `500` steps (`bs=32×2`, `45/20/20/15` FineWeb/LN-EPUB/Code/Math); caught & fixed `--compile-scope inner` missing `prebuild_flex_masks` + `cache_size_limit=24` (`94.60 → 35.94 GiB` max host RAM, `0` recompile warnings, `77.4 KB/s`); selected `--lr 3e-4` (`1.9011` FineWeb / `1.8959` LN-EPUB / `1.9773` Code 64 KB vs `1.9560 / 1.9656 / 2.0985` at `2e-4`); committed launch spec [`v16-scaleup-spec.md`](v16-scaleup-spec.md) (`~33.9 h` for `72k` steps / `9.44 GB`).
+
 ---
 
 ## Stage Progress Tracker
@@ -137,5 +140,5 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 | **Stage 1** | `v15a-cm` (`48k→60k→72k`) eval vs `v15a-60k` + coherence audit | FineWeb `1.1990`, Code `0.7802`, Math `1.1229`, `n4−n1 −1.033` | **DONE** | `56a4141` |
 | **Stage 2** | Stage-0 `Attn(w=16)` vs `GDN` vs `Mamba-2` (15k @ `v13` scale) | **`S0-GDN-Hyb` (`1.3970`, `−0.1414`, `n6−n1 −0.719`, `15/18` inv)** | **DONE** | `aa238b8` |
 | **Stage 3a** | Qwen4-style hashed n-gram Engram (`E1` vs `E2` placement) | **`E1-Stage0` (`1.3649`, `−0.0321`, `190.4 KB/s`, `16/18` inv)** | **DONE** | `6b71f35` |
-| **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) in `InnerLoopedNet` | **Rejected (`1.3903` `+0.0254` bpb, `166.5 KB/s`; keep `hc_count=1`)** | **DONE** | *(pending commit)* |
-| **Stage 3c** | Calibrated `v16` Scale-Up Spec (`~50M` active + Engram, 500-step LR/RAM check) | Verified launch spec + `v16` goal ready | **NEXT** | — |
+| **Stage 3b** | 4-branch Hyper-Connections (`hc_count=4`) in `InnerLoopedNet` | **Rejected (`1.3903` `+0.0254` bpb, `166.5 KB/s`; keep `hc_count=1`)** | **DONE** | `6c379e5` |
+| **Stage 3c** | Calibrated `v16` Scale-Up Spec (`49.33M` active + `16.78M` Engram, 500-step check) | **`cal-lr3e4-fixed` (`1.9011` fw, `35.94 GiB` RAM, `77.4 KB/s`, `v16-scaleup-spec.md`)** | **DONE** | *(pending commit)* |

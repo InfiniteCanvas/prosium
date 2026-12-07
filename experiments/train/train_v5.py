@@ -975,9 +975,17 @@ def main():
                     flush=True,
                 )
         else:
+            model.prebuild_flex_masks(args.block_size)
+            if args.flex_kv_sharing:
+                torch._dynamo.config.cache_size_limit = max(
+                    torch._dynamo.config.cache_size_limit, 24
+                )
             model.inner.compile(dynamic=True, mode=args.compile_mode)
-            print(f"torch.compile enabled (dynamic inner, mode={args.compile_mode})",
-                  flush=True)
+            print(
+                f"torch.compile enabled (dynamic inner, mode={args.compile_mode}, "
+                f"cache_limit={torch._dynamo.config.cache_size_limit})",
+                flush=True,
+            )
 
     try:
         import subprocess
