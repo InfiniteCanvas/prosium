@@ -18,6 +18,8 @@ Run `tools/collect/check_mount.sh` before any job that writes there — see
 | Gutenberg (typography normalised) | `processed/gutenberg_norm.jsonl` | 38,026 | 14.86 B chars / 14 GB | **use this one** |
 | Dialogue — NPC-Dialogue_v2 | `processed/sft/npc_dialogue_sft.jsonl` | 1,689 convs | 9.3 MB | SFT only |
 | Dialogue — multi-character | `processed/sft/multi_character_dialogue_sft.jsonl` | 13,874 convs | 28.7 MB | SFT only |
+| Ambient NPC dialogue (teacher-generated) | `tools/sft/data/prosium_ambient_seed_54.jsonl` | 54 gold seed rows | 97 KB | fixture, never trained on |
+| Ambient NPC dialogue output | `processed/sft/ambient_npc_*.jsonl` (via `tools/sft/gen_prosium_ambient.py`) | 0 generated | — | SFT only; rows carry `"split": "sft_only"` |
 | Novels | `private/novels/in/` | 0 | — | **waiting on you** |
 | **FineWeb-Edu 10BT** | `data/processed/fineweb_edu.jsonl` | **downloaded 2026-11-26** — 9.67M docs, 45.97 GB of text bytes (43.7 GiB jsonl), 0 bad lines. **Not** the documented filtered pull: all 14 shards kept 100% of rows and `int_score` was not retained (see below). **Not** typography-normalised. For the v5 from-scratch scale-up; Gutenberg stays as eval |
 

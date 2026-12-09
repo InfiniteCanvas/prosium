@@ -1,6 +1,6 @@
 # v13 — Width-Matched 1-Stage Codec + Fixed-R `--inner-write-norm` Loop
 
-Added 2026-12-04. Findings: [`docs/findings.md`](../../docs/findings.md) §24; goal tracker: [`docs/todo/v13-depth-loop-goal.md`](../../docs/todo/v13-depth-loop-goal.md).
+Added 2026-12-04. Findings: [`docs/findings.md`](../../docs/findings.md) §24; goal tracker: [`docs/archive/goals/v13-depth-loop-goal.md`](../../docs/archive/goals/v13-depth-loop-goal.md).
 
 ## Hypothesis
 

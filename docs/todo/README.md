@@ -1,46 +1,41 @@
 # Active & Deferred Todos
 
-> **Completed Run (`v16`, 2026-12-09):** **[`v16-scaleup-spec.md`](v16-scaleup-spec.md)** — Full `72k`-step (`9.44 GB`, `37.08 h`) `v16` WSD pretraining (`49.33M` active + `16.78M` Engram) **DONE** ([`v16` benchmarks](../../benchmarks/v16/README.md), [`samples`](../../benchmarks/samples/v16/ab_samples_bal_minp.html), `findings.md` §33): beats `v15a-cm-72k` on all 4 domains (`FineWeb 1.1416`, `LN-EPUB 1.1211`, `Code 0.7020`, `Math 1.0189` bpb), `recall500 = +2.825 / +2.580`, `15/18` invented re-emission.
->
-> **Completed Goal (`v16`, 2026-12-07):** [`v16-reasoning-mixer-engram-goal.md`](v16-reasoning-mixer-engram-goal.md) — Stages 0–3c **DONE**: `v15a-cm` `code+math` eval ([`v15a-cm`](../../benchmarks/v15a-cm/README.md)), `S0-GDN-Hyb` Stage-0 winner ([`v16-stage0-mixers`](../../benchmarks/v16-stage0-mixers/README.md)), `E1-Stage0` `ByteEngram` winner ([`v16-engram`](../../benchmarks/v16-engram/README.md)), `HC4-mHC` rejected ([`v16-hc`](../../benchmarks/v16-hc/README.md)), and 500-step multi-domain calibration ([`v16-cal`](../../benchmarks/v16-cal/README.md)).
->
-> **Completed milestone (`v13`, 2026-12-04):** [`v13-depth-loop-goal.md`](v13-depth-loop-goal.md) — Step 2 + Step 2b DONE (`d_inner=384`, 15k steps, `n_stages=1`). Fixed `R=6` + `--inner-write-norm` (`Arm D`) passed both gates and closed **58.6%** of the `A-wn → B` (`63.0%` of `A → B`) depth gap with **83%** of the gain attributable to pure `R=1 → R=6` looping (`−0.0422` trainer bpb).
+Updated **2026-12-09** following completion of the **`v16`** `66.11M` (`49.33M` active + `16.78M` Stage-0 `ByteEngram`) WSD scale-up pretraining run ([`v16` benchmarks](../../benchmarks/v16/README.md), [`samples`](../../benchmarks/samples/v16/ab_samples_bal_minp.html), [../findings.md](../findings.md) §33, [../report-what-works.md](../report-what-works.md) §4).
 
-Open plans and follow-up tracks as of 2026-12-04 (unlocked by `v12` and `v13`).
-
----
-
-## 1. Next Joint Architecture Experiments (`v13` Step 3)
-
-`v13` ([`../../versions/v13-write-norm-loop/README.md`](../../versions/v13-write-norm-loop/README.md)) established that `--n-stages 1` (`2+2` `window=16` attention Stage 0, untied Eq. 4 router) combined with fixed `R=6` and `--inner-write-norm` avoids both the `random_passes=1,6` Pass-1 norm spike and `2B-norm`'s hypersphere attractor: `Arm D` (`2.93M`) hits `1.5451` bpb vs `1.5873` (`A-wn`), `1.5959` (`A`), and `1.5153` (`11.05M` `B`), with `resample = −0.3476` nats and bounded pass norms (`step_rms = 1.04..1.30`).
-
-Next experiments on this recipe:
-
-1. **Prose-pretrained chunked pointer chasing (`experiments/train/chunked_pointer.py`):**
-   - Step 1 (`v12`) hit a cold-start saddle point where Stage 0's `residual_proj` settled on the 12-entity uniform guess floor (`ans_ce = 0.437`) before the router/inner core could extract operands.
-   - Add `--init-from` and fine-tune `A-wn` (`R=1`) vs `D` (`R=6`) vs `B` (`L=6`) on multi-hop chunked retrieval behind the trained dynamic codec.
-2. **RPG-NPC world-state → bark SFT/eval (`tools/sft/gen_rpg_sft.py`):**
-   - Compare `A-wn` vs `D` vs `B` on multi-fact persona/state conditioning for the asynchronous CPU NPC dialogue target ([rpg-npc-sft.md](rpg-npc-sft.md)).
-3. **Scale up `1-stage + write_norm` (and combine tests):**
-   - Test `L=2, R=6` or wider `d_inner` (`512`–`768`) with `--inner-write-norm`, plus optionally `--inner-write-norm --inner-input-mix` together and un-compounded LR (`--lr-mults 2.0,1.5,1.0`).
+> **Recently Completed & Archived:**
+> - **[`v16-scaleup-spec.md`](../archive/specs/v16-scaleup-spec.md)** — Full `72k`-step (`9.44 GB`, `37.08 h`) `v16` WSD pretraining **DONE**: beats `v15a-cm-72k` on all 4 domains (`FineWeb 1.1416`, `LN-EPUB 1.1211`, `Code 0.7020`, `Math 1.0189` bpb), `recall500 = +2.825 / +2.580`, `15/18` invented re-emission.
+> - **[`v16-reasoning-mixer-engram-goal.md`](../archive/goals/v16-reasoning-mixer-engram-goal.md)** — Stages 0–3c **DONE**: `v15a-cm` eval ([`v15a-cm`](../../benchmarks/v15a-cm/README.md)), `S0-GDN-Hyb` Stage-0 winner ([`v16-stage0-mixers`](../../benchmarks/v16-stage0-mixers/README.md)), `E1-Stage0` `ByteEngram` winner ([`v16-engram`](../../benchmarks/v16-engram/README.md)), `HC4-mHC` rejected ([`v16-hc`](../../benchmarks/v16-hc/README.md)), and 500-step multi-domain calibration ([`v16-cal`](../../benchmarks/v16-cal/README.md)).
+> - **[`v13-depth-loop-goal.md`](../archive/goals/v13-depth-loop-goal.md)** — Steps 1–3 **DONE** ([`versions/v13-write-norm-loop/`](../../versions/v13-write-norm-loop/README.md)): established fixed-`R` + `--inner-write-norm` looping (`Arm D`) plus the frozen `chunked_pointer` and `rpg_data` eval harnesses.
 
 ---
 
-## 2. Remaining Review 4 T9 Items (Items 4–8)
+## 1. Active Now (`v16` Downstream SFT & Prompting)
 
-Gated until T9 Item 3 was cleared (now unblocked by `v12`):
+1. **`v16-72k` replay-controlled RPG NPC SFT & market haggling eval (`runs/v16-sft-rpg`):**
+   - Training `v16-72k` (`runs/v16-cool/ckpt_0072000.pt`) via [`experiments/train/sft_rpg.py`](../../experiments/train/sft_rpg.py) (`--replay-frac 0.15 --no-flex`) on the frozen 9,000-row dataset (`### role / ### voice / ### player / ### intent / ### facts / ### reply`, [rpg-npc-sft.md](rpg-npc-sft.md), [rpg-npc-sft-examples.md](rpg-npc-sft-examples.md)).
+   - Gate on the frozen 540-row `eval_rpg_barks.py` benchmark (grounding, format, slot/paraphrase, accent, loop utility), 64 KB FineWeb/LN-EPUB forgetting probes, custom market barks, and live 3-turn market haggling rollouts.
+2. **Structured JSON prompting exploration on `v16`:**
+   - Explore JSON input/output framing for traits, alignments, environment state, and multi-turn market haggling after evaluating Option 1 (`v16-sft-rpg`).
+3. **Sampling & long-range recall follow-ups:**
+   - Tightening DRY window (`dry_min_len=10` vs `14`) cut pre-SFT `v16-72k` sampled `rep-3` from `0.917 → 0.125` (`distinct-2 = 0.911`); validate best inference decoding presets on post-SFT generations.
+   - Understand why FineWeb `recall1000` eased slightly in `v16-72k` (`+2.209 → +1.912`, while LN-EPUB improved `+2.200 → +2.236` — likely Stage-0 GDN decay + `--loop-local-window 8`).
 
-- **T9 Item 4 (C5):** gentler compression (`--stage1-downsample 2.0`) if revisiting 2-stage H-Net.
-- **T9 Item 5 (v10-b′):** re-run next-chunk auxiliary loss with the fixed target alignment (`hnet_v5.py::_next_chunk_loss` already patched for `start + 1 + j`).
-- **T9 Item 6:** un-compounded per-stage LR ablation (comparing old compounded `3.0 / 5.1 / 4.59` vs Appendix C direct `2.0 / 1.5 / 1.0`).
-- **T9 Item 7 (D.3):** test structural/loss interventions in `flat_pointer.py` first before moving them into H-Net.
-- **T9 Item 8:** chain→direct savings curve (`v8` follow-up) with matching prompt operators.
+---
+
+## 2. Next Architecture & Scale-Up Tracks
+
+- **Next capacity scale-up beyond `66.11M` (`49.33M` active):** Move toward the `80–150M` active parameter target (or explore pretrained donor retrofit if `66M` SFT hits a semantic/instruction ceiling).
+- **Remaining Review 4 T9 items (Items 4–8, optional / backlog):**
+  - **T9 Item 4 (`C5`):** gentler Stage-1 compression (`--stage1-downsample 2.0`) if ever revisiting 2-stage H-Net.
+  - **T9 Item 5 (`v10-b′`):** re-run next-chunk auxiliary loss with the patched target alignment (`hnet_v5.py::_next_chunk_loss`).
+  - **T9 Item 6:** un-compounded per-stage LR ablation (comparing old compounded vs Appendix C direct multipliers).
+  - **T9 Item 7 (`D.3`):** test structural/loss interventions in `flat_pointer.py` first before moving them into H-Net (plus cold-start `chunked_pointer` beyond the `0.430` saddle).
+  - **T9 Item 8:** chain→direct savings curve (`v8` follow-up) with matching prompt operators.
 
 ---
 
 ## 3. Deferred Product & Dataset Tracks
 
-- **Prose evaluation & diversity safeguard:** [eval.md](eval.md) — frozen sample panel, judge-free collapse/blandness metrics, and style-fidelity overlap checks (note: Block C entity-consolidation in §4 was answered in [../findings.md](../findings.md) §5c).
-- **RPG-NPC SFT trainer:** [rpg-npc-sft.md](rpg-npc-sft.md) and [rpg-npc-sft-examples.md](rpg-npc-sft-examples.md) — SFT dataset generated by `tools/sft/gen_rpg_sft.py`; trainer not yet written.
+- **Prose-scale evaluation suite:** [eval.md](eval.md) — §1 frozen sample panel & RPG NPC eval harness are built (`sample_panel.py`, `eval_rpg_barks.py`); §3–§6 prose-scale judge/fidelity suites remain deferred.
 - **Private novel ingestion:** drop books into `data/private/novels/in/` and run `tools/collect/ingest_novels.py` (pipeline ready, waiting on user-supplied texts; see [../corpus-status.md](../corpus-status.md)).
-- **Vision dynamic-chunking connector:** [vision-plan.md](vision-plan.md) — spatial patch chunking over a frozen vision tower (deferred until text architecture stabilizes).
+- **Vision dynamic-chunking connector:** [vision-plan.md](vision-plan.md) — spatial patch chunking over a frozen vision tower (deferred until text architecture & SFT stabilize).

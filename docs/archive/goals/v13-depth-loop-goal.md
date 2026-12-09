@@ -7,11 +7,11 @@
 
 ## Objective
 
-Behind `v12`'s load-bearing 1-stage local byte codec (`--n-stages 1`, `2+2` `window=16` attention stage 0, `d_outer=160`, untied Eq. 4 router — see [../../versions/v12-1stage-loop/README.md](../../versions/v12-1stage-loop/README.md)):
+Behind `v12`'s load-bearing 1-stage local byte codec (`--n-stages 1`, `2+2` `window=16` attention stage 0, `d_outer=160`, untied Eq. 4 router — see [../../../versions/v12-1stage-loop/README.md](../../../versions/v12-1stage-loop/README.md)):
 
 1. Establish a **width-matched, depth-starved prose yardstick** (`L=1, R=1` vs `L=6, R=1`), fixing `v12`'s `2A` vs `2C` confound where `2A` was `2.5×` wider (`d_inner=960` vs `384`).
 2. Test **fixed-`R` looping (`R=6`)** without `R=1` readout pressure, then isolate stabilization levers **one variable at a time** (`--inner-write-norm` vs `--inner-input-mix` scalar `(1-α)*m + α*x`), informed by `v12` telemetry and *Huginn* (`arXiv:2502.05171`), *Ouro* (`arXiv:2510.25741`), and *Closing the Loop* (`arXiv:2610.00673`).
-3. Once a clean prose loop win is established (or on the strongest codec checkpoint), evaluate on **warm-start chunked retrieval** (`chunked_pointer.py`) and **structured world-state → NPC bark conditioning** (via [../../tools/sft/gen_rpg_sft.py](../../tools/sft/gen_rpg_sft.py) / [rpg-npc-sft.md](rpg-npc-sft.md)), targeting an asynchronous CPU-friendly NPC dialogue model.
+3. Once a clean prose loop win is established (or on the strongest codec checkpoint), evaluate on **warm-start chunked retrieval** (`chunked_pointer.py`) and **structured world-state → NPC bark conditioning** (via [../../../tools/sft/gen_rpg_sft.py](../../../tools/sft/gen_rpg_sft.py) / [../../todo/rpg-npc-sft.md](../../todo/rpg-npc-sft.md)), targeting an asynchronous CPU-friendly NPC dialogue model.
 
 ---
 

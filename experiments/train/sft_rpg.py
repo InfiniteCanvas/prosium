@@ -128,6 +128,7 @@ def main() -> int:
     ap.add_argument("--replay-npy", default="data/processed/v5cache/fineweb_11500mb.train.npy")
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--device", default="cuda")
+    ap.add_argument("--no-flex", action="store_true", help="Disable flex_attention/flex_kv_sharing for variable-length SFT")
     args = ap.parse_args()
     assert 0.0 <= args.replay_frac < 1.0, f"replay-frac must be in [0, 1), got {args.replay_frac}"
 
@@ -145,6 +146,9 @@ def main() -> int:
 
     ck_init = torch.load(args.init_from, map_location="cpu", weights_only=False)
     cfg = build_cfg(ck_init)
+    if args.no_flex:
+        cfg.flex_attention = False
+        cfg.flex_kv_sharing = False
     cfg.block_size = args.block_size
     cfg.lr_multipliers = tuple(float(x) for x in args.lr_mults.split(","))
     model = HNetV5ByteLM(cfg).to(dev)

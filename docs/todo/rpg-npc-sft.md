@@ -139,6 +139,9 @@ mattered.
 | `tools/sft/banks/<role>.json` | 18 authored voice banks, 54-60 frames each (the source of truth) |
 | `tools/sft/banks/_SCHEMA.md` | the authoring contract, including the voice rules |
 | `tools/sft/gen_rpg_sft.py` | generator + validators (`--check-banks`) |
+| `tools/sft/gen_prosium_ambient.py` | second, **teacher-model** generator for ambient NPC dialogue; see "Ambient NPC dialogue" below |
+| `tools/sft/data/prosium_ambient_seed_54.jsonl` | 54 authored gold seed rows, 13 biomes, shown to the teacher as few-shot examples |
+| `tools/sft/test_gen_prosium_ambient.py` | stdlib `unittest` regression suite for the ambient generator |
 | `data/processed/sft/rpg_npc_sft.jsonl` | train split: **8,925 rows** |
 | `data/processed/sft/rpg_npc_sft_eval.jsonl` | held-out split: **435 rows** (5%, de-duplicated against train) |
 | `data/processed/sft/rpg_npc_sft.manifest.json` | counts and seed |
@@ -178,6 +181,70 @@ in every fact-bearing frame, both a subject and a hearsay slot in every rumour f
 authored text, no duplicate frames or sayings, no trait word shared by two roles, and
 no frame where a word follows `{rumor}` (the hearsay is a whole sentence, so a word
 after it splices the sentence in half).
+
+## Ambient NPC dialogue (teacher-model generator, added 2026-12-09)
+
+`tools/sft/gen_prosium_ambient.py` is a **second, independent** generator that produces
+ambient NPC data for the same SFT stage: overheard barks, two-speaker scenes and derived
+`next_turn` slices. It is not part of the `### role:` grammar above and shares no code with
+`gen_rpg_sft.py`.
+
+- **Method.** A scenario card (Scene / Mood / Topic / Cast) is built procedurally from 13
+  biome specs, appended to 2-3 few-shot pairs drawn from the 54 gold seeds, and sent to any
+  OpenAI-compatible chat endpoint. The teacher's reply is then validated (alternation,
+  cast-only speakers, ASCII, length, and an anti-slop pattern list) and only rows that pass
+  are written. Rejected rows are counted by reason and dropped, so `--count` is the number
+  *accepted*, not the number requested.
+- **Dependencies.** Standard library only, so it does not need the torch environment; it
+  still runs under the repo rule `uv run python tools/sft/gen_prosium_ambient.py ...`.
+- **Output** is engine/SFT data and must go to `data/processed/sft/` (gitignored). Every
+  emitted row carries `"split": "sft_only"`, matching the dialogue-set convention.
+  **Never pretrain on it.**
+- **The teacher model writes the text**, so unlike the hand-authored banks this corpus does
+  carry a licence/provenance question for any upstream endpoint.
+
+**Validation.** `validate_dialogue` splits slop rules into **hard** (reject) and **soft**
+(warn only, via `find_soft_warnings`). The hard list is deliberately high-precision: the
+first version rejected ordinary speech — `not until`, `that old lantern`, `Two silvers? No,
+I will walk`, `in the end` — as slop. Regression cases for both directions live in
+`run_self_test`, which the script now runs before every invocation (`--self-test` runs it
+and exits). It asserts 54/54 gold seeds, all 70 derived `next_turn` rows, 7/7 natural-speech
+lines pass and 7/7 slop traps fail.
+
+`next_turn` completions are validated as **one bare quoted utterance** (the prompt already
+ends on `<Speaker>:`), with the speaker read from the prompt's last line and checked against
+the cast. Before this, all 9 gold `next_turn` rows were rejected (`scene_lines=1`, then
+`bad_line_format`).
+
+Titled Cast entries ("Master Brigg") accept an unambiguous bare last-name speaker ("Brigg:")
+as an alias, canonicalised back to the full name in the emitted row. Titled names appear in
+the seed because the gold rows write the honorific in the spoken line.
+
+Repo-specific behaviour layered on top of the generator:
+
+| Change | Why |
+| --- | --- |
+| `"split": "sft_only"` on every emitted row | the repo's structural tag for SFT-only data |
+| `wardwright` role renamed from `senior wardwright` | a comma in the cast line makes the speaker regex unmatchable, so every card drawing that role was rejected |
+| second speaker may share an initial with the first | only an exact repeat breaks the format |
+
+**Known limits, measured and not fixed:**
+
+- `word_chain` reports only chains of **5+ letters**. The bounded form
+  `([a-zA-Z]{5,})` misbehaves in this position on Python 3.12.3 as installed here
+  (`fullmatch("[a-zA-Z]{5,}", "fear")` returns `None` while `"dread"` matches), so the
+  capture is unbounded and the length rule is applied in `find_soft_warnings` instead.
+- Soft warnings never reject a row; they are counted per progress line
+  (`soft_warns={...}`) during generation and reported on the seed file by `run_self_test`.
+
+    uv run python tools/sft/gen_prosium_ambient.py --seed tools/sft/data/prosium_ambient_seed_54.jsonl --self-test
+    uv run python tools/sft/gen_prosium_ambient.py --seed tools/sft/data/prosium_ambient_seed_54.jsonl --dry-run 5
+    uv run python tools/sft/test_gen_prosium_ambient.py
+    OPENAI_API_KEY=... uv run python tools/sft/gen_prosium_ambient.py \
+        --seed tools/sft/data/prosium_ambient_seed_54.jsonl \
+        --out data/processed/sft/ambient_npc_5k.jsonl --count 5000 --workers 8 --derive-next-turn
+
+No rows have been generated yet; only the self-test, dry run and stubbed-endpoint tests have run. The 54 gold seed rows were corrected on 2026-12-09 to name titled speakers in full (11 rows); the seed is a fixture and is never trained on.
 
 ## How to train on it (not yet done)
 

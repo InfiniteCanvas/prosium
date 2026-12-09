@@ -178,11 +178,13 @@ class WindowedAttention(nn.Module):
             if self.max_positions is not None:
                 keep = min(keep, self.max_positions) if keep else self.max_positions
             if keep is not None and own_k.shape[2] > keep:
-                own_k = own_k[:, :, -keep:]
-                own_v = own_v[:, :, -keep:]
-                own_pos = own_pos[-keep:]
-            cache["k"], cache["v"], cache["n"] = own_k, own_v, pos_offset + T
-            cache["pos"] = own_pos
+                save_k = own_k[:, :, -keep:]
+                save_v = own_v[:, :, -keep:]
+                save_pos = own_pos[-keep:]
+            else:
+                save_k, save_v, save_pos = own_k, own_v, own_pos
+            cache["k"], cache["v"], cache["n"] = save_k, save_v, pos_offset + T
+            cache["pos"] = save_pos
 
         if shared_k is not None:
             k = torch.cat([shared_k, own_k], dim=2)

@@ -33,15 +33,23 @@ class _FLAMixer(nn.Module):
     def __init__(self):
         super().__init__()
 
-    def _run(self, x):
-        out = self.mixer(x)
+    def _run(self, x, cache=None):
+        if cache is not None:
+            from fla.models.utils import Cache
+            fla_cache = cache.get("fla_cache")
+            if fla_cache is None:
+                fla_cache = Cache()
+                cache["fla_cache"] = fla_cache
+            out = self.mixer(x, past_key_values=fla_cache, use_cache=True)
+        else:
+            out = self.mixer(x)
         return out[0] if isinstance(out, tuple) else out
 
     def forward(self, x, cache=None, shared=None, window_override=None, return_kv: bool = False):
-        if cache is not None or shared is not None or return_kv:
+        if shared is not None or return_kv:
             raise NotImplementedError(
-                "hybrid linear mixers do not support cross-pass/cached decoding yet")
-        return self._run(x)
+                "hybrid linear mixers do not support cross-pass/shared KV decoding")
+        return self._run(x, cache=cache)
 
 
 class GatedDeltaNetMixer(_FLAMixer):

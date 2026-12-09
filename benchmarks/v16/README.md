@@ -1,6 +1,6 @@
 # `v16` (`49.33M` Active + `16.78M` Engram, `0 → 60k → 72k`) Full Pretraining & Post-Run Evaluation
 
-Completed **2026-12-09** on ASUS Ascent GX10 (`NVIDIA GB10`, `sm_121a`, `torch 2.15.0+cu132`, host CUDA) following [`docs/todo/v16-scaleup-spec.md`](../../docs/todo/v16-scaleup-spec.md) (`66,113,744` total = `49,331,344` active + `16,782,400` `_no_weight_decay` Stage-0 `ByteEngram`, `--batch-size 32 --grad-accum 2`, `131,072` B/step, `9.44 GB` total seen, `0` NaN/Inf loss rows, `0` alarms).
+Completed **2026-12-09** on ASUS Ascent GX10 (`NVIDIA GB10`, `sm_121a`, `torch 2.15.0+cu132`, host CUDA) following [`docs/archive/specs/v16-scaleup-spec.md`](../../docs/archive/specs/v16-scaleup-spec.md) (`66,113,744` total = `49,331,344` active + `16,782,400` `_no_weight_decay` Stage-0 `ByteEngram`, `--batch-size 32 --grad-accum 2`, `131,072` B/step, `9.44 GB` total seen, `0` NaN/Inf loss rows, `0` alarms).
 
 ## 1. Training Setup & Runtime Profile
 
@@ -56,7 +56,7 @@ Sources: [`entity_handling_fineweb.json`](./entity_handling_fineweb.json), [`ent
 | **Exact `re_emission` (fam / inv / nons, `n=18`)** | `11/18` / `7/18` (`Vaelthorn 0/6`) / `7/18` | **`15/18` / `15/18` (`Vaelthorn 4/6`) / `11/18`** (FW); **`15/18` / `14/18` (`3/6`) / `11/18`** (EPUB) |
 | **`bal_minp` Sampled `distinct-2` / `rep-3`** | **`0.838` / `0.500`** (`greedy 0.611 / 0.917`) | `0.820` / `0.917` (`greedy 0.634 / 1.000`) |
 
-## 5. Pre-Registered Post-Run Gate Scorecard (`docs/todo/v16-scaleup-spec.md` §4)
+## 5. Pre-Registered Post-Run Gate Scorecard (`docs/archive/specs/v16-scaleup-spec.md` §4)
 
 1. **Gate 1 — Cross-Domain 64 KB `probe_abl` (`PASS`):** `v16-72k` beats `v15a-cm-72k` on every domain (`FineWeb 1.1416 vs 1.1990`, `LN-EPUB 1.1211 vs 1.1748`, `Code 0.7020 vs 0.7802`, `Math 1.0189 vs 1.1229`) with `past_uniform_floor == False` everywhere.
 2. **Gate 2 — Loop Utility & Pass Norms (`PARTIAL / SUBSTANTIVE PASS`):** `resample <= −0.80` passes everywhere (`−0.902` FW, `−1.331` EPUB, `−1.197` Code, `−1.666` Math), `gshare = 46.84% >= 35%`, `R=4` `z <= −10` passes (`−21.44` FW, `−42.16` EPUB), LN-EPUB `n4 − n1 = −0.818 <= −0.80`, and Math `n4 − n1 = −0.944 <= −0.80`; **borderline items:** FineWeb `n4 − n1 = −0.693` is `0.107` nats shy of `−0.80` (because Stage-0 `GA+E1` cut `n1` by `−0.381` nats relative to `v15a-cm` while `n4` still improved by `−0.040` nats), and `step_rms` spans `0.416..1.775` (slightly wider than `0.6..1.7`, cleanly bounded).

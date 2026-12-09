@@ -1111,14 +1111,16 @@ class HNetV5ByteLM(nn.Module):
         inner_pattern = cfg.inner_pattern or "A"
         mid_pattern = cfg.mixer_pattern or "A"
         self.supports_incremental = (
-            (
-                cfg.mixer_kind == "attn"
-                or (
-                    all(ch.upper() == "A" for ch in pattern)
-                    and (cfg.n_stages == 1 or all(ch.upper() == "A" for ch in mid_pattern))
-                )
-            )
+            cfg.mixer_kind in ("attn", "gdn", "gla")
+            and all(ch.upper() in ("A", "G") for ch in pattern)
+            and (cfg.n_stages == 1 or all(ch.upper() == "A" for ch in mid_pattern))
             and all(ch.upper() == "A" for ch in inner_pattern)
+            and getattr(cfg, "hc_count", 1) <= 1
+            and not getattr(cfg, "inner_act", False)
+            and not getattr(cfg, "inner_stop_scalar", False)
+            and getattr(cfg, "inner_pre_blocks", 0) == 0
+            and getattr(cfg, "inner_post_blocks", 0) == 0
+            and str(getattr(cfg, "engram_mode", "none")) in ("none", "stage0")
         )
         self._last_emb = None
         if cfg.inner_lookback > 0:

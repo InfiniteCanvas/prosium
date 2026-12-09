@@ -121,6 +121,7 @@ class ByteEngram(nn.Module):
         self.n_heads = len(self.orders) * self.heads_per_ngram
 
         primes = select_head_primes(vocab_size_target, self.n_heads)
+        self.primes_list = list(primes)
         offsets: list[int] = []
         acc = 0
         for p in primes:
@@ -178,7 +179,7 @@ class ByteEngram(nn.Module):
         ]
 
         cols: list[torch.Tensor] = []
-        primes_list = self.primes.tolist()
+        primes_list = self.primes_list
         for h_i, (order, seed, mult, p) in enumerate(
             zip(self.head_orders, self.head_seeds, self.head_mults, primes_list)
         ):
@@ -192,7 +193,12 @@ class ByteEngram(nn.Module):
             cols.append(acc % p)
         return torch.stack(cols, dim=-1)
 
-    def forward(self, x: torch.Tensor, local_hash_ids: torch.Tensor) -> torch.Tensor:
+    def forward(
+        self,
+        x: torch.Tensor,
+        local_hash_ids: torch.Tensor,
+        cache: dict | None = None,
+    ) -> torch.Tensor:
         """Return Engram residual update `gv + silu(conv1d(norm_conv(gv)))` matching `x.shape`."""
         B, L, _ = x.shape
         global_ids = local_hash_ids + self.offsets.view(1, 1, self.n_heads)
@@ -210,7 +216,17 @@ class ByteEngram(nn.Module):
 
         if self.conv1d is not None:
             c_in = self.norm_conv(gv).transpose(1, 2)
-            if self.conv_kernel > 1:
+            if cache is not None and self.conv_kernel > 1:
+                need = self.conv_kernel - 1
+                prev = cache.get("conv_state")
+                if prev is None:
+                    prev = torch.zeros(
+                        B, self.d_model, need, device=c_in.device, dtype=c_in.dtype
+                    )
+                c_win = torch.cat([prev, c_in], dim=2)
+                cache["conv_state"] = c_win[:, :, -need:].detach()
+                c_in = c_win
+            elif self.conv_kernel > 1:
                 c_in = F.pad(c_in, (self.conv_kernel - 1, 0))
             c_out = F.silu(self.conv1d(c_in)).transpose(1, 2)
             return gv + c_out

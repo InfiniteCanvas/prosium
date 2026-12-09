@@ -7,7 +7,7 @@
 
 ## Objective
 
-Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-stage dynamic byte codec + looped inner core (`48,661,632` params, [`62931ef`](../../benchmarks/v15a/README.md)):
+Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-stage dynamic byte codec + looped inner core (`48,661,632` params, [`62931ef`](../../../benchmarks/v15a/README.md)):
 
 1. **Stage 1 (`v15a-cm` Evaluation):** Evaluate whether mid-training + balanced cooldown with real Python code (`code_6000mb`) and natural-language math (`math_4000mb`, `0%` `synth_math`) improves semantic coherence, reasoning/structural fidelity, and cross-domain bpb without regressing FineWeb/LN-EPUB prose, the 4-pass loop, or emergent entity recall.
 2. **Stage 2 (Stage-0 Linear Mixer Ablations):** Test whether replacing Stage-0's local `window=16` attention (`2+2`) with **Gated DeltaNet** (`fla 0.6.0`) or **Mamba-2** (`mamba-ssm 2.3.2` Triton SSD) improves Stage-0 compression and downstream loss *without* re-opening a long-range Stage-0 bypass around the looped inner core.
@@ -31,8 +31,8 @@ Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-
 
 ## Stage 0 — Prep & Goal Registration (DONE)
 
-- **Multi-source exact mixing (`--source-weights`):** Implemented normalized Madow systematic per-sequence sampling in [`experiments/train/data_v5.py`](../../experiments/train/data_v5.py) (`MixedCorpus`) and CLI wiring + per-source `<name>_frac` logging in [`experiments/train/train_v5.py`](../../experiments/train/train_v5.py), preserving legacy `epub_frac`/batch behavior bit-exact when unset.
-- **Byte-safe decoding upgrades:** Added `--min-p` and byte-safe suffix DRY (`--dry-mult`, `--dry-min-len 14`, `--dry-window 384`) to [`experiments/train/sample_panel.py`](../../experiments/train/sample_panel.py).
+- **Multi-source exact mixing (`--source-weights`):** Implemented normalized Madow systematic per-sequence sampling in [`experiments/train/data_v5.py`](../../../experiments/train/data_v5.py) (`MixedCorpus`) and CLI wiring + per-source `<name>_frac` logging in [`experiments/train/train_v5.py`](../../../experiments/train/train_v5.py), preserving legacy `epub_frac`/batch behavior bit-exact when unset.
+- **Byte-safe decoding upgrades:** Added `--min-p` and byte-safe suffix DRY (`--dry-mult`, `--dry-min-len 14`, `--dry-window 384`) to [`experiments/train/sample_panel.py`](../../../experiments/train/sample_panel.py).
 - **`v15a-cm` detached launch (`runs/v15a-cm-run.sh`):** Branched from `runs/v15a-phase1/ckpt_0048000.pt` (`lr=3e-4`) using `--batch-size 32 --grad-accum 2` (`131,072` B/step) after measuring Stage-0 chunk-count outliers on `code` (`mean=763.2`, `p99=1497`, `max=1618` vs FineWeb `max=716`, `bs=64` hit `86.0 GB` peak / `94.5 GiB` RAM, whereas `bs=32×2` stabilized at `40.7 GB` peak / `48.9–52.1 GiB` RAM).
 - **Stage 0 Exit:** Commit `data_v5.py`, `train_v5.py`, `sample_panel.py`, `docs/todo/v16-reasoning-mixer-engram-goal.md`, and `docs/todo/README.md`, then `/compact` before Stage 1 evaluation.
 
@@ -68,7 +68,7 @@ Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-
 
 **Scientific Question:** In our 1-stage codec + looped inner architecture, does replacing Stage-0's sliding-window attention (`2+2`, `window=16`) with a **recurrent compressing linear mixer** (`GatedDeltaNet` or `Mamba-2`) improve chunking and prose bpb, *or* does infinite-horizon recurrence re-open a Stage-0 bypass that drains the looped inner core (`resample` / `nR − n1`)?
 
-*Historical note:* Prior Stage-0 GDN collapse (`keep0 → 0.001`) occurred only when the `'A'` attention layer used global `window=-1` ([`hnet_v5.py`](../../experiments/train/hnet_v5.py#L886-L891)); keeping Stage-0 attention local fixed it in `v5-stab-gdn`.
+*Historical note:* Prior Stage-0 GDN collapse (`keep0 → 0.001`) occurred only when the `'A'` attention layer used global `window=-1` ([`hnet_v5.py`](../../../experiments/train/hnet_v5.py#L886-L891)); keeping Stage-0 attention local fixed it in `v5-stab-gdn`.
 
 **Controlled `v13`-Scale Testbed (492 MB FineWeb, `~25–35 min/arm`):**
 - Shared flags: `--n-stages 1 --d-outer 256 --d-inner 384 --stage0-encoder-layers 2 --stage0-decoder-layers 2 --inner-layers 1 --inner-loops 6 --inner-gate-init 1.0 --inner-write-norm --chunk-rate-weight 0.5 --chunk-rate-stages 0 --ratio-loss-weight 0.03 --stage0-downsample 4.57 --fineweb-bytes 11500000000 --gutenberg-bytes 0 --steps 15000 --batch-size 16 --grad-accum 1 --block-size 2048 --lr 3e-4 --lr-mults 3.0,1.7,0.9 --warmup-frac 0.05 --decay-frac 0.2 --no-residual-fp32 --eval-every 1000 --ckpt-every 5000 --abl-bytes 65536 --seed 1337`.
@@ -80,8 +80,8 @@ Execute a gated, commit-per-stage experimental roadmap building on our `v15a` 1-
 3. **`S0-GDN-Hyb` (Local Hybrid):** `--stage0-pattern GA --stage0-window 16 --mixer-kind gdn` (`1×GDN + 1×Attn(w=16)` per encoder/decoder).
 
 ### Sub-step 2b — `mamba-ssm 2.3.2` Mamba-2 Arms
-1. Build `mamba-ssm 2.3.2` for CUDA 13 + `sm_121a` following [`tools/hnet_ref/build_mamba.sh`](../../tools/hnet_ref/build_mamba.sh) (plus verify `.venv` preservation vs `uv run` auto-prune so `mamba_ssm` stays usable in training scripts — e.g. document `--no-sync` or `.venv/bin/python` invocation).
-2. Wire `Mamba2Mixer` (`--mixer-kind mamba2`) into [`experiments/train/mixers.py`](../../experiments/train/mixers.py) and `train_v5.py`, **hard-asserting fast-path CUDA/Triton SSD availability** (`mamba_chunk_scan_combined` / `selective_state_update` non-None; never silently falling back to naive PyTorch `torch_forward`). Add unit tests (fwd/bwd, causality, zero-cache parity).
+1. Build `mamba-ssm 2.3.2` for CUDA 13 + `sm_121a` following [`tools/hnet_ref/build_mamba.sh`](../../../tools/hnet_ref/build_mamba.sh) (plus verify `.venv` preservation vs `uv run` auto-prune so `mamba_ssm` stays usable in training scripts — e.g. document `--no-sync` or `.venv/bin/python` invocation).
+2. Wire `Mamba2Mixer` (`--mixer-kind mamba2`) into [`experiments/train/mixers.py`](../../../experiments/train/mixers.py) and `train_v5.py`, **hard-asserting fast-path CUDA/Triton SSD availability** (`mamba_chunk_scan_combined` / `selective_state_update` non-None; never silently falling back to naive PyTorch `torch_forward`). Add unit tests (fwd/bwd, causality, zero-cache parity).
 3. Run **`S0-M2`** (`--stage0-pattern G --mixer-kind mamba2`) and **`S0-M2-Hyb`** (`--stage0-pattern GA --stage0-window 16 --mixer-kind mamba2`).
 4. Run full `probe_abl.py` (64 KB), `probe_pass_norms.py`, `probe_v13_diag.py`, and `sample_panel.py` (for attention arms or after adding cached/full-forward mixer decode support) across all Stage-2 arms.
 
@@ -128,7 +128,7 @@ Adapted from `Qwen/Qwen4-35B-A3B` (`layers.1.ple.*`) and DeepSeek's *Conditional
 - Combine the verified winners from Stages 1 (`code+math` WSD schedule), 2 (Stage-0 mixer), and 3 (`Engram` + optional `HC`), run a 500-step LR + RAM calibration check, and commit the `v16` full-run spec + `/compact` before launching a multi-day run.
 
 **Stage 3c Measured Outcome (DONE, 2026-12-07 — `benchmarks/v16-cal/README.md`, `docs/todo/v16-scaleup-spec.md`):**
-- Verified `66.11M` total (`49.33M` active + `16.78M` `524K×32` Engram) over `500` steps (`bs=32×2`, `45/20/20/15` FineWeb/LN-EPUB/Code/Math); caught & fixed `--compile-scope inner` missing `prebuild_flex_masks` + `cache_size_limit=24` (`94.60 → 35.94 GiB` max host RAM, `0` recompile warnings, `77.4 KB/s`); selected `--lr 3e-4` (`1.9011` FineWeb / `1.8959` LN-EPUB / `1.9773` Code 64 KB vs `1.9560 / 1.9656 / 2.0985` at `2e-4`); committed launch spec [`v16-scaleup-spec.md`](v16-scaleup-spec.md) (`~33.9 h` for `72k` steps / `9.44 GB`).
+- Verified `66.11M` total (`49.33M` active + `16.78M` `524K×32` Engram) over `500` steps (`bs=32×2`, `45/20/20/15` FineWeb/LN-EPUB/Code/Math); caught & fixed `--compile-scope inner` missing `prebuild_flex_masks` + `cache_size_limit=24` (`94.60 → 35.94 GiB` max host RAM, `0` recompile warnings, `77.4 KB/s`); selected `--lr 3e-4` (`1.9011` FineWeb / `1.8959` LN-EPUB / `1.9773` Code 64 KB vs `1.9560 / 1.9656 / 2.0985` at `2e-4`); committed launch spec [`v16-scaleup-spec.md`](../specs/v16-scaleup-spec.md) (`~33.9 h` for `72k` steps / `9.44 GB`).
 
 ---
 

@@ -1,14 +1,21 @@
 # What Works, and Why Combining Them Has Been Hard
 
-**Date:** 2026-12-02  
-**Scope:** Versions `v1`–`v12` and `flat-pointer` ([docs/findings.md](findings.md), [versions/README.md](../versions/README.md))  
+**Date:** 2026-12-09  
+**Scope:** Versions `v1`–`v16` and `flat-pointer` ([docs/findings.md](findings.md), [versions/README.md](../versions/README.md), [benchmarks/README.md](../benchmarks/README.md))  
 **Sign convention:** For all loss-ablation deltas (`abl`, `gate_zero`, `compute`, `resample`, `n_R − n_1`), **negative means the path/extra pass helps** (ablation raises loss over baseline); the uniform byte-entropy floor is `5.5452` nats (`log(256)`). Any ablation pushing loss past `5.5452` indicates a broken decoder, not removed computation.
 
 ---
 
 ## Executive Summary
 
-Dynamic chunking (H-Net) works on its own. Looped layers work on their own. For eleven versions (`v1`–`v11`), combining them failed because Stage 0's residual byte path or Stage 1's GDN stack absorbed the sequence computation, leaving the inner looped trunk bypassed or decorative. In `v12` ([versions/v12-1stage-loop/](../versions/v12-1stage-loop/README.md)), dropping Stage 1 (`--n-stages 1`) solved the load-bearingness problem on prose — clearing the T9 Item 3 gate by 2–5× at 21–22M params (`gate_zero = −1.158..−1.766`, `resample = −0.098..−0.265` nats). What remains unsolved is getting **multi-pass looping (`R > 1`)** to deliver substantial extra capacity over `R = 1` *behind* that dynamic codec on prose (`n6 − n1 = −0.00138 ± 0.00035` nats).
+Dynamic chunking (H-Net) works on its own. Looped layers work on their own. For eleven versions (`v1`–`v11`), combining them failed because Stage 0's residual byte path or Stage 1's GDN stack absorbed the sequence computation, leaving the inner looped trunk bypassed or decorative. In `v12` ([versions/v12-1stage-loop/](../versions/v12-1stage-loop/README.md)), dropping Stage 1 (`--n-stages 1`) solved load-bearingness on prose (`gate_zero = −1.158..−1.766`, `resample = −0.098..−0.265` nats).
+
+Between `v13` and `v16`, **we solved multi-pass prose looping behind that 1-stage dynamic codec and scaled it to `66.11M` params (`49.33M` active + `16.78M` Stage-0 `ByteEngram`)**:
+
+- **`v13` (`2.93M`, `L=1, R=6, --inner-write-norm`):** Delivered the first confound-free prose looping win (`1.5451` vs `1.5873` `A-wn` and `1.5153` `11.05M` `L=6`, closing `58.6%` of the depth gap with `3.77×` fewer params; `resample = −0.3476`, `gshare = 39.72%`, bounded `step_rms = 1.04..1.30`).
+- **`v14` (`2.93M–6.18M`, inner topology & SFT replay):** Adopted `R=4`, `--loop-kv-sharing --loop-local-window 8` (`~1.1×` decode KV cache), uniform whole-stack looping (`pre=0, post=0`, beating Prelude–Core–Coda by `−0.0461` bpb), and `--replay-frac 0.15` (cutting post-SFT FineWeb forgetting by `92%`, `3.0443 → 1.7154` bpb).
+- **`v15a` / `v15a-cm` (`48.66M`, `256/896, L=5, R=4`, `60k–72k` steps):** Zero-graph-break `FlexKV` compilation (`124.3 KB/s` roofline); 4-pass loop strengthened monotonically (`n4 − n1 = −0.881` FW / `−1.019` EPUB in `v15a-60k`; `−1.033` FW / `−1.243` EPUB in `v15a-cm-72k`); `code+math` mid-training cut Code (`1.6489 → 0.7802`) and Math (`1.6563 → 1.1229`) while improving FineWeb (`1.2083 → 1.1990`).
+- **`v16` (`66.11M` = `49.33M` active + `16.78M` Stage-0 `ByteEngram`, `72k` steps / `9.44 GB`):** Hybrid Stage-0 `GatedDeltaNet + Attn(w=16)` (`GA`) + `E1-Stage0` causal suffix Byte Engram + `hc_count=1` beat `v15a-cm-72k` on all 4 domains (`FineWeb 1.1416`, `LN-EPUB 1.1211`, `Code 0.7020`, `Math 1.0189`), cut Stage-0 entity splitting nearly in half (`1.000 → 0.418–0.439`), surged `recall @ 500 B` (`+2.825` FW / `+2.580` EPUB), and more than doubled invented-entity re-emission (`15/18` FW, `14/18` EPUB) while keeping the 4-pass loop load-bearing (`gshare = 46.84%`, `resample = −0.90..−1.67` nats, `R=4 z = −21.4 / −42.2`).
 
 | component / combination | status | best measured evidence | source |
 | --- | --- | --- | --- |
@@ -16,7 +23,9 @@ Dynamic chunking (H-Net) works on its own. Looped layers work on their own. For 
 | **Looped layers alone (`flat-pointer`)** | **Works (5 seeds)** | `acc(k=1)`: `0.167–0.199` (`R=1`) → `0.993–1.000` (`R ≥ 2`) in all 5 seeds; `start_at_end`: `acc(4, R=4) = 0.99` (`n=4,000`) | [versions/flat-pointer/](../versions/flat-pointer/README.md) |
 | **2-stage H-Net + loop (`v1`–`v9`)** | **Bypassed** | Deleting upper hierarchy costs `0.2%` accuracy (`v8`); `seed` R² on loop input = `0.025` linear / `0.001` MLP (vs `0.984` byte embed) | [findings.md](findings.md) §13, §19 |
 | **2-stage H-Net + loop, demoted Stage 0 (`v10-a`, `v11`)** | **Stage 1 absorbs work** | Path becomes load-bearing (`abl = −0.20..−0.25` nats), but Stage 1 absorbs ~86–92%; `R=3` gates stall at `1.2%` and tie `R=1` within noise | [versions/archive/v10-bypass-removed/](../versions/archive/v10-bypass-removed/README.md), [v11](../versions/archive/v11-extra-passes/README.md) |
-| **1-stage H-Net + loop (`v12`)** | **Inner path works; multi-pass prose gain small** | Clears T9.3 (`gate_zero −1.766`, `resample −0.098..−0.265` nats), **but** `R ∈ 1..6` hits a Pass-1 norm spike (`14.67` vs `1.26`), losing `0.067` bpb to `L=2, R=1` | [versions/v12-1stage-loop/](../versions/v12-1stage-loop/README.md) |
+| **1-stage H-Net + loop (`v12`)** | **Superseded by `v13`–`v16`** | Clears T9.3 (`gate_zero −1.766`, `resample −0.098..−0.265` nats), **but** `R ∈ 1..6` hits a Pass-1 norm spike (`14.67` vs `1.26`), losing `0.067` bpb to `L=2, R=1` | [versions/v12-1stage-loop/](../versions/v12-1stage-loop/README.md) |
+| **1-stage H-Net + fixed-`R` + `--inner-write-norm` (`v13`–`v15a-cm`)** | **Works** | `v13` `2.93M` `L=1,R=6`: `−0.0422` trainer / `−0.0381` 64 KB bpb vs `R=1`; `v15a-cm` `48.66M`: `n4−n1 = −1.033` FW / `−1.243` EPUB, `1.1990 / 1.1748 / 0.7802 / 1.1229` bpb | [v13](../versions/v13-write-norm-loop/README.md), [v14](../versions/v14-inner-topology/README.md), [v15a-cm](../benchmarks/v15a-cm/README.md) |
+| **`v16` (`S0-GDN-Hyb + E1-Stage0`, `66.11M` total)** | **Best overall** | Beats `v15a-cm-72k` on all 4 domains (`1.1416 / 1.1211 / 0.7020 / 1.0189` bpb), `gshare=46.84%`, `resample=−0.90..−1.67` nats, invented `re_emission` `15/18` FW / `14/18` EPUB | [benchmarks/v16/](../benchmarks/v16/README.md), [findings.md](findings.md) §29–§33 |
 
 ---
 
@@ -77,8 +86,8 @@ Trying to put a looped inner core inside an H-Net exposed six distinct obstructi
 | **1. Stage-0 bypass & operand starvation** | `v1`–`v9`, `v10-b` | Deleting upper hierarchy costs `0.2%` accuracy (`v8`); loop-input `seed` R² = `0.025` | **Yes** (`v10-a` / `v12`) |
 | **2. Stage-1 GDN absorption** | `v10-a`, `v11` | `abl = −0.20..−0.25`, but `gate_zero = −0.037`, `resample = −0.021`; `R=3` ties `R=1` | **Yes** (`v12` `--n-stages 1`) |
 | **3. Free-skip halting collapse** | `v5-act`, `v6-scalar-stop` | Halting head/counter collapses to `1.00` pass (`std = 0.00`) in ~200 steps | **Yes** (removed halting; draw `R` or fix `R`) |
-| **4. Cold-start `residual_proj` saddle & tied router** | `v12 Step 1` | Tied router splits delimiters (`ent_split=0.430`); Stage 0 locks `ans_ce=0.437` (`resample=+0.0001`) | Untied router fixed; synthetic cold-start **open** |
-| **5. `R ∈ 1..6` Pass-1 norm spike & non-depth-starved prose** | `v12 Step 2 (2B)` | Pass 1 spikes `|step|=14.67` vs `1.26`; `n6−n1 = −0.00138` nats; `L=2, R=1` = `L=12, R=1` | **Open** |
+| **4. Cold-start `residual_proj` saddle & tied router** | `v12 Step 1`, `v13 Step 3` | Tied router splits delimiters (`ent_split=0.430`); Stage 0 locks `ans_ce=0.437` (`resample=+0.0001`; `v13` warm-start `chunked_pointer` also stalled at `0.430` / acc `~0.19`) | Untied router fixed; synthetic lookup **open** (prose entity recall solved in `v15a`/`v16`) |
+| **5. `R ∈ 1..6` Pass-1 norm spike & non-depth-starved prose** | `v12 Step 2 (2B)` | Pass 1 spikes `|step|=14.67` vs `1.26`; `n6−n1 = −0.00138` nats; `L=2, R=1` = `L=12, R=1` | **Yes** (`v13` fixed-`R` + `--inner-write-norm`) |
 | **6. Post-update `RMSNorm` attractor** | `v12 Step 2 (2B-norm)` | `cos_prev = 0.99990` fixed point (`rel_move = 0.0139`); `resample = −0.0165`, passes hurt | **Avoided** (leave flag off) |
 
 ### Detailed breakdown
@@ -115,14 +124,55 @@ Trying to put a looped inner core inside an H-Net exposed six distinct obstructi
 
 ---
 
-## 4. Core Tensions & Next Moves
+## 4. What Made the Combination Work (`v13`–`v16`)
 
-Two structural lessons tie all twelve versions together:
+Separating the failure modes in §3 left a clear experimental path: drop `R=1` randomness, normalize only the loop update (`rms_norm(delta)`), pair Stage 0's local byte codec with a recurrent/attention hybrid plus static lexical Engram memory, and scale up on multi-domain WSD data. Every architectural change was gated on controlled single-variable ablations ([findings.md](findings.md) §24–§33).
 
-1. **Compression vs. symbolic fidelity:** Dynamic chunking abstracts away surface bytes (great for entities like `Vaelthorn` and throughput, bad for cold-start multi-hop token lookups where Stage 0 can shortcut via `residual_proj`).
-2. **Load-bearing path vs. depth demand:** `v1`–`v11` could not test looping at all because Stage 0 or Stage 1 did the work first. `v12` solved that (`--n-stages 1` puts the inner core directly behind a `window=16` local codec), exposing the cleaner remaining problem: **training `R > 1` on prose without `R=1` Pass-1 dominance, in a regime where deeper inner trunks (`L=12` or longer training) actually outperform `L=2`**.
+### Progression (`v12` → `v16-72k`)
 
-Open follow-ups are tracked in [docs/todo/README.md](todo/README.md):
-- Fixed `R > 1` (e.g. `R=4` or `R=6` without `R=1` in training) or `L=1` on prose at longer steps.
-- Testing un-compounded per-stage LR (`2.0, 1.5, 1.0`) and a longer/larger prose regime where `L=12` actually separates from `L=2`.
-- Fine-tuning a **prose-pretrained** `n_stages=1` checkpoint on `chunked_pointer.py` to bypass the cold-start `residual_proj` saddle.
+*(Evaluated on 64 KB held-out slices via `probe_abl.py` / `probe_v13_diag.py`; negative `resample` and `n_R − n_1` mean the inner loop / extra passes help; `recall500` in nats/B and invented `re_emission` out of `18` prompts on `fineweb_11500mb.eval.npy`.)*
+
+| Milestone | Params (`active + Engram`) | FineWeb bpb | LN-EPUB bpb | Code bpb | Math bpb | `resample` FW (nats) | `n_R − n_1` FW (nats) | `gshare` | Invented `re_emit` / `recall500` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| **`v12` `2A` (`L=2, R=1`, `5k`)** | `21.0M` | `1.6885` | — | — | — | `−0.2646` | — | `28.97%` | — |
+| **`v13` Arm D (`L=1, R=6, wnorm`, `15k`)** | `2.93M` | `1.5988` | — | — | — | `−0.3476` | `−0.5859` | `39.72%` | `0/18` / `+0.0058` |
+| **`v14-iso` (`L=3, R=2, wnorm, kv8`, `15k`)** | `6.18M` | `1.5342` | — | — | — | `−0.6427` | — | — | — |
+| **`v15a-60k` (`L=5, R=4`, prose WSD)** | `48.66M` | `1.2083` | `1.1524` | `1.6489` | `1.6563` | `−1.0182` | `−0.8806` | — | `8/18` / `+2.562` |
+| **`v15a-cm-72k` (`L=5, R=4`, `code+math` WSD)** | `48.66M` | `1.1990` | `1.1748` | `0.7802` | `1.1229` | — | `−1.0334` | `46.82%` | `7/18` / `+2.192` |
+| **`v16-72k` (`S0-GDN-Hyb + E1`, `code+math` WSD)** | `49.33M + 16.78M` | **`1.1416`** | **`1.1211`** | **`0.7020`** | **`1.0189`** | **`−0.9023`** | `−0.6925` (`−0.818` EPUB) | **`46.84%`** | **`15/18` / `+2.825`** |
+
+### Locked recipe — what passed gates
+
+1. **1-stage local codec + Stage-0 hybrid `GatedDeltaNet + Attn(w=16)` (`GA`, [findings.md](findings.md) §23, §29):**
+   - Keeping `--n-stages 1` with an untied Stage-0 router prevents Stage-1 GDN absorption, while interleaving `1× GatedDeltaNet + 1× Attn(w=16)` per encoder/decoder (`S0-GDN-Hyb`) cut 64 KB FineWeb bpb by **`−0.1414` bpb** at `5.51M` (`1.3970` vs `1.5384`) and lifted `resample` (`−0.2708`), `n6 − n1` (`−0.7194`), `gshare` (`36.39%`), and invented entity recall (`+1.473` at `500 B`, `15/18` re-emission).
+2. **Causal suffix `ByteEngram` at Stage-0 exit (`E1-Stage0`, [findings.md](findings.md) §30):**
+   - Hashing causal byte n-grams `(2,3,4,6)` (`2` heads each, `d_head=32`, `_no_weight_decay=True`, zero-init `conv1d(k=4)` after `stage0.enc[0]`) cut another **`−0.0321` bpb** at `14.0M` total (`1.3649` vs `1.3970`) at only `9.0%` throughput cost (`190.4 KB/s`), pushed `recall @ 500 B` to `+1.723`, dropped invented-name splitting (`0.967 → 0.758`), and hit `16/18` (`88.9%`) invented / `14/18` (`77.8%`) nonsense re-emission.
+3. **Fixed-`R` looped inner trunk with `--inner-write-norm` ([findings.md](findings.md) §24–§25):**
+   - Normalizing each loop write increment (`rms_norm(delta)`) keeps per-pass updates bounded (`step_rms = 1.04..1.30` in `v13`, `0.416..1.775` in `v16-72k`) without `v12 2B-norm`'s `cos_prev = 0.9999` fixed-point collapse.
+   - `v14` locked **`R=4`** (`−0.0169..−0.0216` bpb vs `R=6`), **`--loop-kv-sharing --loop-local-window 8`** (`~1.1×` decode KV cache vs `R×`), and **uniform whole-stack looping (`pre=0, post=0`)** (`v14-iso` beat iso-param `v14-pcc` by `−0.0461` bpb).
+4. **WSD `code+math` mid-training + linear cooldown, and SFT pretraining replay ([findings.md](findings.md) §25, §27–§28, §33):**
+   - `45/20/20/15` FineWeb/LN-EPUB/Code/Math pretraining/mid-training followed by `45/35/10/10` linear cooldown improves all four domains without FineWeb regression and keeps the 4-pass loop strengthening through step `72k`.
+   - Mixing `15%` raw FineWeb sequences into RPG SFT (`--replay-frac 0.15`) cut post-SFT FineWeb 64 KB forgetting by **`92%`** (`3.0443 → 1.7154` bpb) while improving `bark_bpb` (`1.1151 → 1.0361`) and preserving strict grounding (`44.8%`).
+5. **GB10 compiler & memory stability stack ([findings.md](findings.md) §26, §32–§33):**
+   - `smooth_triton` `torch.library.triton_op` + trash-slot `chunk_fast` (`0` graph breaks under `fullgraph=True`), `--no-residual-fp32`, `--flex-kv-sharing --chunk-bucket 128`, `--compile-scope inner` with `prebuild_flex_masks` and `torch._dynamo.config.cache_size_limit = 64` (`0` `recompile_limit` warnings in `v16` Phase 2), and `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+
+### Controlled rejects — do not re-propose
+
+| rejected idea | version | measured failure | source |
+| --- | --- | --- | --- |
+| **Unnormalized fixed-`R` (`C`) & `--inner-input-mix` (`E`)** | `v13` | Pass 5–6 update explosion (`step_rms = 4.98 / 5.33`, negative late gates `−0.53..−0.73`), closing only `20.6%` / `7.3%` of depth gap | [findings.md](findings.md) §24 |
+| **`--inner-proj` (`v14-proj`)** | `v14` | Missed `0.005` FineWeb gate (`−0.0047` bpb) and dropped RPG strict grounding (`−2.8 pp` sampled) | [findings.md](findings.md) §25 |
+| **Prelude–Core–Coda (`v14-pcc`)** | `v14` | Lost across every metric to iso-parameter `v14-iso` (`+0.0461` FineWeb bpb, `38.9%` vs `62.8%` accent, `−2.6 pp` strict) | [findings.md](findings.md) §25 |
+| **`v15a-wide` (`256/1024, L=4`), `torchao` FP8, MXFP8** | `v15` | `v15a-wide` ran `−11.9%` slower at `bs=64` and trailed `v15a` on 64 KB bpb/loop; Float8 ran `−20.3%` slower; MXFP8 unsupported on `sm_121a` | [findings.md](findings.md) §26 |
+| **Pure recurrent Stage 0 (`S0-GDN`, `S0-M2`) & `S0-M2-Hyb`** | `v16` Stage 2 | Pure recurrent Stage 0 weakened `resample` below gate (`−0.107 / −0.154` nats); `S0-M2-Hyb` gained `−0.0115` bpb and lost recall (`0/18`) | [findings.md](findings.md) §29 |
+| **Chunk-boundary Engram (`E2-Inner`)** | `v16` Stage 3a | Only `−0.0050` bpb (`1.3921`) and regressed recall (`+0.808` vs `+1.723`, `9/18` vs `16/18`) because intra-chunk byte context was missing | [findings.md](findings.md) §30 |
+| **4-branch mHC Hyper-Connections (`HC4-mHC`)** | `v16` Stage 3b | Regressed FineWeb by **`+0.0254` bpb** (`1.3903` vs `1.3649`), halved `n6−n1` (`−0.243` vs `−0.506`), cut `recall500` (`+0.614` vs `+1.723`) | [findings.md](findings.md) §31 |
+
+---
+
+## 5. Core Tensions & Current Open Problems
+
+1. **Base-LM persona/alignment adherence & multi-turn bargaining:** Pretrained `v16-72k` produces grammatical dialogue and copies structured labels (`Environment:/NPC:/Bark:`, `Merchant:/Buyer:`), but cannot enforce traits, alignments, or multi-turn haggling rules zero-/2-shot (`runs/v16-npc-samples/`). Replay-controlled RPG SFT (`experiments/train/sft_rpg.py --replay-frac 0.15 --no-flex`) and structured JSON prompting are the active test.
+2. **Short-span lexical echo under `bal_minp` sampling:** Stage-0 `GA + E1` priming echoed short prompt motifs inside DRY's `14`-byte window (`rep-3 = 0.917` on the 12-prompt prose panel at `dry_min_len=14`). Tightening to `dry_min_len=10` (`temp=0.72, min_p=0.06, dry_mult=0.8`) cut sampled `rep-3` to **`0.125`** (`distinct-2 = 0.911`) on the 8-prompt exploratory NPC panel.
+3. **Longer-range (`1000 B`) recall trade-off:** `v16-72k` improved LN-EPUB `recall1000` (`+2.200 → +2.236`) while FineWeb `recall1000` eased (`+2.209 → +1.912`), likely reflecting Stage-0 GDN decay combined with `--loop-local-window 8` on passes 2–4.
+4. **Compression vs. symbolic fidelity & next scale-up:** Stage-0 resolution (~`4.57` B/chunk) with `GA + E1` now captures whole common/novel words nearly half the time (`0.418–0.524` split rate) while cold-start synthetic pointer lookup (`chunked_pointer.py`) remains open. Next capacity moves beyond `66.11M` (toward the `80–150M` active target) are tracked in [docs/todo/README.md](todo/README.md).

@@ -1,8 +1,8 @@
 # `v16` Scale-Up Pretraining Specification (`49.33M` Active + `16.78M` Engram)
 
-> **Status: COMPLETED (2026-12-09)** — Full `0 → 60k → 72k` (`9.44 GB`, `37.08 h`) training finished with `0` NaNs and `0` alarms; see **[`benchmarks/v16/README.md`](../../benchmarks/v16/README.md)**, **[`benchmarks/samples/v16/ab_samples_bal_minp.html`](../../benchmarks/samples/v16/ab_samples_bal_minp.html)**, and [`docs/findings.md`](../findings.md) §33.
+> **Status: COMPLETED (2026-12-09)** — Full `0 → 60k → 72k` (`9.44 GB`, `37.08 h`) training finished with `0` NaNs and `0` alarms; see **[`benchmarks/v16/README.md`](../../../benchmarks/v16/README.md)**, **[`benchmarks/samples/v16/ab_samples_bal_minp.html`](../../../benchmarks/samples/v16/ab_samples_bal_minp.html)**, and [`docs/findings.md`](../../findings.md) §33.
 
-Calibrated **2026-12-07** on ASUS Ascent GX10 (`NVIDIA GB10`, `sm_121a`, `121.6 GiB` unified RAM) from Stages 1–3c ([`v16-cal` benchmarks](../../benchmarks/v16-cal/README.md)). Ready for multi-day WSD pretraining (`0 → 60k → 72k`, `9.44 GB` total).
+Calibrated **2026-12-07** on ASUS Ascent GX10 (`NVIDIA GB10`, `sm_121a`, `121.6 GiB` unified RAM) from Stages 1–3c ([`v16-cal` benchmarks](../../../benchmarks/v16-cal/README.md)). Ready for multi-day WSD pretraining (`0 → 60k → 72k`, `9.44 GB` total).
 
 ---
 
@@ -91,7 +91,7 @@ uv run --no-sync python experiments/train/train_v5.py \
 
 ## 4. Pre-Registered Post-Run Evaluation Gates (vs. `v15a-cm-72k`)
 
-Compare `runs/v16-cool/ckpt_0072000.pt` against `v15a-cm-72k` ([`benchmarks/v15a-cm/README.md`](../../benchmarks/v15a-cm/README.md)):
+Compare `runs/v16-cool/ckpt_0072000.pt` against `v15a-cm-72k` ([`benchmarks/v15a-cm/README.md`](../../../benchmarks/v15a-cm/README.md)):
 
 1. **64 KB Cross-Domain `probe_abl.py`:** Beat `v15a-cm-72k` (`FineWeb 1.1990`, `LN-EPUB 1.1748`, `Code 0.7802`, `Math 1.1229`) with `past_uniform_floor == False` everywhere.
 2. **Loop Utility & Bounded Pass Norms:** `n4 − n1 <= −0.80` nats (`R=4` still significant `z <= −10`), `resample <= −0.80` nats, `gshare >= 35%`, bounded `probe_pass_norms` (`step_rms ~ 0.6..1.7`).
