@@ -978,7 +978,7 @@ def main():
             model.prebuild_flex_masks(args.block_size)
             if args.flex_kv_sharing:
                 torch._dynamo.config.cache_size_limit = max(
-                    torch._dynamo.config.cache_size_limit, 24
+                    torch._dynamo.config.cache_size_limit, 64
                 )
             model.inner.compile(dynamic=True, mode=args.compile_mode)
             print(

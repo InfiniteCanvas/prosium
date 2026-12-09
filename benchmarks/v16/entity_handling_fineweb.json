@@ -1,0 +1,353 @@
+{
+  "eval_npy": "data/processed/v5cache/fineweb_11500mb.eval.npy",
+  "mention_template": "The stranger called himself %s. %s had come from the north, and %s was afraid. Nobody had heard of %s before, yet %s spoke as though we knew him. ",
+  "reemission_template": "%s said that %s would arrive before dawn, and %s waited all night for %s to come.",
+  "arms": {
+    "v15a-cm-72k": {
+      "ckpt": "runs/v15a-cm-cool/ckpt_0072000.pt",
+      "step": 72000,
+      "n_params": 48661632,
+      "name_split": {
+        "n": 91,
+        "word_stage0": 1.0,
+        "name_stage0": 1.0,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Communist",
+          "orig_marked": "s| a| wa|y to| he|lp st|abilize the Co|mmunist he|ld are|as of m|a|inl|and Ch|in|a.",
+          "vaelthorn_marked": "s| a| wa|y to| he|lp st|abilize the V|a|e|lthorn he|ld are|as of m|a|inl|and Ch|in|a."
+        },
+        {
+          "orig_word": "Holocaust",
+          "orig_marked": "f a|ll h|uma|nity.\\x0a|The Sh|o|a|h,| or| H|o|loc|aust,| was| the e|pit|ome of this| ev|il",
+          "vaelthorn_marked": "f a|ll h|uma|nity.\\x0a|The Sh|o|a|h,| or| V|a|e|lthorn,| was| the e|pit|ome of this| ev|il"
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 0.7826249747181248,
+          "control": 3.023723610809871,
+          "margin": 2.2410986360917464,
+          "margin_over_control": 0.7411717883472467,
+          "n": 4
+        },
+        "500": {
+          "seen": 0.8270939093163179,
+          "control": 3.018580180282394,
+          "margin": 2.191486270966076,
+          "margin_over_control": 0.725999026059019,
+          "n": 4
+        },
+        "1000": {
+          "seen": 0.9232515708170553,
+          "control": 3.1326107950437634,
+          "margin": 2.209359224226708,
+          "margin_over_control": 0.7052772810852306,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6525,
+            0.0437,
+            0.0207,
+            0.0279,
+            0.0074
+          ],
+          "first": 0.6525,
+          "fifth": 0.0074,
+          "fall_x": 87.68
+        },
+        "invented": {
+          "curve": [
+            2.6521,
+            0.5793,
+            0.533,
+            0.4905,
+            0.5797
+          ],
+          "first": 2.6521,
+          "fifth": 0.5797,
+          "fall_x": 4.57
+        },
+        "nonsense": {
+          "curve": [
+            4.9858,
+            0.426,
+            0.3709,
+            0.3845,
+            0.3629
+          ],
+          "first": 4.9858,
+          "fifth": 0.3629,
+          "fall_x": 13.74
+        },
+        "vaelthorn_only": {
+          "curve": [
+            3.0046,
+            1.4914,
+            1.4498,
+            1.3316,
+            1.631
+          ],
+          "first": 3.0046,
+          "fifth": 1.631
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 11,
+          "n": 18,
+          "rate": 0.6111,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 3,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 4,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 4,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 7,
+          "n": 18,
+          "rate": 0.3889,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 0,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 5,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 2,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 7,
+          "n": 18,
+          "rate": 0.3889,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 1,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 2,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 4,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": false,
+          "continuation": " He put his filthy gloves under his bed. Soon the storm of the family house was burned into his memory. After the sacrifice was made, Vaelndroon's aid was destr"
+        },
+        {
+          "seed": 1,
+          "hit": false,
+          "continuation": "\n\nAs Vaelnth left the store and headed to the entrance hall, he felt a strong sense of loss within him. A gun that was too heavy to be used with was still holdi"
+        },
+        {
+          "seed": 2,
+          "hit": false,
+          "continuation": " He was already back in his carriage. He assumed Vaelln would recognize him and ask him to draw him over a dark, old-tale sea, and then went to hear him. There "
+        }
+      ]
+    },
+    "v16-72k": {
+      "ckpt": "runs/v16-cool/ckpt_0072000.pt",
+      "step": 72000,
+      "n_params": 66113744,
+      "name_split": {
+        "n": 91,
+        "word_stage0": 0.5714285714285714,
+        "name_stage0": 0.4175824175824176,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Communist",
+          "orig_marked": "s| a| way| to| help| st|abilize| the| |Communist| he|ld| areas| of| mainland| |China|.",
+          "vaelthorn_marked": "s| a| way| to| help| st|abilize| the| |Vaelthorn| he|ld| areas| of| mainland| |China|."
+        },
+        {
+          "orig_word": "Holocaust",
+          "orig_marked": "f| all| h|umanity|.\\x0aThe| |Sh|oah,| or| |H|olocaust,| was| the| e|pitome| of| this| evil",
+          "vaelthorn_marked": "f| all| h|umanity|.\\x0aThe| |Sh|oah,| or| |Vaelthorn,| was| the| e|pitome| of| this| evil"
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 0.18622801694367636,
+          "control": 3.258156480799828,
+          "margin": 3.0719284638561515,
+          "margin_over_control": 0.9428425190622028,
+          "n": 4
+        },
+        "500": {
+          "seen": 0.4246489171831248,
+          "control": 3.2492142487760813,
+          "margin": 2.8245653315929564,
+          "margin_over_control": 0.8693071971652586,
+          "n": 4
+        },
+        "1000": {
+          "seen": 1.368132864258119,
+          "control": 3.279860432969318,
+          "margin": 1.911727568711199,
+          "margin_over_control": 0.5828685725448619,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6335,
+            0.0501,
+            0.1729,
+            0.0134,
+            0.0136
+          ],
+          "first": 0.6335,
+          "fifth": 0.0136,
+          "fall_x": 46.73
+        },
+        "invented": {
+          "curve": [
+            2.6879,
+            0.0536,
+            0.2027,
+            0.0301,
+            0.0298
+          ],
+          "first": 2.6879,
+          "fifth": 0.0298,
+          "fall_x": 90.33
+        },
+        "nonsense": {
+          "curve": [
+            5.3078,
+            0.1236,
+            0.1806,
+            0.0478,
+            0.0734
+          ],
+          "first": 5.3078,
+          "fifth": 0.0734,
+          "fall_x": 72.31
+        },
+        "vaelthorn_only": {
+          "curve": [
+            3.0534,
+            0.0194,
+            0.1104,
+            0.0206,
+            0.0101
+          ],
+          "first": 3.0534,
+          "fifth": 0.0101
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 15,
+          "n": 18,
+          "rate": 0.8333,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 4,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 6,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 5,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 15,
+          "n": 18,
+          "rate": 0.8333,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 4,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 6,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 5,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 11,
+          "n": 18,
+          "rate": 0.6111,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 4,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 4,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 3,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": true,
+          "continuation": " Vaelthorn had heard the words \"from the Southern Sea\".\nVaelthorn arrived before noon. She heard how Vaelthorn had arrived on dawn. Vaelthorn heard that Vaeltho"
+        },
+        {
+          "seed": 1,
+          "hit": true,
+          "continuation": "\nVaelthorn was so afraid to arrive and it was even more afraid to give away that she had set out a man for her father and sister, and when Vaelthorn said that s"
+        },
+        {
+          "seed": 2,
+          "hit": false,
+          "continuation": " He was an excellent practitioner, but so is his style. He took a wine bottle with the booty paste and a chilling little bit of silver, which was a subtle mark."
+        }
+      ]
+    }
+  }
+}

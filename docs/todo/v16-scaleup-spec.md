@@ -1,5 +1,7 @@
 # `v16` Scale-Up Pretraining Specification (`49.33M` Active + `16.78M` Engram)
 
+> **Status: COMPLETED (2026-12-09)** — Full `0 → 60k → 72k` (`9.44 GB`, `37.08 h`) training finished with `0` NaNs and `0` alarms; see **[`benchmarks/v16/README.md`](../../benchmarks/v16/README.md)**, **[`benchmarks/samples/v16/ab_samples_bal_minp.html`](../../benchmarks/samples/v16/ab_samples_bal_minp.html)**, and [`docs/findings.md`](../findings.md) §33.
+
 Calibrated **2026-12-07** on ASUS Ascent GX10 (`NVIDIA GB10`, `sm_121a`, `121.6 GiB` unified RAM) from Stages 1–3c ([`v16-cal` benchmarks](../../benchmarks/v16-cal/README.md)). Ready for multi-day WSD pretraining (`0 → 60k → 72k`, `9.44 GB` total).
 
 ---
