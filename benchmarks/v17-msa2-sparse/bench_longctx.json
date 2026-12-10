@@ -1,0 +1,277 @@
+{
+  "eval_npy": "data/processed/v5cache/fineweb_11500mb.eval.npy",
+  "n_windows_8k": 32,
+  "positional_bpb": {
+    "stage2_2k": {
+      "0_2048": 1.28137,
+      "0_2048_sem": 0.02879
+    },
+    "3a_8k_dense": {
+      "0_2048": 1.27319,
+      "0_2048_sem": 0.02847,
+      "2048_4096": 1.2734,
+      "2048_4096_sem": 0.03411,
+      "4096_8192": 1.29451,
+      "4096_8192_sem": 0.0262,
+      "0_8192": 1.2839,
+      "0_8192_sem": 0.02572
+    },
+    "3b_8k_msa2": {
+      "0_2048": 1.27303,
+      "0_2048_sem": 0.02841,
+      "2048_4096": 1.27445,
+      "2048_4096_sem": 0.03415,
+      "4096_8192": 1.29696,
+      "4096_8192_sem": 0.02624,
+      "0_8192": 1.28535,
+      "0_8192_sem": 0.02574
+    }
+  },
+  "long_range_recall": {
+    "stage2_2k": {
+      "200": {
+        "seen": 1.0715,
+        "control": 3.0665,
+        "margin": 1.995,
+        "margin_over_control": 0.6506,
+        "n": 4.0
+      },
+      "500": {
+        "seen": 1.5695,
+        "control": 3.0392,
+        "margin": 1.4697,
+        "margin_over_control": 0.4836,
+        "n": 4.0
+      },
+      "1000": {
+        "seen": 2.1811,
+        "control": 3.0542,
+        "margin": 0.8731,
+        "margin_over_control": 0.2859,
+        "n": 4.0
+      }
+    },
+    "3a_8k_dense": {
+      "200": {
+        "seen": 0.8341,
+        "control": 3.1003,
+        "margin": 2.2661,
+        "margin_over_control": 0.7309,
+        "n": 4.0
+      },
+      "500": {
+        "seen": 1.4731,
+        "control": 3.0813,
+        "margin": 1.6082,
+        "margin_over_control": 0.5219,
+        "n": 4.0
+      },
+      "1000": {
+        "seen": 2.1237,
+        "control": 3.1064,
+        "margin": 0.9828,
+        "margin_over_control": 0.3164,
+        "n": 4.0
+      },
+      "2000": {
+        "seen": 2.6879,
+        "control": 3.1393,
+        "margin": 0.4514,
+        "margin_over_control": 0.1438,
+        "n": 4.0
+      },
+      "4000": {
+        "seen": 3.1118,
+        "control": 3.1287,
+        "margin": 0.0169,
+        "margin_over_control": 0.0054,
+        "n": 4.0
+      },
+      "6000": {
+        "seen": 3.0767,
+        "control": 3.09,
+        "margin": 0.0133,
+        "margin_over_control": 0.0043,
+        "n": 4.0
+      }
+    },
+    "3b_8k_msa2": {
+      "200": {
+        "seen": 0.845,
+        "control": 3.1035,
+        "margin": 2.2585,
+        "margin_over_control": 0.7277,
+        "n": 4.0
+      },
+      "500": {
+        "seen": 1.4683,
+        "control": 3.0675,
+        "margin": 1.5992,
+        "margin_over_control": 0.5213,
+        "n": 4.0
+      },
+      "1000": {
+        "seen": 2.1514,
+        "control": 3.1093,
+        "margin": 0.9579,
+        "margin_over_control": 0.3081,
+        "n": 4.0
+      },
+      "2000": {
+        "seen": 2.6907,
+        "control": 3.1288,
+        "margin": 0.4381,
+        "margin_over_control": 0.14,
+        "n": 4.0
+      },
+      "4000": {
+        "seen": 3.0921,
+        "control": 3.1366,
+        "margin": 0.0444,
+        "margin_over_control": 0.0142,
+        "n": 4.0
+      },
+      "6000": {
+        "seen": 3.0347,
+        "control": 3.0621,
+        "margin": 0.0274,
+        "margin_over_control": 0.009,
+        "n": 4.0
+      }
+    }
+  },
+  "crossover_sweep": [
+    {
+      "M_chunks": 512,
+      "approx_raw_kb": 2.3,
+      "dense_mha": {
+        "fwd_ms": 0.17,
+        "fwd_mb": 42.2,
+        "fwdbwd_ms": 2.4,
+        "fwdbwd_mb": 46.0
+      },
+      "dense_skvmqa": {
+        "fwd_ms": 0.18,
+        "fwd_mb": 42.7,
+        "fwdbwd_ms": 2.58,
+        "fwdbwd_mb": 43.4
+      },
+      "msa2_sparse": {
+        "fwd_ms": 11.13,
+        "fwd_mb": 705.5,
+        "fwdbwd_ms": 27.16,
+        "fwdbwd_mb": 891.9
+      }
+    },
+    {
+      "M_chunks": 1024,
+      "approx_raw_kb": 4.6,
+      "dense_mha": {
+        "fwd_ms": 0.2,
+        "fwd_mb": 49.0,
+        "fwdbwd_ms": 1.72,
+        "fwdbwd_mb": 52.8
+      },
+      "dense_skvmqa": {
+        "fwd_ms": 0.28,
+        "fwd_mb": 46.2,
+        "fwdbwd_ms": 1.8,
+        "fwdbwd_mb": 49.4
+      },
+      "msa2_sparse": {
+        "fwd_ms": 22.53,
+        "fwd_mb": 717.5,
+        "fwdbwd_ms": 50.91,
+        "fwdbwd_mb": 1329.4
+      }
+    },
+    {
+      "M_chunks": 2048,
+      "approx_raw_kb": 9.1,
+      "dense_mha": {
+        "fwd_ms": 0.36,
+        "fwd_mb": 56.5,
+        "fwdbwd_ms": 1.74,
+        "fwdbwd_mb": 66.2
+      },
+      "dense_skvmqa": {
+        "fwd_ms": 0.58,
+        "fwd_mb": 53.2,
+        "fwdbwd_ms": 2.64,
+        "fwdbwd_mb": 61.5
+      },
+      "msa2_sparse": {
+        "fwd_ms": 46.39,
+        "fwd_mb": 733.1,
+        "fwdbwd_ms": 98.62,
+        "fwdbwd_mb": 2207.2
+      }
+    },
+    {
+      "M_chunks": 4096,
+      "approx_raw_kb": 18.3,
+      "dense_mha": {
+        "fwd_ms": 0.82,
+        "fwd_mb": 71.5,
+        "fwdbwd_ms": 2.54,
+        "fwdbwd_mb": 93.1
+      },
+      "dense_skvmqa": {
+        "fwd_ms": 1.43,
+        "fwd_mb": 67.1,
+        "fwdbwd_ms": 6.62,
+        "fwdbwd_mb": 93.9
+      },
+      "msa2_sparse": {
+        "fwd_ms": 91.44,
+        "fwd_mb": 766.1,
+        "fwdbwd_ms": 199.55,
+        "fwdbwd_mb": 3980.6
+      }
+    },
+    {
+      "M_chunks": 8192,
+      "approx_raw_kb": 36.6,
+      "dense_mha": {
+        "fwd_ms": 2.0,
+        "fwd_mb": 101.4,
+        "fwdbwd_ms": 6.54,
+        "fwdbwd_mb": 163.3
+      },
+      "dense_skvmqa": {
+        "fwd_ms": 4.44,
+        "fwd_mb": 121.2,
+        "fwdbwd_ms": 21.08,
+        "fwdbwd_mb": 171.0
+      },
+      "msa2_sparse": {
+        "fwd_ms": 189.79,
+        "fwd_mb": 839.9,
+        "fwdbwd_ms": 411.87,
+        "fwdbwd_mb": 7598.2
+      }
+    },
+    {
+      "M_chunks": 16384,
+      "approx_raw_kb": 73.1,
+      "dense_mha": {
+        "fwd_ms": 5.67,
+        "fwd_mb": 165.6,
+        "fwdbwd_ms": 18.64,
+        "fwdbwd_mb": 321.2
+      },
+      "dense_skvmqa": {
+        "fwd_ms": 14.98,
+        "fwd_mb": 236.8,
+        "fwdbwd_ms": 77.08,
+        "fwdbwd_mb": 325.3
+      },
+      "msa2_sparse": {
+        "fwd_ms": 406.62,
+        "fwd_mb": 2238.5,
+        "fwdbwd_ms": 894.04,
+        "fwdbwd_mb": 15116.5
+      }
+    }
+  ]
+}

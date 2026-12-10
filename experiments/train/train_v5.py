@@ -36,6 +36,7 @@ from data_v5 import MixedCorpus                     # noqa: E402
 from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
 from moe import collect_moe_aux_loss, update_moe_biases  # noqa: E402
+from sparse_msa2 import collect_msa2_aux_loss  # noqa: E402
 from probes_v5 import name_split, recall_probe       # noqa: E402
 from incremental_v5 import generate_bytes, exactness_test  # noqa: E402
 from sample_panel import sample_full_forward         # noqa: E402
@@ -205,6 +206,15 @@ def build_config(args) -> HNetV5Config:
                       moe_router_mode=args.moe_router_mode,
                       moe_bias_lr=args.moe_bias_lr,
                       moe_z_loss_weight=args.moe_z_loss_weight,
+                      msa2_sparse=args.msa2_sparse,
+                      msa2_block_len=args.msa2_block_len,
+                      msa2_pool_factor=args.msa2_pool_factor,
+                      msa2_idx_heads=args.msa2_idx_heads,
+                      msa2_idx_dim=args.msa2_idx_dim,
+                      msa2_local_blocks=args.msa2_local_blocks,
+                      msa2_top_k_blocks=args.msa2_top_k_blocks,
+                      msa2_lookahead=args.msa2_lookahead,
+                      msa2_idx_loss_weight=args.msa2_idx_loss_weight,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -300,6 +310,7 @@ def inner_grad_share(model, x):
         return float("nan"), float("nan"), float("nan")
     finally:
         collect_moe_aux_loss(model)
+        collect_msa2_aux_loss(model)
         model.zero_grad(set_to_none=True)
         if not was_training:
             model.eval()
@@ -756,6 +767,16 @@ def main():
     ap.add_argument("--moe-router-mode", default="shared", choices=["shared", "per_pass"])
     ap.add_argument("--moe-bias-lr", type=float, default=1e-3)
     ap.add_argument("--moe-z-loss-weight", type=float, default=1e-4)
+    # ---- v17 Stage 3 (MSA2 Exp-Free Block-Sparse Indexer + Lookahead) ----
+    ap.add_argument("--msa2-sparse", action="store_true")
+    ap.add_argument("--msa2-block-len", type=int, default=16)
+    ap.add_argument("--msa2-pool-factor", type=int, default=4)
+    ap.add_argument("--msa2-idx-heads", type=int, default=4)
+    ap.add_argument("--msa2-idx-dim", type=int, default=32)
+    ap.add_argument("--msa2-local-blocks", type=int, default=2)
+    ap.add_argument("--msa2-top-k-blocks", type=int, default=16)
+    ap.add_argument("--msa2-lookahead", type=int, default=1)
+    ap.add_argument("--msa2-idx-loss-weight", type=float, default=0.05)
     ap.add_argument("--random-passes", default="",
                     help="v11: draw the pass count uniformly from LO,HI per step, so the pass "
                          "curve is in-distribution (e.g. '1,3'). Empty = always use every gate.")
@@ -788,6 +809,8 @@ def main():
     ap.add_argument("--milestone-every", type=int, default=50000)
     ap.add_argument("--seed", type=int, default=1337)
     ap.add_argument("--resume", default=None)
+    ap.add_argument("--init-from", default=None,
+                    help="warm-start weights (strict=False) at step 0 with fresh optimizer/schedule")
     ap.add_argument("--fineweb-bytes", type=int, default=11_500_000_000)
     ap.add_argument("--gutenberg-bytes", type=int, default=11_500_000_000)
     ap.add_argument("--synth-bytes", type=float, default=0,
@@ -950,6 +973,14 @@ def main():
     opt = torch.optim.AdamW(groups, betas=(0.9, 0.95), fused=(device == "cuda"))
 
     start = 0
+    if args.init_from and not args.resume:
+        ck = torch.load(args.init_from, map_location=device, weights_only=False)
+        incompat = model.load_state_dict(ck["model"], strict=False)
+        print(
+            f"warm-started from {args.init_from} (strict=False): "
+            f"missing={len(incompat.missing_keys)} unexpected={len(incompat.unexpected_keys)}",
+            flush=True,
+        )
     if args.resume:
         ck = torch.load(args.resume, map_location=device, weights_only=False)
         model.load_state_dict(ck["model"])
@@ -1111,6 +1142,9 @@ def main():
             _moe_aux = collect_moe_aux_loss(model)
             if _moe_aux is not None:
                 total = total + _moe_aux
+            _msa2_aux = collect_msa2_aux_loss(model)
+            if _msa2_aux is not None:
+                total = total + _msa2_aux
             if args.inner_stop_correctness:
                 # target: was this window answered correctly at full depth? Free in training,
                 # unavailable at deployment - the head learns to predict it from the state.

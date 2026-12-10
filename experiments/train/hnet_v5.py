@@ -48,6 +48,7 @@ import torch.nn.functional as F
 from attention import WindowedAttention
 from moe import FineGrainedMoEFFN
 from norms import make_rmsnorm
+from sparse_msa2 import MSA2BlockSparseAttention
 from smooth_triton import smooth_chunks_fast, smooth_chunks_ref
 try:
     from attention_flex import FlexWindowedAttention, get_kv_block_mask
@@ -333,6 +334,16 @@ class HNetV5Config:
     moe_router_mode: str = "shared"
     moe_bias_lr: float = 1e-3
     moe_z_loss_weight: float = 1e-4
+    # ---- v17 Stage 3 (MSA2 Exp-Free Block-Sparse Indexer + Lookahead) ----
+    msa2_sparse: bool = False
+    msa2_block_len: int = 16
+    msa2_pool_factor: int = 4
+    msa2_idx_heads: int = 4
+    msa2_idx_dim: int = 32
+    msa2_local_blocks: int = 2
+    msa2_top_k_blocks: int = 16
+    msa2_lookahead: int = 1
+    msa2_idx_loss_weight: float = 0.05
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -452,7 +463,11 @@ class RMSBlock(nn.Module):
                  moe_experts: int = 0, moe_top_k: int = 2, moe_shared_experts: int = 1,
                  moe_expert_hidden: int = 384, moe_n_passes: int = 1,
                  moe_router_mode: str = "shared", moe_bias_lr: float = 1e-3,
-                 moe_z_loss_weight: float = 1e-4):
+                 moe_z_loss_weight: float = 1e-4,
+                 msa2_sparse: bool = False, msa2_block_len: int = 16,
+                 msa2_pool_factor: int = 4, msa2_idx_heads: int = 4,
+                 msa2_idx_dim: int = 32, msa2_local_blocks: int = 2,
+                 msa2_top_k_blocks: int = 16, msa2_idx_loss_weight: float = 0.05):
         super().__init__()
         self.residual_fp32 = residual_fp32
         self.norm1 = make_rmsnorm(
@@ -463,6 +478,17 @@ class RMSBlock(nn.Module):
             if make_linear_mixer is None:
                 raise RuntimeError("fla mixers unavailable")
             self.attn = make_linear_mixer(mixer, d_model, layer_idx=layer_idx)
+        elif msa2_sparse and window < 0:
+            self.attn = MSA2BlockSparseAttention(
+                d_model, _heads(d_model), max(block_size, 8192),
+                window=window, qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
+                qk_norm_wd=qk_norm_wd, shared_kv_mqa=shared_kv_mqa,
+                kv_heads=kv_heads, kv_rope_dim=kv_rope_dim, kv_nope_dim=kv_nope_dim,
+                block_len=msa2_block_len, pool_factor=msa2_pool_factor,
+                idx_heads=msa2_idx_heads, idx_dim=msa2_idx_dim,
+                local_blocks=msa2_local_blocks, top_k_blocks=msa2_top_k_blocks,
+                idx_loss_weight=msa2_idx_loss_weight,
+            )
         elif shared_kv_mqa and window < 0:
             if SharedKVMQAAttention is None:
                 raise RuntimeError("SharedKVMQAAttention unavailable")
@@ -518,11 +544,12 @@ class RMSBlock(nn.Module):
             self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
 
     def forward(self, x, cache=None, shared=None, window_override=None,
-                return_kv: bool = False, pass_idx: int = 0):
+                return_kv: bool = False, pass_idx: int = 0, lookahead_x=None):
+        _la = {"lookahead_x": lookahead_x} if isinstance(self.attn, MSA2BlockSparseAttention) else {}
         if self.residual_fp32:
             residual = x.float()
             attn_out = self.attn(self.norm1(residual), cache=cache, shared=shared,
-                                 window_override=window_override, return_kv=return_kv)
+                                 window_override=window_override, return_kv=return_kv, **_la)
             if return_kv:
                 a, kv_cap = attn_out
                 a = a.float()
@@ -533,7 +560,7 @@ class RMSBlock(nn.Module):
             out = residual + (f * self.ls2 if self.ls2 is not None else f)
             return (out, kv_cap) if return_kv else out
         attn_out = self.attn(self.norm1(x), cache=cache, shared=shared,
-                             window_override=window_override, return_kv=return_kv)
+                             window_override=window_override, return_kv=return_kv, **_la)
         if return_kv:
             a, kv_cap = attn_out
         else:
@@ -598,6 +625,9 @@ class InnerLoopedNet(nn.Module):
         pattern = cfg.inner_pattern or "A"
         kinds = inner_block_kinds(pattern, cfg.mixer_kind, cfg.inner_layers)
         self.is_attn = [k == "attn" for k in kinds]
+        self.has_msa2 = bool(getattr(cfg, "msa2_sparse", False))
+        self.msa2_lookahead = int(getattr(cfg, "msa2_lookahead", 1))
+        _idx_w = float(getattr(cfg, "msa2_idx_loss_weight", 0.05)) / max(1, int(cfg.inner_loops))
         blocks = [RMSBlock(
             self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
             ls_init=cfg.layer_scale_init, mixer=k, layer_idx=i,
@@ -609,7 +639,15 @@ class InnerLoopedNet(nn.Module):
             moe_experts=cfg.moe_experts, moe_top_k=cfg.moe_top_k,
             moe_shared_experts=cfg.moe_shared_experts, moe_expert_hidden=cfg.moe_expert_hidden,
             moe_n_passes=cfg.inner_loops, moe_router_mode=cfg.moe_router_mode,
-            moe_bias_lr=cfg.moe_bias_lr, moe_z_loss_weight=cfg.moe_z_loss_weight)
+            moe_bias_lr=cfg.moe_bias_lr, moe_z_loss_weight=cfg.moe_z_loss_weight,
+            msa2_sparse=self.has_msa2,
+            msa2_block_len=int(getattr(cfg, "msa2_block_len", 16)),
+            msa2_pool_factor=int(getattr(cfg, "msa2_pool_factor", 4)),
+            msa2_idx_heads=int(getattr(cfg, "msa2_idx_heads", 4)),
+            msa2_idx_dim=int(getattr(cfg, "msa2_idx_dim", 32)),
+            msa2_local_blocks=int(getattr(cfg, "msa2_local_blocks", 2)),
+            msa2_top_k_blocks=int(getattr(cfg, "msa2_top_k_blocks", 16)),
+            msa2_idx_loss_weight=_idx_w)
             for i, k in enumerate(kinds)]
         self.blocks = nn.ModuleList(blocks)
         # Pre/post blocks sit outside the loop, so they run once and are not multiplied
@@ -779,6 +817,9 @@ class InnerLoopedNet(nn.Module):
         for blk in self.blocks:
             if isinstance(blk.ffn, FineGrainedMoEFFN):
                 blk.ffn.last_aux_loss = None
+            if isinstance(blk.attn, MSA2BlockSparseAttention):
+                blk.attn.last_aux_loss = None
+        h_hist: list[torch.Tensor] = []
         H = self.hc.expand(m) if self.hc is not None else None
         for r in range(n_passes):
             if H is not None:
@@ -796,12 +837,17 @@ class InnerLoopedNet(nn.Module):
                 h_in = h_in + self.stop_proj(stop)       # the scalar rides into the read
             if x_read is not None:
                 h_in = h_in + x_read
+            la_x = (
+                h_hist[r - self.msa2_lookahead]
+                if (self.has_msa2 and self.msa2_lookahead > 0 and r >= self.msa2_lookahead)
+                else None
+            )
             out = h_in
             if r == 0 and sharing:
                 caps = []
                 for i, blk in enumerate(self.blocks):
                     if self.is_attn[i]:
-                        out, kv_cap = blk(out, return_kv=True, pass_idx=r)
+                        out, kv_cap = blk(out, return_kv=True, pass_idx=r, lookahead_x=la_x)
                         caps.append(kv_cap)
                     else:
                         out = blk(out, pass_idx=r)
@@ -812,7 +858,9 @@ class InnerLoopedNet(nn.Module):
                     is_attn = self.is_attn[i]
                     shared = captured[i] if (r > 0 and captured is not None and is_attn) else None
                     win = None if (r == 0 or not sharing or not is_attn) else local_w
-                    out = blk(out, shared=shared, window_override=win, pass_idx=r)
+                    out = blk(out, shared=shared, window_override=win, pass_idx=r, lookahead_x=la_x)
+            if self.has_msa2:
+                h_hist.append(h_in.detach())
             delta = out - h_in
             if self.orthogonal_write:
                 hh = h_in / h_in.norm(dim=-1, keepdim=True).clamp_min(1e-6)
