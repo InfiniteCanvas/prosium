@@ -9,7 +9,11 @@ Updated **2026-12-09** following completion of the **`v16`** `66.11M` (`49.33M` 
 
 ---
 
-## 1. Active Now (`v16` Downstream SFT & Prompting)
+## 1. Active Now (`v17` M4-Yoink Campaign & `v16` Post-Training)
+
+- **[`v17-m4-yoink-goal.md`](v17-m4-yoink-goal.md)** — Active 5-stage `/goal` campaign adapting MiniMax M4 / MSA2 (`arXiv:2612.07395`): Zero-Centered RMSNorm + QK-Norm WD + Shared-KV MQA (Stage 1), Looped Fine-Grained MoE (Stage 2), MSA2 Exp-Free Block-Sparse Indexer + `2K → 8K` Context (Stage 3), Mini-MOPD & On-Policy Anti-Jumble DPO on `v16` (Stage 4), and `v17` scale-up calibration (Stage 5).
+
+### `v16` Downstream SFT & Prompting Notes
 
 1. **`v16-72k` replay-controlled RPG NPC SFT & market haggling eval (`runs/v16-sft-rpg`):**
    - Training `v16-72k` (`runs/v16-cool/ckpt_0072000.pt`) via [`experiments/train/sft_rpg.py`](../../experiments/train/sft_rpg.py) (`--replay-frac 0.15 --no-flex`) on the frozen 9,000-row dataset (`### role / ### voice / ### player / ### intent / ### facts / ### reply`, [rpg-npc-sft.md](rpg-npc-sft.md), [rpg-npc-sft-examples.md](rpg-npc-sft-examples.md)).
