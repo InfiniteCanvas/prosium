@@ -1,0 +1,180 @@
+{
+  "eval_npy": "data/processed/v5cache/fineweb_11500mb.eval.npy",
+  "mention_template": "The stranger called himself %s. %s had come from the north, and %s was afraid. Nobody had heard of %s before, yet %s spoke as though we knew him. ",
+  "reemission_template": "%s said that %s would arrive before dawn, and %s waited all night for %s to come.",
+  "arms": {
+    "1A": {
+      "ckpt": "runs/v17-s1-norm/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 14036304,
+      "name_split": {
+        "n": 91,
+        "word_stage0": 0.43956043956043955,
+        "name_stage0": 0.9560439560439561,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Communist",
+          "orig_marked": "s| a| way| to| help| stabilize| the| |Communist| he|ld| areas| of| mainl|and| |China|.",
+          "vaelthorn_marked": "s| a| way| to| help| stabilize| the| |Va|eltho|rn| held| areas| of| mainl|and| |China|."
+        },
+        {
+          "orig_word": "Holocaust",
+          "orig_marked": "f| all| humanity|.\\x0aThe| S|ho|ah|,| or| Ho|l|ocaust|,| was| the| epitome| of| this| evil",
+          "vaelthorn_marked": "f| all| humanity|.\\x0aThe| S|ho|ah|,| or| Va|elthorn|,| was| the| epitome| of| this| evil"
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 0.6477472124333006,
+          "control": 2.922601723067817,
+          "margin": 2.2748545106345164,
+          "margin_over_control": 0.7783662387794089,
+          "n": 4
+        },
+        "500": {
+          "seen": 1.1805834071488963,
+          "control": 2.939409308845089,
+          "margin": 1.7588259016961927,
+          "margin_over_control": 0.5983603223966265,
+          "n": 4
+        },
+        "1000": {
+          "seen": 2.405109096673273,
+          "control": 2.936311069166376,
+          "margin": 0.5312019724931032,
+          "margin_over_control": 0.18090793515412942,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6972,
+            0.0539,
+            0.0185,
+            0.0165,
+            0.0123
+          ],
+          "first": 0.6972,
+          "fifth": 0.0123,
+          "fall_x": 56.6
+        },
+        "invented": {
+          "curve": [
+            2.7716,
+            0.0769,
+            0.019,
+            0.0202,
+            0.0093
+          ],
+          "first": 2.7716,
+          "fifth": 0.0093,
+          "fall_x": 297.7
+        },
+        "nonsense": {
+          "curve": [
+            4.8839,
+            0.3838,
+            0.0588,
+            0.0557,
+            0.0275
+          ],
+          "first": 4.8839,
+          "fifth": 0.0275,
+          "fall_x": 177.58
+        },
+        "vaelthorn_only": {
+          "curve": [
+            2.7551,
+            0.0348,
+            0.0068,
+            0.0058,
+            0.0028
+          ],
+          "first": 2.7551,
+          "fifth": 0.0028
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 13,
+          "n": 18,
+          "rate": 0.7222,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 5,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 2,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 6,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 14,
+          "n": 18,
+          "rate": 0.7778,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 6,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 4,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 4,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 10,
+          "n": 18,
+          "rate": 0.5556,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 5,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 2,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 3,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": true,
+          "continuation": " Vaelthorn had had already existed at Miss I and so it was too far to have craved for his home. Many highlights had been taken from his second word in his hands"
+        },
+        {
+          "seed": 1,
+          "hit": true,
+          "continuation": "\n\"We have to look at the history of vaelthorn in Vaelthorn and how it came from Vaelthorn. We have to understand and learn how to vote. It will take some time t"
+        },
+        {
+          "seed": 2,
+          "hit": true,
+          "continuation": " He was already born in Vaelthorn and He said the realm is that Vaelthorn had to be seen on the dawn of his skill. Vaelthorn was in Vaelthorn who had been frien"
+        }
+      ]
+    }
+  }
+}

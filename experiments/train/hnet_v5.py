@@ -46,12 +46,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from attention import WindowedAttention
+from norms import make_rmsnorm
 from smooth_triton import smooth_chunks_fast, smooth_chunks_ref
 try:
     from attention_flex import FlexWindowedAttention, get_kv_block_mask
 except Exception:                      # pragma: no cover
     FlexWindowedAttention = None
     get_kv_block_mask = None
+try:
+    from attention_msa2 import SharedKVMQAAttention
+except Exception:                      # pragma: no cover
+    SharedKVMQAAttention = None
 try:
     from mixers import make_linear_mixer
 except Exception:                      # pragma: no cover
@@ -312,6 +317,15 @@ class HNetV5Config:
     hc_lowrank: int = 32
     hc_sinkhorn_iters: int = 10
 
+    # ---- v17 (MiniMax M4 / MSA2 architectural upgrades; all default off for v16 parity) ----
+    zero_centered_norm: bool = False
+    qk_norm: bool = False
+    qk_norm_wd: bool = False
+    shared_kv_mqa: bool = False
+    kv_heads: int = 1
+    kv_rope_dim: int = 32
+    kv_nope_dim: int = 96
+
     @classmethod
     def small(cls) -> "HNetV5Config":
         """The confirmed v5-small run (user decision 2026-11-27): 96.0M params, R=4.
@@ -423,15 +437,29 @@ class RMSBlock(nn.Module):
     def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
                  flex: bool = False, ls_init: float = 0.0, mixer: str = "attn",
                  layer_idx: int | None = None, residual_fp32: bool = False,
-                 ffn_align: int = 0, flex_kv_sharing: bool = False):
+                 ffn_align: int = 0, flex_kv_sharing: bool = False,
+                 zero_centered_norm: bool = False, qk_norm: bool = False,
+                 qk_norm_wd: bool = False, shared_kv_mqa: bool = False,
+                 kv_heads: int = 1, kv_rope_dim: int = 32, kv_nope_dim: int = 96):
         super().__init__()
         self.residual_fp32 = residual_fp32
-        self.norm1 = nn.RMSNorm(d_model)
+        self.norm1 = make_rmsnorm(
+            d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm
+        )
         self.mixer_kind = mixer
         if mixer != "attn":
             if make_linear_mixer is None:
                 raise RuntimeError("fla mixers unavailable")
             self.attn = make_linear_mixer(mixer, d_model, layer_idx=layer_idx)
+        elif shared_kv_mqa and window < 0:
+            if SharedKVMQAAttention is None:
+                raise RuntimeError("SharedKVMQAAttention unavailable")
+            self.attn = SharedKVMQAAttention(
+                d_model, _heads(d_model), max(block_size, 2048),
+                kv_heads=kv_heads, kv_rope_dim=kv_rope_dim, kv_nope_dim=kv_nope_dim,
+                window=window, qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
+                qk_norm_wd=qk_norm_wd, flex_kv_sharing=flex_kv_sharing,
+            )
         else:
             # flex only pays off for genuinely local masks; a 4-token window has almost no
             # masked-out blocks and its varying T caused torch.compile to hit the recompile
@@ -448,10 +476,15 @@ class RMSBlock(nn.Module):
             attn_block = block_size if window > 0 else max(block_size, 2048)
             if use_flex and flex_kv_sharing and window < 0:
                 self.attn = cls(d_model, _heads(d_model), attn_block, window=window,
-                                flex_kv_sharing=True)
+                                qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
+                                qk_norm_wd=qk_norm_wd, flex_kv_sharing=True)
             else:
-                self.attn = cls(d_model, _heads(d_model), attn_block, window=window)
-        self.norm2 = nn.RMSNorm(d_model)
+                self.attn = cls(d_model, _heads(d_model), attn_block, window=window,
+                                qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
+                                qk_norm_wd=qk_norm_wd)
+        self.norm2 = make_rmsnorm(
+            d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm
+        )
         self.ffn = FFN(d_model, mult, align=ffn_align)
         self.ls1 = self.ls2 = None
         if ls_init > 0:
@@ -526,7 +559,9 @@ class InnerLoopedNet(nn.Module):
         if self.use_proj:
             self.pad = None
             self.proj_in = nn.Linear(d_parent, self.d, bias=False)
-            self.in_norm = nn.RMSNorm(self.d)
+            self.in_norm = make_rmsnorm(
+                self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
+            )
             self.proj_out = nn.Linear(self.d, d_parent, bias=False)
         else:
             self.pad = PadTo(d_parent, self.d)
@@ -540,7 +575,10 @@ class InnerLoopedNet(nn.Module):
             self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
             ls_init=cfg.layer_scale_init, mixer=k, layer_idx=i,
             residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
-            flex_kv_sharing=bool(getattr(cfg, "flex_kv_sharing", False) and cfg.loop_kv_sharing))
+            flex_kv_sharing=bool(getattr(cfg, "flex_kv_sharing", False) and cfg.loop_kv_sharing),
+            zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
+            qk_norm_wd=cfg.qk_norm_wd, shared_kv_mqa=cfg.shared_kv_mqa,
+            kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim, kv_nope_dim=cfg.kv_nope_dim)
             for i, k in enumerate(kinds)]
         self.blocks = nn.ModuleList(blocks)
         # Pre/post blocks sit outside the loop, so they run once and are not multiplied
@@ -557,13 +595,18 @@ class InnerLoopedNet(nn.Module):
                 out.append(RMSBlock(
                     self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
                     ls_init=cfg.layer_scale_init, mixer=kind, layer_idx=100 + i,
-                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align))
+                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
+                    zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
+                    qk_norm_wd=cfg.qk_norm_wd, shared_kv_mqa=cfg.shared_kv_mqa,
+                    kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim, kv_nope_dim=cfg.kv_nope_dim))
             return nn.ModuleList(out)
 
         self.pre_blocks = frame_blocks(cfg.inner_pre_blocks)
         self.post_blocks = frame_blocks(cfg.inner_post_blocks)
         self.inner_pattern = pattern
-        self.loop_norm = nn.RMSNorm(self.d)
+        self.loop_norm = make_rmsnorm(
+            self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
+        )
         # fixed per-pass signal: buffer, so the model cannot learn it toward zero
         gen = torch.Generator().manual_seed(20261127)
         pos = torch.randn(cfg.inner_loops, self.d, generator=gen) * cfg.loop_pos_std
@@ -637,7 +680,9 @@ class InnerLoopedNet(nn.Module):
                 nn.init.zeros_(self.halt_head.weight)
                 nn.init.zeros_(self.halt_head.bias)
             self.halt_bias = nn.Parameter(torch.zeros(cfg.inner_loops))
-        self.out_norm = nn.RMSNorm(self.d)
+        self.out_norm = make_rmsnorm(
+            self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
+        )
         self.hc_count = int(getattr(cfg, "hc_count", 1))
         if self.hc_count > 1:
             assert not self.act and not self.stop_scalar and not self.input_mix, (
@@ -933,11 +978,15 @@ class Stage(nn.Module):
                     d_stage, cfg.block_size, win, cfg.ffn_mult,
                     flex=cfg.flex_attention, ls_init=cfg.layer_scale_init,
                     mixer=kind, layer_idx=base + i,
-                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align))
+                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
+                    zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
+                    qk_norm_wd=cfg.qk_norm_wd))
             return blocks
 
         self.enc = nn.ModuleList(make_blocks(n_enc, 0))
-        self.enc_norm = nn.RMSNorm(d_stage)
+        self.enc_norm = make_rmsnorm(
+            d_stage, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
+        )
         self.router = Router(d_stage, tie=router_tie)
         if center:
             self.register_buffer("enc_center", torch.zeros(d_stage))
@@ -959,7 +1008,9 @@ class Stage(nn.Module):
             self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
             nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList(make_blocks(n_dec, n_enc))
-        self.dec_norm = nn.RMSNorm(d_stage)
+        self.dec_norm = make_rmsnorm(
+            d_stage, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
+        )
         self.engram_mode = str(getattr(cfg, "engram_mode", "none"))
         assert self.engram_mode in ("none", "stage0", "inner"), (
             f"engram_mode must be none|stage0|inner, got {self.engram_mode!r}"
@@ -1243,6 +1294,13 @@ class HNetV5ByteLM(nn.Module):
                     bucket = max(1, int(getattr(self.cfg, "chunk_bucket", 1) or 1))
                     if bucket >= 64:
                         dev = m.qkv.weight.device
+                        for mb in range(bucket, T + 1, bucket):
+                            get_kv_block_mask(mb, self.cfg.loop_local_window, dev)
+            elif SharedKVMQAAttention is not None and isinstance(m, SharedKVMQAAttention):
+                if m.flex_kv_sharing and get_kv_block_mask is not None and self.cfg.loop_kv_sharing:
+                    bucket = max(1, int(getattr(self.cfg, "chunk_bucket", 1) or 1))
+                    if bucket >= 64:
+                        dev = m.q_proj.weight.device
                         for mb in range(bucket, T + 1, bucket):
                             get_kv_block_mask(mb, self.cfg.loop_local_window, dev)
 
@@ -1586,13 +1644,17 @@ class HNetV5ByteLM(nn.Module):
         for name, p in self.named_parameters():
             if not p.requires_grad:
                 continue
+            allow_wd = bool(getattr(p, "_allow_weight_decay", False))
             no_decay = (
-                name.endswith(".bias")
-                or "norm" in name
-                or "gate" in name
-                or ".pad" in name
-                or "loop_pos" in name
-                or getattr(p, "_no_weight_decay", False)
+                not allow_wd
+                and (
+                    name.endswith(".bias")
+                    or "norm" in name
+                    or "gate" in name
+                    or ".pad" in name
+                    or "loop_pos" in name
+                    or getattr(p, "_no_weight_decay", False)
+                )
             )
             wd = 0.0 if no_decay else weight_decay
             key = (round(base_lr * self.lr_multiplier_for(name), 12), wd)

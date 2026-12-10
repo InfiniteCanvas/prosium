@@ -190,6 +190,13 @@ def build_config(args) -> HNetV5Config:
                       hc_count=args.hc_count,
                       hc_lowrank=args.hc_lowrank,
                       hc_sinkhorn_iters=args.hc_sinkhorn_iters,
+                      zero_centered_norm=args.zero_centered_norm,
+                      qk_norm=args.qk_norm,
+                      qk_norm_wd=args.qk_norm_wd,
+                      shared_kv_mqa=args.shared_kv_mqa,
+                      kv_heads=args.kv_heads,
+                      kv_rope_dim=args.kv_rope_dim,
+                      kv_nope_dim=args.kv_nope_dim,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -724,6 +731,14 @@ def main():
     ap.add_argument("--hc-count", type=int, default=1)
     ap.add_argument("--hc-lowrank", type=int, default=32)
     ap.add_argument("--hc-sinkhorn-iters", type=int, default=10)
+    # ---- v17 Stage 1 (MiniMax M4 / MSA2 norms + Shared-KV MQA) ----
+    ap.add_argument("--zero-centered-norm", action="store_true")
+    ap.add_argument("--qk-norm", action="store_true")
+    ap.add_argument("--qk-norm-wd", action="store_true")
+    ap.add_argument("--shared-kv-mqa", action="store_true")
+    ap.add_argument("--kv-heads", type=int, default=1)
+    ap.add_argument("--kv-rope-dim", type=int, default=32)
+    ap.add_argument("--kv-nope-dim", type=int, default=96)
     ap.add_argument("--random-passes", default="",
                     help="v11: draw the pass count uniformly from LO,HI per step, so the pass "
                          "curve is in-distribution (e.g. '1,3'). Empty = always use every gate.")

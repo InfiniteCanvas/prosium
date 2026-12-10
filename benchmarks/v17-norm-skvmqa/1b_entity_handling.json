@@ -1,0 +1,180 @@
+{
+  "eval_npy": "data/processed/v5cache/fineweb_11500mb.eval.npy",
+  "mention_template": "The stranger called himself %s. %s had come from the north, and %s was afraid. Nobody had heard of %s before, yet %s spoke as though we knew him. ",
+  "reemission_template": "%s said that %s would arrive before dawn, and %s waited all night for %s to come.",
+  "arms": {
+    "1B": {
+      "ckpt": "runs/v17-s1-skvmqa/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 14011856,
+      "name_split": {
+        "n": 91,
+        "word_stage0": 0.4175824175824176,
+        "name_stage0": 0.7912087912087912,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Communist",
+          "orig_marked": "s| a| way| to| help| stabilize| the| |C|ommunist| he|ld| areas| of| mainl|and| |China|.",
+          "vaelthorn_marked": "s| a| way| to| help| stabilize| the| |Va|eltho|rn| he|ld| areas| of| mainl|and| |China|."
+        },
+        {
+          "orig_word": "Holocaust",
+          "orig_marked": "f| all| human|ity|.\\x0aThe| Sh|oah|,| or| Ho|locaust|,| was| the| epitome| of| this| evil",
+          "vaelthorn_marked": "f| all| human|ity|.\\x0aThe| Sh|oah|,| or| V|a|eltho|rn|,| was| the| epitome| of| this| evil"
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 1.632087255074155,
+          "control": 2.9855210183277014,
+          "margin": 1.3534337632535465,
+          "margin_over_control": 0.45333251882837317,
+          "n": 4
+        },
+        "500": {
+          "seen": 2.190574356221727,
+          "control": 2.892642953211353,
+          "margin": 0.7020685969896259,
+          "margin_over_control": 0.24270834954248457,
+          "n": 4
+        },
+        "1000": {
+          "seen": 2.6533797416126443,
+          "control": 2.855557011795186,
+          "margin": 0.2021772701825415,
+          "margin_over_control": 0.07080134255678543,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.7073,
+            0.0764,
+            0.0202,
+            0.0218,
+            0.0038
+          ],
+          "first": 0.7073,
+          "fifth": 0.0038,
+          "fall_x": 184.39
+        },
+        "invented": {
+          "curve": [
+            2.7393,
+            0.071,
+            0.0256,
+            0.0195,
+            0.0069
+          ],
+          "first": 2.7393,
+          "fifth": 0.0069,
+          "fall_x": 395.28
+        },
+        "nonsense": {
+          "curve": [
+            5.3198,
+            0.6384,
+            0.1107,
+            0.0819,
+            0.0638
+          ],
+          "first": 5.3198,
+          "fifth": 0.0638,
+          "fall_x": 83.32
+        },
+        "vaelthorn_only": {
+          "curve": [
+            3.0307,
+            0.0382,
+            0.0159,
+            0.0144,
+            0.0062
+          ],
+          "first": 3.0307,
+          "fifth": 0.0062
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 16,
+          "n": 18,
+          "rate": 0.8889,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 5,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 6,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 5,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 17,
+          "n": 18,
+          "rate": 0.9444,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 5,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 6,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 6,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 11,
+          "n": 18,
+          "rate": 0.6111,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 2,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 3,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 6,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": true,
+          "continuation": " During his day a boy would give him the road to stay on his busy palace. During the end of his last years, Vaelthorn settled down the town and returned to Vael"
+        },
+        {
+          "seed": 1,
+          "hit": true,
+          "continuation": "\n\"We may be surprised that the only real issue is that the Acoustic Images is a soft to tell the little problem with the image of Vaelthorn. It is really the la"
+        },
+        {
+          "seed": 2,
+          "hit": true,
+          "continuation": " He was already born in his career with the best staff and there is no such contradiction to pay attention to his life.\nAfter a sixth session, Vaelthorn and Wat"
+        }
+      ]
+    }
+  }
+}

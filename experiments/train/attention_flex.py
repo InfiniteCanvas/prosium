@@ -118,6 +118,7 @@ class FlexWindowedAttention(WindowedAttention):
                 q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
                 k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
                 v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+                q, k = self._apply_qk_norm(q, k)
                 q, k = self._rope(q, k, T, 0)
                 k = torch.cat([shared_k, k], dim=2)
                 v = torch.cat([shared_v, v], dim=2)
@@ -153,6 +154,7 @@ class FlexWindowedAttention(WindowedAttention):
         q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        q, k = self._apply_qk_norm(q, k)
         q, k = self._rope(q, k, T, 0)
         if T <= w:
             o = F.scaled_dot_product_attention(

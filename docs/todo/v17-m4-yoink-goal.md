@@ -44,8 +44,8 @@ Systematically implement, ablate, and calibrate the high-leverage architectural 
 
 | Stage | Status | Outcome / Artifact | Commit |
 | --- | --- | --- | --- |
-| **Stage 0** | **DONE** | `docs/todo/v17-m4-yoink-goal.md` + `docs/todo/README.md` | *this commit* |
-| **Stage 1** | Pending | `experiments/train/{norms,attention_msa2}.py`, `benchmarks/v17-norm-skvmqa/` | — |
+| **Stage 0** | **DONE** | `docs/todo/v17-m4-yoink-goal.md` + `docs/todo/README.md` | `09ae661` |
+| **Stage 1** | **DONE** | **`1A-norm` (`1.3638` 512KB, `resample -0.248`, `recall500 +1.759`) carried to Stage 2; `1B-skvmqa` (`6.0x` KV, `recall500 +0.702`) held for Stage 3** ([`v17-norm-skvmqa`](../../benchmarks/v17-norm-skvmqa/README.md)) | *this commit* |
 | **Stage 2** | Pending | `experiments/train/moe.py`, `benchmarks/v17-looped-moe/` | — |
 | **Stage 3** | Pending | `experiments/train/{sparse_msa2,bench_msa2_longctx}.py`, `benchmarks/v17-msa2-sparse/` | — |
 | **Stage 4** | Pending | `experiments/train/{dpo_ambient,mopd_v16}.py`, `benchmarks/v16-mopd/` | — |

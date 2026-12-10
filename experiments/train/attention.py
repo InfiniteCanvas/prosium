@@ -30,6 +30,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from norms import make_rmsnorm
+
 
 class WindowedAttention(nn.Module):
     """Causal self-attention with RoPE and an optional left-only window.
@@ -40,7 +42,8 @@ class WindowedAttention(nn.Module):
     """
 
     def __init__(self, d_model: int, n_heads: int, block_size: int, window: int = -1,
-                 dropout: float = 0.0):
+                 dropout: float = 0.0, qk_norm: bool = False,
+                 zero_centered_norm: bool = False, qk_norm_wd: bool = False):
         super().__init__()
         # How many positions this layer may represent.
         #
@@ -65,6 +68,17 @@ class WindowedAttention(nn.Module):
         self.dropout = dropout
         self.qkv = nn.Linear(d_model, 3 * d_model, bias=False)
         self.proj = nn.Linear(d_model, d_model, bias=False)
+        self.qk_norm = bool(qk_norm)
+        if self.qk_norm:
+            self.q_norm = make_rmsnorm(
+                self.head_dim, zero_centered=zero_centered_norm, allow_wd=qk_norm_wd
+            )
+            self.k_norm = make_rmsnorm(
+                self.head_dim, zero_centered=zero_centered_norm, allow_wd=qk_norm_wd
+            )
+        else:
+            self.q_norm = None
+            self.k_norm = None
 
         inv_freq = 1.0 / (10000 ** (torch.arange(0, self.head_dim, 2, dtype=torch.float32)
                                     / self.head_dim))
@@ -118,6 +132,12 @@ class WindowedAttention(nn.Module):
         sin = self._sin[pos_offset:need].to(device=q.device, dtype=q.dtype).unsqueeze(0).unsqueeze(0)
         return q * cos + self._rotate_half(q) * sin, k * cos + self._rotate_half(k) * sin
 
+    def _apply_qk_norm(self, q, k):
+        if self.q_norm is not None:
+            q = self.q_norm(q)
+            k = self.k_norm(k)
+        return q, k
+
     def forward(self, x, attn_bias=None, cache=None, shared=None,
                 window_override=None, return_kv: bool = False):
         """Causal self-attention.
@@ -149,6 +169,7 @@ class WindowedAttention(nn.Module):
         q = q.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         k = k.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_heads, self.head_dim).transpose(1, 2)
+        q, k = self._apply_qk_norm(q, k)
         pos_offset = cache["n"] if cache is not None else 0
         q, k = self._rope(q, k, T, pos_offset)
 
