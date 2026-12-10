@@ -119,7 +119,7 @@ def _run_inner_cached(inner, z: torch.Tensor, state: DecodeState) -> torch.Tenso
         for i, blk in enumerate(inner.blocks):
             is_attn = inner.is_attn[i]
             if r == 0:
-                out = blk(out, cache=state.attn(f"in.b{i}"))
+                out = blk(out, cache=state.attn(f"in.b{i}"), pass_idx=r)
             elif sharing and is_attn:
                 c = state.attn(f"in.r{r}.b{i}")
                 c["max_len"] = local_w + 1
@@ -128,9 +128,10 @@ def _run_inner_cached(inner, z: torch.Tensor, state: DecodeState) -> torch.Tenso
                     cache=c,
                     shared=state.inner_shared[i],
                     window_override=local_w,
+                    pass_idx=r,
                 )
             else:
-                out = blk(out, cache=state.attn(f"in.r{r}.b{i}"))
+                out = blk(out, cache=state.attn(f"in.r{r}.b{i}"), pass_idx=r)
         if r == 0 and sharing:
             state.inner_shared = [
                 (

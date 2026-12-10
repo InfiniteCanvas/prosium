@@ -83,7 +83,7 @@ def measure_pass_norms(model: HNetV5ByteLM, x_bytes: torch.Tensor, dev: str) -> 
                 win = None if (r == 0 or not sharing or not is_attn) else local_w
                 if r == 0 and sharing and is_attn:
                     blk.attn._capture = {}
-                out = blk(out, shared=shared, window_override=win)
+                out = blk(out, shared=shared, window_override=win, pass_idx=r)
             if r == 0 and sharing:
                 cap = []
                 for i, blk in enumerate(inner.blocks):

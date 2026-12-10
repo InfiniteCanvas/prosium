@@ -35,6 +35,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from data_v5 import MixedCorpus                     # noqa: E402
 from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM, HNetV5Config  # noqa: E402
+from moe import collect_moe_aux_loss, update_moe_biases  # noqa: E402
 from probes_v5 import name_split, recall_probe       # noqa: E402
 from incremental_v5 import generate_bytes, exactness_test  # noqa: E402
 from sample_panel import sample_full_forward         # noqa: E402
@@ -197,6 +198,13 @@ def build_config(args) -> HNetV5Config:
                       kv_heads=args.kv_heads,
                       kv_rope_dim=args.kv_rope_dim,
                       kv_nope_dim=args.kv_nope_dim,
+                      moe_experts=args.moe_experts,
+                      moe_top_k=args.moe_top_k,
+                      moe_shared_experts=args.moe_shared_experts,
+                      moe_expert_hidden=args.moe_expert_hidden,
+                      moe_router_mode=args.moe_router_mode,
+                      moe_bias_lr=args.moe_bias_lr,
+                      moe_z_loss_weight=args.moe_z_loss_weight,
                       lr_multipliers=tuple(float(x) for x in args.lr_mults.split(",")))
     # scaled-down search overrides
     over = {k: getattr(args, k) for k in
@@ -291,6 +299,7 @@ def inner_grad_share(model, x):
         print(f"  !! inner_grad_share failed: {type(e).__name__}: {e}", file=_sys.stderr)
         return float("nan"), float("nan"), float("nan")
     finally:
+        collect_moe_aux_loss(model)
         model.zero_grad(set_to_none=True)
         if not was_training:
             model.eval()
@@ -739,6 +748,14 @@ def main():
     ap.add_argument("--kv-heads", type=int, default=1)
     ap.add_argument("--kv-rope-dim", type=int, default=32)
     ap.add_argument("--kv-nope-dim", type=int, default=96)
+    # ---- v17 Stage 2 (Looped Fine-Grained MoE Inner) ----
+    ap.add_argument("--moe-experts", type=int, default=0)
+    ap.add_argument("--moe-top-k", type=int, default=2)
+    ap.add_argument("--moe-shared-experts", type=int, default=1)
+    ap.add_argument("--moe-expert-hidden", type=int, default=384)
+    ap.add_argument("--moe-router-mode", default="shared", choices=["shared", "per_pass"])
+    ap.add_argument("--moe-bias-lr", type=float, default=1e-3)
+    ap.add_argument("--moe-z-loss-weight", type=float, default=1e-4)
     ap.add_argument("--random-passes", default="",
                     help="v11: draw the pass count uniformly from LO,HI per step, so the pass "
                          "curve is in-distribution (e.g. '1,3'). Empty = always use every gate.")
@@ -991,10 +1008,9 @@ def main():
                 )
         else:
             model.prebuild_flex_masks(args.block_size)
-            if args.flex_kv_sharing:
-                torch._dynamo.config.cache_size_limit = max(
-                    torch._dynamo.config.cache_size_limit, 64
-                )
+            torch._dynamo.config.cache_size_limit = max(
+                torch._dynamo.config.cache_size_limit, 64
+            )
             model.inner.compile(dynamic=True, mode=args.compile_mode)
             print(
                 f"torch.compile enabled (dynamic inner, mode={args.compile_mode}, "
@@ -1092,6 +1108,9 @@ def main():
                                             chunk_rate_weight=args.chunk_rate_weight,
                                             chunk_rate_stages=chunk_rate_stages)
             total = loss + al
+            _moe_aux = collect_moe_aux_loss(model)
+            if _moe_aux is not None:
+                total = total + _moe_aux
             if args.inner_stop_correctness:
                 # target: was this window answered correctly at full depth? Free in training,
                 # unavailable at deployment - the head learns to predict it from the state.
@@ -1146,6 +1165,7 @@ def main():
         gn = torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         acc_gnorm += float(gn)
         opt.step()
+        update_moe_biases(model)
         if step % args.log_every == 0:
             dt = max(time.time() - last, 1e-9)
             last = time.time()

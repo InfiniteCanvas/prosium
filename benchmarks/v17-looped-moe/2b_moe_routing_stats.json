@@ -1,0 +1,70 @@
+{
+  "bpb_512kb": 1.33619,
+  "sem_512kb": 0.01069,
+  "routing_stats": {
+    "per_block_pass": {
+      "0": {
+        "0": {
+          "min_load": 0.03682,
+          "max_load": 0.09912,
+          "load_cv": 0.2478,
+          "entropy": 1.9186,
+          "max_entropy": 2.7726
+        },
+        "1": {
+          "min_load": 0.02676,
+          "max_load": 0.13296,
+          "load_cv": 0.4102,
+          "entropy": 2.0816,
+          "max_entropy": 2.7726
+        },
+        "2": {
+          "min_load": 0.03091,
+          "max_load": 0.16914,
+          "load_cv": 0.4928,
+          "entropy": 2.0456,
+          "max_entropy": 2.7726
+        },
+        "3": {
+          "min_load": 0.01841,
+          "max_load": 0.23242,
+          "load_cv": 0.7447,
+          "entropy": 1.9685,
+          "max_entropy": 2.7726
+        },
+        "4": {
+          "min_load": 0.03203,
+          "max_load": 0.15352,
+          "load_cv": 0.5951,
+          "entropy": 1.9602,
+          "max_entropy": 2.7726
+        },
+        "5": {
+          "min_load": 0.02661,
+          "max_load": 0.19961,
+          "load_cv": 0.7686,
+          "entropy": 2.1275,
+          "max_entropy": 2.7726
+        }
+      }
+    },
+    "cross_pass": {
+      "blk0": {
+        "top1_eq_vs_0": [
+          0.1125,
+          0.15,
+          0.1027,
+          0.0637,
+          0.1579
+        ],
+        "topk_overlap_vs_0": [
+          0.1729,
+          0.2038,
+          0.1471,
+          0.1277,
+          0.1539
+        ]
+      }
+    }
+  }
+}

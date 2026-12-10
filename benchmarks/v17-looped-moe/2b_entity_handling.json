@@ -1,0 +1,180 @@
+{
+  "eval_npy": "data/processed/v5cache/fineweb_11500mb.eval.npy",
+  "mention_template": "The stranger called himself %s. %s had come from the north, and %s was afraid. Nobody had heard of %s before, yet %s spoke as though we knew him. ",
+  "reemission_template": "%s said that %s would arrive before dawn, and %s waited all night for %s to come.",
+  "arms": {
+    "2B": {
+      "ckpt": "runs/v17-s2-moe-perpass/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 20561232,
+      "name_split": {
+        "n": 91,
+        "word_stage0": 0.5274725274725275,
+        "name_stage0": 0.9120879120879121,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Communist",
+          "orig_marked": "s| a| way| to| help| sta|bilize| the| |Communist| he|ld| areas| of| mainland| China|.",
+          "vaelthorn_marked": "s| a| way| to| help| sta|bilize| the| |Va|elthorn| he|ld| areas| of| mainland| China|."
+        },
+        {
+          "orig_word": "Holocaust",
+          "orig_marked": "f| all| humanity|.\\x0aThe| |Sh|oa|h|,| or| Hol|ocaust|,| was| the| e|pitome| of| this| evil",
+          "vaelthorn_marked": "f| all| humanity|.\\x0aThe| |Sh|oa|h|,| or| Va|elthorn|,| was| the| e|pitome| of| this| evil"
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 1.0714727295728932,
+          "control": 3.066504342924981,
+          "margin": 1.9950316133520878,
+          "margin_over_control": 0.6505882236739732,
+          "n": 4
+        },
+        "500": {
+          "seen": 1.5695331645242514,
+          "control": 3.039190176874399,
+          "margin": 1.4696570123501478,
+          "margin_over_control": 0.48356862414631463,
+          "n": 4
+        },
+        "1000": {
+          "seen": 2.1810790227637407,
+          "control": 3.054164799728564,
+          "margin": 0.8730857769648233,
+          "margin_over_control": 0.2858672777063038,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6149,
+            0.0349,
+            0.0137,
+            0.0091,
+            0.0046
+          ],
+          "first": 0.6149,
+          "fifth": 0.0046,
+          "fall_x": 132.62
+        },
+        "invented": {
+          "curve": [
+            2.6295,
+            0.0424,
+            0.0178,
+            0.0155,
+            0.0077
+          ],
+          "first": 2.6295,
+          "fifth": 0.0077,
+          "fall_x": 340.45
+        },
+        "nonsense": {
+          "curve": [
+            5.0784,
+            0.1735,
+            0.0839,
+            0.0857,
+            0.0485
+          ],
+          "first": 5.0784,
+          "fifth": 0.0485,
+          "fall_x": 104.7
+        },
+        "vaelthorn_only": {
+          "curve": [
+            2.8607,
+            0.0254,
+            0.0114,
+            0.0086,
+            0.0045
+          ],
+          "first": 2.8607,
+          "fifth": 0.0045
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 13,
+          "n": 18,
+          "rate": 0.7222,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 5,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 5,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 3,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 13,
+          "n": 18,
+          "rate": 0.7222,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 4,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 5,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 4,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 7,
+          "n": 18,
+          "rate": 0.3889,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 4,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 2,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 1,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": true,
+          "continuation": " Vaelthorn had called on in January 1593 to determine what the family had been in for the great Martin Luther King and his father, Janette was a sick daughter i"
+        },
+        {
+          "seed": 1,
+          "hit": false,
+          "continuation": "\n\"We have this visit over the course of every evening on the other, but we have also heard this flipper like a flapping tree,\" said Salmon, who is responsible f"
+        },
+        {
+          "seed": 2,
+          "hit": true,
+          "continuation": " He was already born into my family labor. Vaelthorn lived to a certain time and was standing at a home home and on the steel aircraft, which was at the time th"
+        }
+      ]
+    }
+  }
+}

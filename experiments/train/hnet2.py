@@ -86,16 +86,19 @@ def _heads(d: int) -> int:
 
 
 class FFN(nn.Module):
-    def __init__(self, d_model: int, mult: float = 3.6, align: int = 0):
+    def __init__(self, d_model: int, mult: float = 3.6, align: int = 0, hidden_dim: int = 0):
         super().__init__()
-        hidden = int(d_model * mult * 2 / 3)
-        a = int(align) if align and align > 0 else 64
-        hidden = a * max(1, round(hidden / a))
+        if hidden_dim > 0:
+            hidden = int(hidden_dim)
+        else:
+            hidden = int(d_model * mult * 2 / 3)
+            a = int(align) if align and align > 0 else 64
+            hidden = a * max(1, round(hidden / a))
         self.w1 = nn.Linear(d_model, hidden, bias=False)
         self.w3 = nn.Linear(d_model, hidden, bias=False)
         self.w2 = nn.Linear(hidden, d_model, bias=False)
 
-    def forward(self, x):
+    def forward(self, x, pass_idx: int = 0):
         return self.w2(F.silu(self.w1(x)) * self.w3(x))
 
 

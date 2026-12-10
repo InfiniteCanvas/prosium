@@ -46,6 +46,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from attention import WindowedAttention
+from moe import FineGrainedMoEFFN
 from norms import make_rmsnorm
 from smooth_triton import smooth_chunks_fast, smooth_chunks_ref
 try:
@@ -325,6 +326,13 @@ class HNetV5Config:
     kv_heads: int = 1
     kv_rope_dim: int = 32
     kv_nope_dim: int = 96
+    moe_experts: int = 0
+    moe_top_k: int = 2
+    moe_shared_experts: int = 1
+    moe_expert_hidden: int = 384
+    moe_router_mode: str = "shared"
+    moe_bias_lr: float = 1e-3
+    moe_z_loss_weight: float = 1e-4
 
     @classmethod
     def small(cls) -> "HNetV5Config":
@@ -440,7 +448,11 @@ class RMSBlock(nn.Module):
                  ffn_align: int = 0, flex_kv_sharing: bool = False,
                  zero_centered_norm: bool = False, qk_norm: bool = False,
                  qk_norm_wd: bool = False, shared_kv_mqa: bool = False,
-                 kv_heads: int = 1, kv_rope_dim: int = 32, kv_nope_dim: int = 96):
+                 kv_heads: int = 1, kv_rope_dim: int = 32, kv_nope_dim: int = 96,
+                 moe_experts: int = 0, moe_top_k: int = 2, moe_shared_experts: int = 1,
+                 moe_expert_hidden: int = 384, moe_n_passes: int = 1,
+                 moe_router_mode: str = "shared", moe_bias_lr: float = 1e-3,
+                 moe_z_loss_weight: float = 1e-4):
         super().__init__()
         self.residual_fp32 = residual_fp32
         self.norm1 = make_rmsnorm(
@@ -485,13 +497,28 @@ class RMSBlock(nn.Module):
         self.norm2 = make_rmsnorm(
             d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm
         )
-        self.ffn = FFN(d_model, mult, align=ffn_align)
+        if moe_experts > 0:
+            self.ffn = FineGrainedMoEFFN(
+                d_model,
+                num_experts=moe_experts,
+                top_k=moe_top_k,
+                shared_experts=moe_shared_experts,
+                expert_hidden=moe_expert_hidden,
+                n_passes=moe_n_passes,
+                router_mode=moe_router_mode,
+                bias_lr=moe_bias_lr,
+                z_loss_weight=moe_z_loss_weight,
+                align=ffn_align,
+            )
+        else:
+            self.ffn = FFN(d_model, mult, align=ffn_align)
         self.ls1 = self.ls2 = None
         if ls_init > 0:
             self.ls1 = nn.Parameter(torch.full((d_model,), float(ls_init)))
             self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
 
-    def forward(self, x, cache=None, shared=None, window_override=None, return_kv: bool = False):
+    def forward(self, x, cache=None, shared=None, window_override=None,
+                return_kv: bool = False, pass_idx: int = 0):
         if self.residual_fp32:
             residual = x.float()
             attn_out = self.attn(self.norm1(residual), cache=cache, shared=shared,
@@ -502,7 +529,7 @@ class RMSBlock(nn.Module):
             else:
                 a, kv_cap = attn_out.float(), None
             residual = residual + (a * self.ls1 if self.ls1 is not None else a)
-            f = self.ffn(self.norm2(residual)).float()
+            f = self.ffn(self.norm2(residual), pass_idx=pass_idx).float()
             out = residual + (f * self.ls2 if self.ls2 is not None else f)
             return (out, kv_cap) if return_kv else out
         attn_out = self.attn(self.norm1(x), cache=cache, shared=shared,
@@ -512,7 +539,7 @@ class RMSBlock(nn.Module):
         else:
             a, kv_cap = attn_out, None
         x = x + (a * self.ls1 if self.ls1 is not None else a)
-        f = self.ffn(self.norm2(x))
+        f = self.ffn(self.norm2(x), pass_idx=pass_idx)
         x = x + (f * self.ls2 if self.ls2 is not None else f)
         return (x, kv_cap) if return_kv else x
 
@@ -578,7 +605,11 @@ class InnerLoopedNet(nn.Module):
             flex_kv_sharing=bool(getattr(cfg, "flex_kv_sharing", False) and cfg.loop_kv_sharing),
             zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
             qk_norm_wd=cfg.qk_norm_wd, shared_kv_mqa=cfg.shared_kv_mqa,
-            kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim, kv_nope_dim=cfg.kv_nope_dim)
+            kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim, kv_nope_dim=cfg.kv_nope_dim,
+            moe_experts=cfg.moe_experts, moe_top_k=cfg.moe_top_k,
+            moe_shared_experts=cfg.moe_shared_experts, moe_expert_hidden=cfg.moe_expert_hidden,
+            moe_n_passes=cfg.inner_loops, moe_router_mode=cfg.moe_router_mode,
+            moe_bias_lr=cfg.moe_bias_lr, moe_z_loss_weight=cfg.moe_z_loss_weight)
             for i, k in enumerate(kinds)]
         self.blocks = nn.ModuleList(blocks)
         # Pre/post blocks sit outside the loop, so they run once and are not multiplied
@@ -745,6 +776,9 @@ class InnerLoopedNet(nn.Module):
             cum = torch.zeros_like(remaining)
             acc = torch.zeros_like(m)
             passes_used = torch.zeros_like(remaining)
+        for blk in self.blocks:
+            if isinstance(blk.ffn, FineGrainedMoEFFN):
+                blk.ffn.last_aux_loss = None
         H = self.hc.expand(m) if self.hc is not None else None
         for r in range(n_passes):
             if H is not None:
@@ -767,10 +801,10 @@ class InnerLoopedNet(nn.Module):
                 caps = []
                 for i, blk in enumerate(self.blocks):
                     if self.is_attn[i]:
-                        out, kv_cap = blk(out, return_kv=True)
+                        out, kv_cap = blk(out, return_kv=True, pass_idx=r)
                         caps.append(kv_cap)
                     else:
-                        out = blk(out)
+                        out = blk(out, pass_idx=r)
                         caps.append(None)
                 captured = caps
             else:
@@ -778,7 +812,7 @@ class InnerLoopedNet(nn.Module):
                     is_attn = self.is_attn[i]
                     shared = captured[i] if (r > 0 and captured is not None and is_attn) else None
                     win = None if (r == 0 or not sharing or not is_attn) else local_w
-                    out = blk(out, shared=shared, window_override=win)
+                    out = blk(out, shared=shared, window_override=win, pass_idx=r)
             delta = out - h_in
             if self.orthogonal_write:
                 hh = h_in / h_in.norm(dim=-1, keepdim=True).clamp_min(1e-6)
@@ -1199,7 +1233,11 @@ class HNetV5ByteLM(nn.Module):
                 nn.init.normal_(mx.o_proj.weight, mean=0.0, std=std)
             elif hasattr(mx, "out_proj"):
                 nn.init.normal_(mx.out_proj.weight, mean=0.0, std=std)
-        nn.init.normal_(block.ffn.w2.weight, mean=0.0, std=std)
+        if hasattr(block.ffn, "w2"):
+            w2 = block.ffn.w2
+            nn.init.normal_(w2.weight if hasattr(w2, "weight") else w2, mean=0.0, std=std)
+        if getattr(block.ffn, "shared_ffn", None) is not None:
+            nn.init.normal_(block.ffn.shared_ffn.w2.weight, mean=0.0, std=std)
 
     def _init_weights(self, cfg: HNetV5Config):
         # 1. default init everywhere. Routers are skipped: the reference gives their q/k an
@@ -1514,7 +1552,7 @@ class HNetV5ByteLM(nn.Module):
                 h_in = inner.loop_norm(m) + inner.loop_pos[r]
                 o = h_in
                 for blk in inner.blocks:
-                    o = blk(o)
+                    o = blk(o, pass_idx=r)
                 m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
                 if inner.state_norm:
                     m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
@@ -1554,7 +1592,7 @@ class HNetV5ByteLM(nn.Module):
             h_in = inner.loop_norm(m) + inner.loop_pos[r]
             o = h_in
             for blk in inner.blocks:
-                o = blk(o)
+                o = blk(o, pass_idx=r)
             m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
             if inner.state_norm:
                 m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)

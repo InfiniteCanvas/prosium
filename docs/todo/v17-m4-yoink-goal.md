@@ -45,8 +45,8 @@ Systematically implement, ablate, and calibrate the high-leverage architectural 
 | Stage | Status | Outcome / Artifact | Commit |
 | --- | --- | --- | --- |
 | **Stage 0** | **DONE** | `docs/todo/v17-m4-yoink-goal.md` + `docs/todo/README.md` | `09ae661` |
-| **Stage 1** | **DONE** | **`1A-norm` (`1.3638` 512KB, `resample -0.248`, `recall500 +1.759`) carried to Stage 2; `1B-skvmqa` (`6.0x` KV, `recall500 +0.702`) held for Stage 3** ([`v17-norm-skvmqa`](../../benchmarks/v17-norm-skvmqa/README.md)) | *this commit* |
-| **Stage 2** | Pending | `experiments/train/moe.py`, `benchmarks/v17-looped-moe/` | — |
+| **Stage 1** | **DONE** | **`1A-norm` (`1.3638` 512KB, `resample -0.248`, `recall500 +1.759`) carried to Stage 2; `1B-skvmqa` (`6.0x` KV, `recall500 +0.702`) held for Stage 3** ([`v17-norm-skvmqa`](../../benchmarks/v17-norm-skvmqa/README.md)) | `4aa485d` |
+| **Stage 2** | **DONE** | **`2B-moe-perpass` (`1.3362` 512KB / `1.3011` trainer, `resample −0.315`, zero dead experts `min_load 0.018..0.037`) beats `2A-shared` (`1.3644`)** ([`v17-looped-moe`](../../benchmarks/v17-looped-moe/README.md)) | *this commit* |
 | **Stage 3** | Pending | `experiments/train/{sparse_msa2,bench_msa2_longctx}.py`, `benchmarks/v17-msa2-sparse/` | — |
 | **Stage 4** | Pending | `experiments/train/{dpo_ambient,mopd_v16}.py`, `benchmarks/v16-mopd/` | — |
 | **Stage 5** | Pending | `docs/todo/v17-scaleup-spec.md`, `benchmarks/v17-cal/`, findings §41 | — |

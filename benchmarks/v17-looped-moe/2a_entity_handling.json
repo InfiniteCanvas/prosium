@@ -1,0 +1,180 @@
+{
+  "eval_npy": "data/processed/v5cache/fineweb_11500mb.eval.npy",
+  "mention_template": "The stranger called himself %s. %s had come from the north, and %s was afraid. Nobody had heard of %s before, yet %s spoke as though we knew him. ",
+  "reemission_template": "%s said that %s would arrive before dawn, and %s waited all night for %s to come.",
+  "arms": {
+    "2A": {
+      "ckpt": "runs/v17-s2-moe-shared/ckpt_0015000.pt",
+      "step": 15000,
+      "n_params": 20530512,
+      "name_split": {
+        "n": 91,
+        "word_stage0": 0.5494505494505495,
+        "name_stage0": 1.0,
+        "word_stage1": 0.0,
+        "name_stage1": 0.0,
+        "ratio_stage1": 0.0
+      },
+      "boundary_dumps": [
+        {
+          "orig_word": "Communist",
+          "orig_marked": "s| a w|ay to he|lp |st|abilize the| |Comm|unist he|ld| |area|s of mainland |China|.",
+          "vaelthorn_marked": "s| a w|ay to he|lp |st|abilize the| |Va|e|l|t|h|o|r|n he|ld| |area|s of mainland |China|."
+        },
+        {
+          "orig_word": "Holocaust",
+          "orig_marked": "f| |a|ll |h|umani|ty|.\\x0aThe| |Sh|o|ah|,| or| Holocaust|,| was| the| ep|it|ome of this| evil",
+          "vaelthorn_marked": "f| |a|ll |h|umani|ty|.\\x0aThe| |Sh|o|ah|,| or| Va|e|l|t|h|o|r|n|,| w|as| the| ep|it|ome of this| evil"
+        }
+      ],
+      "recall_probe": {
+        "200": {
+          "seen": 0.5749651334509032,
+          "control": 2.9914560662139027,
+          "margin": 2.4164909327629998,
+          "margin_over_control": 0.8077975672299944,
+          "n": 4
+        },
+        "500": {
+          "seen": 1.2227870472928597,
+          "control": 2.9284809953754856,
+          "margin": 1.7056939480826259,
+          "margin_over_control": 0.5824500656743802,
+          "n": 4
+        },
+        "1000": {
+          "seen": 2.2997631428851966,
+          "control": 2.8741041271104697,
+          "margin": 0.5743409842252731,
+          "margin_over_control": 0.19983304669016874,
+          "n": 4
+        }
+      },
+      "mention_1_to_5": {
+        "familiar": {
+          "curve": [
+            0.6589,
+            0.0694,
+            0.0298,
+            0.0161,
+            0.0039
+          ],
+          "first": 0.6589,
+          "fifth": 0.0039,
+          "fall_x": 167.08
+        },
+        "invented": {
+          "curve": [
+            2.5415,
+            0.0514,
+            0.0466,
+            0.0204,
+            0.008
+          ],
+          "first": 2.5415,
+          "fifth": 0.008,
+          "fall_x": 319.49
+        },
+        "nonsense": {
+          "curve": [
+            4.7419,
+            0.1988,
+            0.0776,
+            0.057,
+            0.0266
+          ],
+          "first": 4.7419,
+          "fifth": 0.0266,
+          "fall_x": 178.37
+        },
+        "vaelthorn_only": {
+          "curve": [
+            2.8297,
+            0.0385,
+            0.0259,
+            0.0104,
+            0.0058
+          ],
+          "first": 2.8297,
+          "fifth": 0.0058
+        }
+      },
+      "re_emission": {
+        "familiar": {
+          "hits": 15,
+          "n": 18,
+          "rate": 0.8333,
+          "per_name": {
+            "Elizabeth": {
+              "hits": 6,
+              "n": 6
+            },
+            "Jonathan": {
+              "hits": 5,
+              "n": 6
+            },
+            "Charlotte": {
+              "hits": 4,
+              "n": 6
+            }
+          }
+        },
+        "invented": {
+          "hits": 17,
+          "n": 18,
+          "rate": 0.9444,
+          "per_name": {
+            "Vaelthorn": {
+              "hits": 6,
+              "n": 6
+            },
+            "Mirielle": {
+              "hits": 6,
+              "n": 6
+            },
+            "Kaelen": {
+              "hits": 5,
+              "n": 6
+            }
+          }
+        },
+        "nonsense": {
+          "hits": 11,
+          "n": 18,
+          "rate": 0.6111,
+          "per_name": {
+            "Kvrnnthq": {
+              "hits": 5,
+              "n": 6
+            },
+            "Zhaaqel": {
+              "hits": 3,
+              "n": 6
+            },
+            "Pxbmvtr": {
+              "hits": 3,
+              "n": 6
+            }
+          }
+        }
+      },
+      "vaelthorn_raw_continuations": [
+        {
+          "seed": 0,
+          "hit": true,
+          "continuation": " Vaelthorn had called on it to visit Vaelthorn and took her to the town with a bowl of water to pass her fire out of Vaelthorn. Vaelthorn said Vaelthorn would d"
+        },
+        {
+          "seed": 1,
+          "hit": true,
+          "continuation": "\n\"As Vaelthorn discusses his very sincere verse, Vaelthorn reported that Vaelthorn received an incident on his father's nineteenth-century Vaelthorn scientific "
+        },
+        {
+          "seed": 2,
+          "hit": true,
+          "continuation": " He was already born in Vaelthorn and became a person who was received by his wife.\n\"The only attractive children to hear is that the seekers who are all believ"
+        }
+      ]
+    }
+  }
+}
