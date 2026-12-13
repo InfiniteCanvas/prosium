@@ -1,0 +1,216 @@
+{
+  "per_block_pass": {
+    "0": {
+      "0": {
+        "min_load": 0.0002,
+        "max_load": 0.12012,
+        "load_cv": 0.5115,
+        "entropy": 1.9317,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.0,
+        "max_load": 0.38979,
+        "load_cv": 1.5233,
+        "entropy": 1.5771,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.0,
+        "max_load": 0.49995,
+        "load_cv": 2.0154,
+        "entropy": 1.1414,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.2101,
+        "entropy": 0.5619,
+        "max_entropy": 2.7726
+      }
+    },
+    "1": {
+      "0": {
+        "min_load": 0.0,
+        "max_load": 0.19941,
+        "load_cv": 0.9339,
+        "entropy": 1.9512,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.0,
+        "max_load": 0.4793,
+        "load_cv": 1.8513,
+        "entropy": 1.0771,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.1509,
+        "entropy": 0.7799,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.2021,
+        "entropy": 0.5605,
+        "max_entropy": 2.7726
+      }
+    },
+    "2": {
+      "0": {
+        "min_load": 0.0,
+        "max_load": 0.40625,
+        "load_cv": 1.5531,
+        "entropy": 1.837,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.1149,
+        "entropy": 0.9755,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.2653,
+        "entropy": 1.275,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.0823,
+        "entropy": 0.7141,
+        "max_entropy": 2.7726
+      }
+    },
+    "3": {
+      "0": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 1.894,
+        "entropy": 1.3864,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.0,
+        "max_load": 0.35088,
+        "load_cv": 1.8331,
+        "entropy": 1.3474,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.4977,
+        "entropy": 0.8571,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.1701,
+        "entropy": 0.8053,
+        "max_entropy": 2.7726
+      }
+    },
+    "4": {
+      "0": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 1.9064,
+        "entropy": 1.4071,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.1858,
+        "entropy": 0.9149,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.4158,
+        "entropy": 1.0755,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.5,
+        "load_cv": 2.5898,
+        "entropy": 1.1307,
+        "max_entropy": 2.7726
+      }
+    }
+  },
+  "cross_pass": {
+    "blk0": {
+      "top1_eq_vs_0": [
+        0.0637,
+        0.0002,
+        0.0296
+      ],
+      "topk_overlap_vs_0": [
+        0.1694,
+        0.0792,
+        0.1653
+      ]
+    },
+    "blk1": {
+      "top1_eq_vs_0": [
+        0.0003,
+        0.001,
+        0.0125
+      ],
+      "topk_overlap_vs_0": [
+        0.0657,
+        0.0793,
+        0.1797
+      ]
+    },
+    "blk2": {
+      "top1_eq_vs_0": [
+        0.0,
+        0.0,
+        0.7885
+      ],
+      "topk_overlap_vs_0": [
+        0.0176,
+        0.013,
+        0.4257
+      ]
+    },
+    "blk3": {
+      "top1_eq_vs_0": [
+        0.2559,
+        0.0,
+        0.0
+      ],
+      "topk_overlap_vs_0": [
+        0.3422,
+        0.0627,
+        0.0319
+      ]
+    },
+    "blk4": {
+      "top1_eq_vs_0": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "topk_overlap_vs_0": [
+        0.0454,
+        0.0959,
+        0.0777
+      ]
+    }
+  }
+}

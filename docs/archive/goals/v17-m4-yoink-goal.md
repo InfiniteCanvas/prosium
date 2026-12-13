@@ -1,7 +1,8 @@
 # v17 Goal — MiniMax M4 Architectural & Post-Training Yoink Campaign
 
 **Created:** 2026-12-10  
-**Status:** Active (Stage 0 complete; Stage 1 next)
+**Completed:** 2026-12-13  
+**Status:** DONE (Archived — Stages 0–5 complete; see active [`v17-scaleup-spec.md`](../../todo/v17-scaleup-spec.md))
 
 ---
 
@@ -45,8 +46,8 @@ Systematically implement, ablate, and calibrate the high-leverage architectural 
 | Stage | Status | Outcome / Artifact | Commit |
 | --- | --- | --- | --- |
 | **Stage 0** | **DONE** | `docs/todo/v17-m4-yoink-goal.md` + `docs/todo/README.md` | `09ae661` |
-| **Stage 1** | **DONE** | **`1A-norm` (`1.3638` 512KB, `resample -0.248`, `recall500 +1.759`) carried to Stage 2; `1B-skvmqa` (`6.0x` KV, `recall500 +0.702`) held for Stage 3** ([`v17-norm-skvmqa`](../../benchmarks/v17-norm-skvmqa/README.md)) | `4aa485d` |
-| **Stage 2** | **DONE** | **`2B-moe-perpass` (`1.3362` 512KB / `1.3011` trainer, `resample −0.315`, zero dead experts `min_load 0.018..0.037`) beats `2A-shared` (`1.3644`)** ([`v17-looped-moe`](../../benchmarks/v17-looped-moe/README.md)) | `671eaa7` |
-| **Stage 3** | **DONE** | **2K→8K extension works (`3A` Dense `1.3143` @ 158 KB/s; `3B` MSA2 Sparse `<17%` density matches within `+0.0015` bpb on 256KB `1.2854` vs `1.2839`; Flash dense SDPA wins through `M=16384`)** ([`v17-msa2-sparse`](../../benchmarks/v17-msa2-sparse/README.md)) | `cefe282` |
-| **Stage 4** | **DONE** | **Conservative DPO-v2 improves `qwen4-max` coherence (`+0.500`, `30W/5T/9L`, Gold greedy `58.9%` vs `48.4%`); 1,200-step 3-teacher Mini-MOPD retains prose (`1.1650` FW / `1.1451` EPUB) + Ambient `57.3%` + RPG `77.8%/78.3%` (near `80%` gate, `2K–2.4K` steps for `v17`)** ([`v16-mopd`](../../benchmarks/v16-mopd/README.md)) | *this commit* |
-| **Stage 5** | Pending | `docs/todo/v17-scaleup-spec.md`, `benchmarks/v17-cal/`, findings §41 | — |
+| **Stage 1** | **DONE** | **`1A-norm` (`1.3638` 512KB, `resample -0.248`, `recall500 +1.759`) carried to Stage 2; `1B-skvmqa` (`6.0x` KV, `recall500 +0.702`) held for Stage 3** ([`v17-norm-skvmqa`](../../../benchmarks/v17-norm-skvmqa/README.md)) | `4aa485d` |
+| **Stage 2** | **DONE** | **`2B-moe-perpass` (`1.3362` 512KB / `1.3011` trainer, `resample −0.315`, zero dead experts `min_load 0.018..0.037`) beats `2A-shared` (`1.3644`)** ([`v17-looped-moe`](../../../benchmarks/v17-looped-moe/README.md)) | `671eaa7` |
+| **Stage 3** | **DONE** | **2K→8K extension works (`3A` Dense `1.3143` @ 158 KB/s; `3B` MSA2 Sparse `<17%` density matches within `+0.0015` bpb on 256KB `1.2854` vs `1.2839`; Flash dense SDPA wins through `M=16384`)** ([`v17-msa2-sparse`](../../../benchmarks/v17-msa2-sparse/README.md)) | `cefe282` |
+| **Stage 4** | **DONE** | **Conservative DPO-v2 improves `qwen4-max` coherence (`+0.500`, `30W/5T/9L`, Gold greedy `58.9%` vs `48.4%`); 1,200-step 3-teacher Mini-MOPD retains prose (`1.1650` FW / `1.1451` EPUB) + Ambient `57.3%` + RPG `77.8%/78.3%` (near `80%` gate, `2K–2.4K` steps for `v17`)** ([`v16-mopd`](../../../benchmarks/v16-mopd/README.md)) | `902ce64` |
+| **Stage 5** | **DONE** | **Fixed `moe.py` BF16→FP32 autocast bug (`35.7G` vs `252G` OOM); `v17-cal-lr3e4-b5e3` (`229.42M` / `51.34M` active) beats `v16-cal` on all 4 domains (`1.8945 / 1.8955 / 1.9401 / 2.4056` 64KB; `52.9 KB/s`, `43.1G / 56.72G` RAM); locked `v17-scaleup-spec.md`** ([`v17-cal`](../../../benchmarks/v17-cal/README.md)) | *this commit* |

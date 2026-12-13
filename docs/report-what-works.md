@@ -1,7 +1,7 @@
 # What Works, and Why Combining Them Has Been Hard
 
-**Date:** 2026-12-09  
-**Scope:** Versions `v1`–`v16` and `flat-pointer` ([docs/findings.md](findings.md), [versions/README.md](../versions/README.md), [benchmarks/README.md](../benchmarks/README.md))  
+**Date:** 2026-12-13  
+**Scope:** Versions `v1`–`v17` and `flat-pointer` ([docs/findings.md](findings.md), [versions/README.md](../versions/README.md), [benchmarks/README.md](../benchmarks/README.md))  
 **Sign convention:** For all loss-ablation deltas (`abl`, `gate_zero`, `compute`, `resample`, `n_R − n_1`), **negative means the path/extra pass helps** (ablation raises loss over baseline); the uniform byte-entropy floor is `5.5452` nats (`log(256)`). Any ablation pushing loss past `5.5452` indicates a broken decoder, not removed computation.
 
 ---
@@ -16,6 +16,7 @@ Between `v13` and `v16`, **we solved multi-pass prose looping behind that 1-stag
 - **`v14` (`2.93M–6.18M`, inner topology & SFT replay):** Adopted `R=4`, `--loop-kv-sharing --loop-local-window 8` (`~1.1×` decode KV cache), uniform whole-stack looping (`pre=0, post=0`, beating Prelude–Core–Coda by `−0.0461` bpb), and `--replay-frac 0.15` (cutting post-SFT FineWeb forgetting by `92%`, `3.0443 → 1.7154` bpb).
 - **`v15a` / `v15a-cm` (`48.66M`, `256/896, L=5, R=4`, `60k–72k` steps):** Zero-graph-break `FlexKV` compilation (`124.3 KB/s` roofline); 4-pass loop strengthened monotonically (`n4 − n1 = −0.881` FW / `−1.019` EPUB in `v15a-60k`; `−1.033` FW / `−1.243` EPUB in `v15a-cm-72k`); `code+math` mid-training cut Code (`1.6489 → 0.7802`) and Math (`1.6563 → 1.1229`) while improving FineWeb (`1.2083 → 1.1990`).
 - **`v16` (`66.11M` = `49.33M` active + `16.78M` Stage-0 `ByteEngram`, `72k` steps / `9.44 GB`):** Hybrid Stage-0 `GatedDeltaNet + Attn(w=16)` (`GA`) + `E1-Stage0` causal suffix Byte Engram + `hc_count=1` beat `v15a-cm-72k` on all 4 domains (`FineWeb 1.1416`, `LN-EPUB 1.1211`, `Code 0.7020`, `Math 1.0189`), cut Stage-0 entity splitting nearly in half (`1.000 → 0.418–0.439`), surged `recall @ 500 B` (`+2.825` FW / `+2.580` EPUB), and more than doubled invented-entity re-emission (`15/18` FW, `14/18` EPUB) while keeping the 4-pass loop load-bearing (`gshare = 46.84%`, `resample = −0.90..−1.67` nats, `R=4 z = −21.4 / −42.2`).
+- **`v17` M4-Yoink Architecture & Post-Training (`229.42M` = `51.34M` active + `33.57M` Engram + `165.15M` routed MoE, calibrated; `v16` DPO + Mini-MOPD):** Stage 1–3 (`15k` FineWeb ablations + `2K → 8K` extension) validated `--zero-centered-norm --qk-norm --qk-norm-wd`, `per_pass` 16-expert `FineGrainedMoEFFN` (`−0.0276` bpb vs `1A-norm`, `0` dead experts at `15k`), and progressive `2K → 8K` Dense MHA extension (`3×` faster than gathered `sparse_msa2` up to `M = 16,384` chunks). Stage 4 on `v16` improved blind `qwen4-max` Ambient coherence by `+0.500` (`60`-step conservative DPO) and consolidated RPG/Ambient/prose into one checkpoint via 3-teacher Mini-MOPD ([`v16-mopd`](../benchmarks/v16-mopd/README.md)). Stage 5 `v17` calibration (`500` steps, `--moe-bias-lr 5e-3`) beat `v16-cal` across all four domains ([`v17-cal`](../benchmarks/v17-cal/README.md), [v17 spec](todo/v17-scaleup-spec.md)).
 
 | component / combination | status | best measured evidence | source |
 | --- | --- | --- | --- |
@@ -140,6 +141,7 @@ Separating the failure modes in §3 left a clear experimental path: drop `R=1` r
 | **`v15a-60k` (`L=5, R=4`, prose WSD)** | `48.66M` | `1.2083` | `1.1524` | `1.6489` | `1.6563` | `−1.0182` | `−0.8806` | — | `8/18` / `+2.562` |
 | **`v15a-cm-72k` (`L=5, R=4`, `code+math` WSD)** | `48.66M` | `1.1990` | `1.1748` | `0.7802` | `1.1229` | — | `−1.0334` | `46.82%` | `7/18` / `+2.192` |
 | **`v16-72k` (`S0-GDN-Hyb + E1`, `code+math` WSD)** | `49.33M + 16.78M` | **`1.1416`** | **`1.1211`** | **`0.7020`** | **`1.0189`** | **`−0.9023`** | `−0.6925` (`−0.818` EPUB) | **`46.84%`** | **`15/18` / `+2.825`** |
+| **`v17-cal` (`500`st, `ZeroNorm + per_pass MoE + E1 1M`)** | `51.34M + 33.57M` (`229.42M`) | `1.8945` (`500`st) | `1.8955` | `1.9401` | `2.4056` | `−0.0019` | `−0.0252` | `7.21%` | Ready for `72k` + `8K` |
 
 ### Locked recipe — what passed gates
 
@@ -153,8 +155,12 @@ Separating the failure modes in §3 left a clear experimental path: drop `R=1` r
 4. **WSD `code+math` mid-training + linear cooldown, and SFT pretraining replay ([findings.md](findings.md) §25, §27–§28, §33):**
    - `45/20/20/15` FineWeb/LN-EPUB/Code/Math pretraining/mid-training followed by `45/35/10/10` linear cooldown improves all four domains without FineWeb regression and keeps the 4-pass loop strengthening through step `72k`.
    - Mixing `15%` raw FineWeb sequences into RPG SFT (`--replay-frac 0.15`) cut post-SFT FineWeb 64 KB forgetting by **`92%`** (`3.0443 → 1.7154` bpb) while improving `bark_bpb` (`1.1151 → 1.0361`) and preserving strict grounding (`44.8%`).
-5. **GB10 compiler & memory stability stack ([findings.md](findings.md) §26, §32–§33):**
-   - `smooth_triton` `torch.library.triton_op` + trash-slot `chunk_fast` (`0` graph breaks under `fullgraph=True`), `--no-residual-fp32`, `--flex-kv-sharing --chunk-bucket 128`, `--compile-scope inner` with `prebuild_flex_masks` and `torch._dynamo.config.cache_size_limit = 64` (`0` `recompile_limit` warnings in `v16` Phase 2), and `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+5. **GB10 compiler & memory stability stack ([findings.md](findings.md) §26, §32–§33, §37–§41):**
+   - `smooth_triton` `torch.library.triton_op` + trash-slot `chunk_fast` (`0` graph breaks under `fullgraph=True`), `--no-residual-fp32`, `--flex-kv-sharing --chunk-bucket 128`, `--compile-scope inner` with `prebuild_flex_masks` and `torch._dynamo.config.cache_size_limit = 64` (`0` `recompile_limit` warnings), and `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`.
+6. **MiniMax M4 → `v17` upgrades & post-training (`per_pass` MoE + `ZeroCenteredRMSNorm` + `2K→8K` Dense + DPO/MOPD, [findings.md](findings.md) §37–§41):**
+   - `--zero-centered-norm --qk-norm --qk-norm-wd` stabilizes activations/logits cleanly; `per_pass` routers eliminate cross-pass `expert_bias` collapse in looped MoE (`−0.0276` bpb, `min_load = 0.018..0.037` at `15k`), and casting `torch._grouped_mm` output back to `bfloat16` avoids multi-layer `float32` autocast fallback (`35.7 GB` vs `252 GiB` OOM) while `--moe-bias-lr 5e-3` unlocks faster early routing (`1.8945 / 1.8955 / 1.9401 / 2.4056` at step `500`, beating `v16-cal`).
+   - Progressive `2K → 8K` extension with Dense MHA runs `3×` faster than unfused gathered `sparse_msa2` through `M = 16,384` chunks (`18.64 ms / 321 MB` vs `894 ms / 15.1 GB`).
+   - Post-training `v16`: conservative on-policy DPO (`60` steps, `lr=4e-6, beta=0.5, replay=0.25`) boosted blind `qwen4-max` Ambient coherence by **`+0.500`** (`30W/5T/9L`, Gold greedy `48.4% → 58.9%`), and 3-teacher Mini-MOPD consolidated RPG (`78.3%`), Ambient (`57.3%`), and base prose (`1.1650` FW / `1.1451` EPUB) into one checkpoint ([`v16-mopd`](../benchmarks/v16-mopd/README.md)).
 
 ### Controlled rejects — do not re-propose
 
@@ -167,6 +173,10 @@ Separating the failure modes in §3 left a clear experimental path: drop `R=1` r
 | **Pure recurrent Stage 0 (`S0-GDN`, `S0-M2`) & `S0-M2-Hyb`** | `v16` Stage 2 | Pure recurrent Stage 0 weakened `resample` below gate (`−0.107 / −0.154` nats); `S0-M2-Hyb` gained `−0.0115` bpb and lost recall (`0/18`) | [findings.md](findings.md) §29 |
 | **Chunk-boundary Engram (`E2-Inner`)** | `v16` Stage 3a | Only `−0.0050` bpb (`1.3921`) and regressed recall (`+0.808` vs `+1.723`, `9/18` vs `16/18`) because intra-chunk byte context was missing | [findings.md](findings.md) §30 |
 | **4-branch mHC Hyper-Connections (`HC4-mHC`)** | `v16` Stage 3b | Regressed FineWeb by **`+0.0254` bpb** (`1.3903` vs `1.3649`), halved `n6−n1` (`−0.243` vs `−0.506`), cut `recall500` (`+0.614` vs `+1.723`) | [findings.md](findings.md) §31 |
+| **`SharedKVMQAAttention` (`kv_heads=1`) in dense Stage 1** | `v17` Stage 1 | Cut KV cache `6×` (`1.3665` bpb), **but** squeezed recall (`recall500` `+1.759 → +0.702`) and narrowed `n6 − n1` (`−0.225` vs `−0.45` gate); asymmetric `d_qk != d_v` also bypassed fast Flash SDPA (`77.1` vs `18.6 ms` @ `16k`) | [findings.md](findings.md) §37, §39 |
+| **Shared router on looped MoE (`2A-moe-shared`)** | `v17` Stage 2 | Single `expert_bias` across `R=6` residual scales collapsed Pass 0 (`min_load=0.0`, `load_cv=1.68` Pass 5), halved `resample` (`−0.124`), zero bpb gain (`1.3644`) | [findings.md](findings.md) §38 |
+| **Unfused gathered `MSA2` sparse below `100 KB` (`3B`)** | `v17` Stage 3 | Quality matched `8K` Dense (`+0.00145` bpb), **but** PyTorch tensor gather ran `3×` slower end-to-end (`52.3` vs `157.7 KB/s`) until paired with a fused Triton block-sparse kernel | [findings.md](findings.md) §39 |
+| **Aggressive multi-epoch DPO (`400`st, `lr=2e-5, beta=2.0`)** | `v16` Stage 4 | Memorized `117` pairs within `100` steps (`eval_gen 1.07 → 2.73`, `ambient_scene 0%`, `−0.273` `qwen4-max` coherence, `55` non-ASCII leaks) | [findings.md](findings.md) §40 |
 
 ---
 

@@ -95,19 +95,32 @@ class FineGrainedMoEFFN(nn.Module):
     ) -> torch.Tensor:
         N, D = x_flat.shape
         K = self.top_k
-        if x_flat.is_cuda and x_flat.dtype == torch.bfloat16 and N >= 16 and hasattr(torch, "_grouped_mm"):
+        use_grouped = (
+            x_flat.is_cuda
+            and N >= 16
+            and hasattr(torch, "_grouped_mm")
+            and (
+                x_flat.dtype == torch.bfloat16
+                or (
+                    torch.is_autocast_enabled("cuda")
+                    and torch.get_autocast_dtype("cuda") == torch.bfloat16
+                )
+            )
+        )
+        if use_grouped:
+            x_in = x_flat.to(torch.bfloat16)
             flat_e = topk.reshape(-1)
             order = flat_e.argsort(stable=True)
             counts = torch.bincount(flat_e, minlength=self.num_experts).to(torch.int32)
             offs = counts.cumsum(0).to(torch.int32)
-            x_s = x_flat.unsqueeze(1).expand(-1, K, -1).reshape(-1, D)[order].contiguous()
-            h = torch._grouped_mm(x_s, self.w13.to(x_flat.dtype), offs=offs)
+            x_s = x_in.unsqueeze(1).expand(-1, K, -1).reshape(-1, D)[order].contiguous()
+            h = torch._grouped_mm(x_s, self.w13.to(torch.bfloat16), offs=offs)
             a, b = h.chunk(2, dim=-1)
-            y_s = torch._grouped_mm(F.silu(a) * b, self.w2.to(x_flat.dtype), offs=offs)
+            y_s = torch._grouped_mm(F.silu(a) * b, self.w2.to(torch.bfloat16), offs=offs)
             y_s = y_s * weights.reshape(-1).to(y_s.dtype)[order].unsqueeze(-1)
-            out_sorted = torch.zeros(N * K, D, device=x_flat.device, dtype=y_s.dtype)
+            out_sorted = torch.zeros(N * K, D, device=x_in.device, dtype=y_s.dtype)
             out_sorted.index_copy_(0, order, y_s)
-            return out_sorted.view(N, K, D).sum(dim=1)
+            return out_sorted.view(N, K, D).sum(dim=1).to(x_in.dtype)
 
         # Fallback path for CPU, FP32 unit tests, or tiny decode batches (N < 16)
         w13_sel = self.w13[topk].to(x_flat.dtype)  # [N, K, D, 2H]
