@@ -7,7 +7,7 @@ This file records verified facts, with sources. `design.md` holds the arguments 
 > **Note on section numbers.** This file grew over weeks and three numbers are used twice:
 > **§6** is both "Prose quality" and "Image input"; **§7** is both "Data — the binding
 > constraint" and "Scaling up"; **§8** is both "Environment" and "Retrofitting a pretrained
-> base". §1–§5 and §9–§36 are unique. Where another document cites §6/§7/§8, read the title in
+> base". §1–§5 and §9–§41 are unique. Where another document cites §6/§7/§8, read the title in
 > context — `AGENTS.md`'s "§7" means the data budget, while `v4-spec.md`'s "§8" means the
 > retrofit. Renumbering was rejected because it would silently repoint existing citations.
 

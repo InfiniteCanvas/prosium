@@ -1,17 +1,17 @@
 # prosium
 
-Byte-level dynamic-chunking and looped-depth language model experiments (`H-NeNeNet`), targeting creative prose and roleplay under 1B parameters on a single **ASUS Ascent GX10** (GB10, 121.6 GiB unified memory, 273 GB/s).
+Byte-level dynamic-chunking and looped-depth language model experiments (`H-NeNeNet`), targeting creative prose and roleplay under 1B parameters on a single **ASUS Ascent GX10** (GB10, `121.6 GiB` unified memory, `273 GB/s`).
 
 ---
 
-## Current State (2026-12-02 — after v12)
+## Current State (`2026-12-13` — `v16` Complete, `v17` Calibrated at `229.42M` / `51.34M` Active)
 
-- **Environment:** Host CUDA runs natively (`torch 2.15.0+cu132`, capability `(12, 1)`). Run Python **exclusively** via `uv run python ...` (`export PATH="$HOME/.local/bin:$PATH"`).
-- **2-stage H-Net vs 1-stage local codec (`v12`):**
-  - Across `v1`–`v9`, Stage 0's residual byte path and Stage 1's 9 GDN layers absorbed sequence computation, leaving the inner loop bypassed or idle.
-  - `flat-pointer` ([versions/flat-pointer/](versions/flat-pointer/README.md)) proved on **5 seeds** (200k steps) that when the loop is the sole unbypassable trunk, passes buy sequential depth (`0.167–0.199` at `R=1` vs `0.993–1.000` at `R >= 2` for `k=1`).
-  - `v12` ([versions/v12-1stage-loop/](versions/v12-1stage-loop/README.md)) removed Stage 1 (`--n-stages 1`) and put a shallow global-attention looped core directly behind `v10-a`'s `2+2` `window=16` Stage-0 local byte codec with an **untied** Eq. 4 router (`router_tie_outer=False`). At 21–22M params on 400 MB FineWeb (5k steps), **T9 Item 3 is cleared decisively**: `gate_zero = −1.158..−1.766` nats and `resample = −0.098..−0.265` nats (all well below the `5.5452` uniform floor), beating 50M `v10-a` (`1.6376–1.7045` vs `1.7509` bpb).
-- **Open architectural focus:** Eliminating the `R ∈ 1..6` Pass-1 norm spike (`14.67` vs `1.26`, where `n6 − n1 = −0.00138 ± 0.00035` nats) so extra passes deliver substantial prose capacity gains over `R=1`, plus prose-pretrained chunked retrieval. See [docs/todo/README.md](docs/todo/README.md).
+- **Environment:** Host CUDA runs natively (`torch 2.15.0+cu132`, capability `(12, 1)`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`). Run Python **exclusively** via `uv run --no-sync python ...` (`export PATH="$HOME/.local/bin:$PATH"`).
+- **Architecture arc (`v1`–`v17`):**
+  - `v1`–`v12` & `flat-pointer` ([`versions/flat-pointer/`](versions/flat-pointer/README.md), [`versions/v12-1stage-loop/`](versions/v12-1stage-loop/README.md)): Solved Stage-0/Stage-1 bypass by dropping Stage 1 (`--n-stages 1`) behind an untied `2+2` Stage-0 local byte codec.
+  - `v13`–`v15a-cm` ([`v13`](versions/v13-write-norm-loop/README.md), [`v14`](versions/v14-inner-topology/README.md), [`v15a-cm`](benchmarks/v15a-cm/README.md)): Locked `--inner-write-norm`, `R=4`, `--loop-kv-sharing --loop-local-window 8`, `FlexKV` compilation, and `45/20/20/15` FineWeb/LN-EPUB/Code/Math WSD pretraining.
+  - **`v16-72k`** ([`benchmarks/v16/`](benchmarks/v16/README.md), [`docs/findings.md`](docs/findings.md) §33–§40): `66.11M` total (`49.33M` active + `16.78M` causal Stage-0 `ByteEngram`) with hybrid `GatedDeltaNet + Attn(w=16)` Stage 0 trained for `72k` steps (`9.44 GB`, `37.08 h`), beating `v15a-cm-72k` on every domain (`FineWeb 1.1416`, `LN-EPUB 1.1211`, `Code 0.7020`, `Math 1.0189` 64 KB bpb; `15/18` invented re-emission). Fast batch-1 decode hits **`561–1,153 B/s`** via compiled static CUDA graphs ([`incremental_graph.py`](experiments/train/incremental_graph.py)), and Stage-4 post-training (`60`-step conservative on-policy DPO `+0.500` blind `qwen4-max` coherence + 3-teacher Mini-MOPD, [`benchmarks/v16-mopd/`](benchmarks/v16-mopd/README.md)) consolidated RPG (`78.3%`), Ambient (`57.3%` gold greedy), and prose retention (`1.1650` FW / `1.1451` EPUB) into one checkpoint.
+  - **`v17` M4-Yoink Scale-Up (ready for launch):** Adds `--zero-centered-norm --qk-norm --qk-norm-wd`, `per_pass` 16-expert `FineGrainedMoEFFN` (`top_k=2`, `torch._grouped_mm`), `1.05M`-entry `ByteEngram`, and progressive `2K → 8K` Dense context extension (`229.42M` total = `51.34M` active + `33.57M` Engram LUT + `165.15M` routed MoE). Multi-domain `500`-step calibration (`v17-cal-lr3e4-b5e3`, `--moe-bias-lr 5e-3`) beat `v16-cal` across all four domains (**`1.8945 / 1.8955 / 1.9401 / 2.4056`** 64 KB bpb at `43.1 GB` GPU / `56.72 GiB` RAM, `0` NaNs) and is locked in [`docs/todo/v17-scaleup-spec.md`](docs/todo/v17-scaleup-spec.md).
 
 ---
 
@@ -19,22 +19,25 @@ Byte-level dynamic-chunking and looped-depth language model experiments (`H-NeNe
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
-uv sync                                                     # verify env against uv.lock
-uv run python experiments/train/verify_paper_equations.py   # 20/20 Eq. 4-10 & App. C checks
-uv run python experiments/train/hnet_v5.py                  # 1-stage & 2-stage model self-tests
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
 
-# 1-stage local codec + shallow inner core (v12 baseline)
-uv run python experiments/train/train_v5.py \
-  --n-stages 1 --d-outer 160 --d-inner 960 \
-  --stage0-pattern A --stage0-window 16 --stage0-encoder-layers 2 --stage0-decoder-layers 2 \
-  --chunk-rate-weight 0.5 --chunk-rate-stages 0 --stage0-downsample 4.57 \
-  --inner-layers 2 --inner-loops 6 --random-passes 1,6 --inner-pattern A \
-  --inner-gate-init 1.0 --inner-pre-blocks 0 --inner-post-blocks 0 \
-  --fineweb-bytes 400000000 --gutenberg-bytes 0 --steps 5000 --abl-bytes 65536 \
-  --out /tmp/v12-smoke
+uv run --no-sync python experiments/train/verify_paper_equations.py   # 20/20 Eq. 4-10 & App. C checks
+uv run --no-sync python experiments/train/hnet_v5.py                  # 1-stage & 2-stage model self-tests
+uv run --no-sync python experiments/train/moe.py                      # FineGrainedMoEFFN CPU + BF16 _grouped_mm tests
+uv run --no-sync python experiments/train/sparse_msa2.py             # MSA2 block-sparse + lookahead unit tests
+
+# Fast v17 architecture smoke test (Stage-0 GA hybrid + ZeroCenteredRMSNorm + per_pass MoE)
+uv run --no-sync python experiments/train/train_v5.py \
+  --n-stages 1 --d-outer 256 --d-inner 384 \
+  --stage0-pattern GA --stage0-window 16 --mixer-kind gdn --stage0-encoder-layers 2 --stage0-decoder-layers 2 \
+  --chunk-rate-weight 0.5 --chunk-rate-stages 0 --ratio-loss-weight 0.03 --stage0-downsample 4.57 \
+  --inner-layers 2 --inner-loops 4 --inner-pattern A --inner-gate-init 1.0 --inner-write-norm \
+  --zero-centered-norm --qk-norm --qk-norm-wd --moe-experts 16 --moe-top-k 2 --moe-router-mode per_pass --moe-bias-lr 5e-3 \
+  --fineweb-bytes 400000000 --gutenberg-bytes 0 --steps 200 --batch-size 8 --abl-bytes 65536 \
+  --out /tmp/v17-smoke
 ```
 
-Always check `ps -eo pid,etime,cmd | grep "[p]ython3 experiments"` before starting a GPU job, and run `tools/collect/check_mount.sh` before anything that writes under `data/`. Read [`AGENTS.md`](AGENTS.md) before changing code or proposing experiments.
+For full `v17` `0 → 60k → 72k → +2k (8K)` pretraining commands (`~51 h` on GB10), see [`docs/todo/v17-scaleup-spec.md`](docs/todo/v17-scaleup-spec.md). Always check `ps -eo pid,etime,cmd | grep "[p]ython3 experiments"` before starting a GPU job, and run `tools/collect/check_mount.sh` before anything reading or writing `data/`. Read [`AGENTS.md`](AGENTS.md) before changing code or proposing experiments.
 
 ---
 
@@ -43,10 +46,11 @@ Always check `ps -eo pid,etime,cmd | grep "[p]ython3 experiments"` before starti
 | path | purpose |
 | --- | --- |
 | [`AGENTS.md`](AGENTS.md) | Operating rules, hardware/env constraints, and recorded project lessons |
-| [`docs/`](docs/README.md) | Current verified truth (`findings.md`, `provenance.md`, `seeds.md`, `corpus-status.md`) |
-| [`docs/todo/`](docs/todo/README.md) | Prioritized open experiments, remaining Review 4 items, and deferred tracks |
-| [`docs/archive/`](docs/archive/README.md) | Superseded goals, audits, Revision 4 snapshot, historical specs, diagrams, probe JSONs |
-| [`versions/`](versions/README.md) | Active/milestone versions (`v12-1stage-loop/`, `flat-pointer/`) and `archive/` (`v1`–`v11`) |
-| [`experiments/`](experiments/README.md) | Active training/probe harness (`train/`) and retired scripts/launchers (`archive/`) |
-| [`tools/`](tools/) | Corpus collection/cleaning (`collect/`), RPG SFT generator (`sft/`), diagrammer (`viz/`) |
+| [`benchmarks/`](benchmarks/README.md) | Promoted evaluation tables, JSON metrics, and generation panels (`v15a-cm`, `v16`, `v16-mopd`, `v17-*`) |
+| [`docs/`](docs/README.md) | Current verified truth (`findings.md` §1–§41, `report-what-works.md`, `provenance.md`, `seeds.md`, `corpus-status.md`) |
+| [`docs/todo/`](docs/todo/README.md) | Active specs and open tracks (`v17-scaleup-spec.md`, deferred Review 4 & eval items) |
+| [`docs/archive/`](docs/archive/README.md) | Completed goals (`v17-m4-yoink-goal.md`, `v16-*`), audits, Revision 4 snapshot, historical specs, diagrams |
+| [`versions/`](versions/README.md) | Active/milestone versions (`flat-pointer/`, `v12-1stage-loop/`, `v13-write-norm-loop/`, `v14-inner-topology/`) and `archive/` (`v1`–`v11`) |
+| [`experiments/`](experiments/README.md) | Active training, post-training (`dpo_ambient.py`, `mopd_v16.py`), decode, and probe harness (`train/`) + `archive/` |
+| [`tools/`](tools/) | Corpus collection/cleaning (`collect/`), RPG & ambient SFT generators (`sft/`), diagrammer (`viz/`) |
 | `data/` | Corpora (`raw/`, `processed/` symlinked to external USB4 drive; `private/` on internal SSD; gitignored) |

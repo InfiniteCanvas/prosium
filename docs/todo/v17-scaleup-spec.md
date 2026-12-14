@@ -34,6 +34,8 @@
 
 ## 3. Sequential Launch Commands (`tmux`, Phase 1 → Phase 2 → Phase 3)
 
+The 5-source mix (`35/10/20/20/15` in Phase 1 → `30/15/35/10/10` in Phase 2/3) ups both LN-EPUB and Gutenberg during cooldown for richer narrative and archaic/period NPC register.
+
 ```bash
 cd /home/chaana/repos/prosium
 export PATH="$HOME/.local/bin:$PATH"
@@ -58,7 +60,7 @@ MODEL_ARGS=(
 )
 
 CORPUS_ARGS=(
-  --fineweb-bytes 11500000000 --gutenberg-bytes 0
+  --fineweb-bytes 11500000000 --gutenberg-bytes 11500000000
   --code-bytes 6000000000 --math-bytes 4000000000
   --epub-npy data/processed/v5cache/ln_epub_train.npy
   --epub-eval-npy data/processed/v5cache/ln_epub_eval.npy
@@ -69,7 +71,7 @@ uv run --no-sync python experiments/train/train_v5.py \
   --out runs/v17-phase1 \
   "${MODEL_ARGS[@]}" "${CORPUS_ARGS[@]}" \
   --moe-bias-lr 5e-3 \
-  --source-weights fineweb=0.45,epub=0.20,code=0.20,math=0.15 \
+  --source-weights fineweb=0.35,gutenberg=0.10,epub=0.20,code=0.20,math=0.15 \
   --steps 60000 --batch-size 32 --grad-accum 2 --block-size 2048 \
   --lr 3e-4 --lr-mults 3.0,1.7,0.9 --warmup-frac 0.05 --decay-frac 0.0 \
   --eval-every 2000 --eval-batches 10 --log-every 100 \
@@ -82,7 +84,7 @@ uv run --no-sync python experiments/train/train_v5.py \
   --out runs/v17-cool --resume runs/v17-phase1/ckpt_0060000.pt \
   "${MODEL_ARGS[@]}" "${CORPUS_ARGS[@]}" \
   --moe-bias-lr 1e-3 \
-  --source-weights fineweb=0.45,epub=0.35,code=0.10,math=0.10 \
+  --source-weights fineweb=0.30,gutenberg=0.15,epub=0.35,code=0.10,math=0.10 \
   --steps 72000 --batch-size 32 --grad-accum 2 --block-size 2048 \
   --lr 3e-4 --lr-mults 3.0,1.7,0.9 --warmup-frac 0.0 --decay-frac 0.1667 \
   --eval-every 2000 --eval-batches 10 --log-every 100 \
@@ -95,7 +97,7 @@ uv run --no-sync python experiments/train/train_v5.py \
   --out runs/v17-8k --init-from runs/v17-cool/ckpt_0072000.pt \
   "${MODEL_ARGS[@]}" "${CORPUS_ARGS[@]}" \
   --moe-bias-lr 0.0 \
-  --source-weights fineweb=0.45,epub=0.35,code=0.10,math=0.10 \
+  --source-weights fineweb=0.30,gutenberg=0.15,epub=0.35,code=0.10,math=0.10 \
   --steps 2000 --batch-size 8 --grad-accum 8 --block-size 8192 \
   --lr 1e-4 --lr-mults 1.0,1.0,1.0 --warmup-frac 0.1 --decay-frac 0.5 \
   --eval-every 500 --eval-batches 10 --log-every 50 \

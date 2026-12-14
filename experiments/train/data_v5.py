@@ -261,7 +261,6 @@ class MixedCorpus:
 
     # ------------------------------------------------------------------ sources
     def _fineweb(self, path, quota, eval_bytes, min_doc_bytes, cache_dir, verbose):
-        path = _resolve(path, "fineweb_edu.jsonl")
         cache = self._cache(cache_dir, f"fineweb_{quota // 1_000_000}mb")
         if cache is not None:
             train, ev = cache
@@ -269,6 +268,7 @@ class MixedCorpus:
                 print(f"MixedCorpus fineweb: cache {train.nbytes/1e9:.2f} GB, "
                       f"eval {ev.nbytes/1e6:.0f} MB", flush=True)
             return train, ev
+        path = _resolve(path, "fineweb_edu.jsonl")
         docs: list[bytes] = []
         evdocs: list[bytes] = []
         total = ev_total = 0
@@ -307,20 +307,22 @@ class MixedCorpus:
 
     def _gutenberg(self, path, split_path, quota, eval_bytes, min_doc_bytes,
                    cache_dir, verbose):
-        path = _resolve(path, "gutenberg_norm.jsonl")
-        split_path = _resolve(split_path, "splits/gutenberg_split.json")
         name = f"gutenberg_{quota // 1_000_000}mb"
         cache = self._cache(cache_dir, name)
         if cache is not None:
             train, ev = cache
             probe = self._probe_from_cache(cache_dir, name)
             if probe is None:
+                path = _resolve(path, "gutenberg_norm.jsonl")
+                split_path = _resolve(split_path, "splits/gutenberg_split.json")
                 probe = self._probe_from_source(path, split_path)
                 self._probe_to_cache(cache_dir, name, probe)
             if verbose:
                 print(f"MixedCorpus gutenberg: cache {train.nbytes/1e9:.2f} GB, "
                       f"eval {ev.nbytes/1e6:.0f} MB, probe docs {len(probe)}", flush=True)
             return train, ev, probe
+        path = _resolve(path, "gutenberg_norm.jsonl")
+        split_path = _resolve(split_path, "splits/gutenberg_split.json")
         heldout = load_heldout_works(split_path)
         docs: list[bytes] = []
         evdocs: list[bytes] = []
