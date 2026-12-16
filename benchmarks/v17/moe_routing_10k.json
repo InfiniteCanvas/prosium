@@ -1,0 +1,219 @@
+{
+  "per_block_pass": {
+    "0": {
+      "0": {
+        "min_load": 0.00977,
+        "max_load": 0.1167,
+        "load_cv": 0.4678,
+        "entropy": 2.2768,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.00958,
+        "max_load": 0.17633,
+        "load_cv": 0.7048,
+        "entropy": 2.2339,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.00018,
+        "max_load": 0.14325,
+        "load_cv": 0.6483,
+        "entropy": 1.9031,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.14325,
+        "load_cv": 0.6159,
+        "entropy": 1.5399,
+        "max_entropy": 2.7726
+      }
+    },
+    "1": {
+      "0": {
+        "min_load": 0.02319,
+        "max_load": 0.1087,
+        "load_cv": 0.4635,
+        "entropy": 2.2148,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.00146,
+        "max_load": 0.2077,
+        "load_cv": 0.8292,
+        "entropy": 2.2285,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.0,
+        "max_load": 0.18591,
+        "load_cv": 0.8716,
+        "entropy": 1.4886,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.00031,
+        "max_load": 0.12848,
+        "load_cv": 0.5968,
+        "entropy": 1.3596,
+        "max_entropy": 2.7726
+      }
+    },
+    "2": {
+      "0": {
+        "min_load": 0.02246,
+        "max_load": 0.09961,
+        "load_cv": 0.3688,
+        "entropy": 2.0905,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.01001,
+        "max_load": 0.15747,
+        "load_cv": 0.6007,
+        "entropy": 2.2914,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.008,
+        "max_load": 0.12372,
+        "load_cv": 0.5657,
+        "entropy": 1.584,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.23566,
+        "load_cv": 0.9727,
+        "entropy": 1.107,
+        "max_entropy": 2.7726
+      }
+    },
+    "3": {
+      "0": {
+        "min_load": 0.00543,
+        "max_load": 0.12756,
+        "load_cv": 0.5273,
+        "entropy": 1.945,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.01611,
+        "max_load": 0.12701,
+        "load_cv": 0.4953,
+        "entropy": 1.9976,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.00085,
+        "max_load": 0.13214,
+        "load_cv": 0.6336,
+        "entropy": 1.9784,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.2793,
+        "load_cv": 1.2508,
+        "entropy": 1.2899,
+        "max_entropy": 2.7726
+      }
+    },
+    "4": {
+      "0": {
+        "min_load": 0.00055,
+        "max_load": 0.1048,
+        "load_cv": 0.531,
+        "entropy": 1.999,
+        "max_entropy": 2.7726
+      },
+      "1": {
+        "min_load": 0.00012,
+        "max_load": 0.13336,
+        "load_cv": 0.5974,
+        "entropy": 2.1816,
+        "max_entropy": 2.7726
+      },
+      "2": {
+        "min_load": 0.00085,
+        "max_load": 0.19208,
+        "load_cv": 0.8069,
+        "entropy": 2.0746,
+        "max_entropy": 2.7726
+      },
+      "3": {
+        "min_load": 0.0,
+        "max_load": 0.19208,
+        "load_cv": 1.018,
+        "entropy": 2.0585,
+        "max_entropy": 2.7726
+      }
+    }
+  },
+  "cross_pass": {
+    "blk0": {
+      "top1_eq_vs_0": [
+        0.0568,
+        0.1403,
+        0.0566
+      ],
+      "topk_overlap_vs_0": [
+        0.1203,
+        0.2003,
+        0.1257
+      ]
+    },
+    "blk1": {
+      "top1_eq_vs_0": [
+        0.0284,
+        0.0558,
+        0.0498
+      ],
+      "topk_overlap_vs_0": [
+        0.0768,
+        0.1166,
+        0.1279
+      ]
+    },
+    "blk2": {
+      "top1_eq_vs_0": [
+        0.0931,
+        0.0731,
+        0.0879
+      ],
+      "topk_overlap_vs_0": [
+        0.1672,
+        0.1686,
+        0.1389
+      ]
+    },
+    "blk3": {
+      "top1_eq_vs_0": [
+        0.3958,
+        0.1539,
+        0.1348
+      ],
+      "topk_overlap_vs_0": [
+        0.3177,
+        0.2065,
+        0.1415
+      ]
+    },
+    "blk4": {
+      "top1_eq_vs_0": [
+        0.1636,
+        0.2035,
+        0.1052
+      ],
+      "topk_overlap_vs_0": [
+        0.2177,
+        0.2411,
+        0.2054
+      ]
+    }
+  },
+  "ckpt": "runs/v17-phase1/ckpt_0010000.pt",
+  "step": 10000,
+  "eval_bytes": 32768
+}

@@ -1,0 +1,65 @@
+{
+ "ckpt": "runs/v17-8k/ckpt_0002000.pt",
+ "step": 2000,
+ "buffer": "--eval-npy data/processed/v5cache/gutenberg_11500mb.eval.npy",
+ "buffer_bytes": 65536,
+ "n_windows": 32,
+ "units": "nats",
+ "sign": "negative = the path helps",
+ "seed": 999999,
+ "full_loss": 0.8021651934832335,
+ "full_bpb": 1.1572797466119968,
+ "uniform_floor": 5.545177444479562,
+ "results": {
+  "abl": {
+   "loss": 2.0254044383764267,
+   "past_uniform_floor": false,
+   "delta_mean": -1.2232392448931932,
+   "delta_std": 0.16162499271172312,
+   "delta_sem": 0.028571532088921433
+  },
+  "gate_zero": {
+   "loss": 3.000636726617813,
+   "past_uniform_floor": false,
+   "delta_mean": -2.1984715331345797,
+   "delta_std": 0.07845096940176295,
+   "delta_sem": 0.013868303113661232
+  },
+  "compute": {
+   "loss": 2.1990417949855328,
+   "past_uniform_floor": false,
+   "delta_mean": -1.3968766015022993,
+   "delta_std": 0.16615975420121737,
+   "delta_sem": 0.02937317223899268
+  },
+  "resample": {
+   "loss": 2.133945319801569,
+   "past_uniform_floor": false,
+   "delta_mean": -1.3317801263183355,
+   "delta_std": 0.15428537772396178,
+   "delta_sem": 0.027274059206635316
+  }
+ },
+ "pass_curve": {
+  "loss_by_n": {
+   "n1": 1.1077040936797857,
+   "n2": 0.8932376448065042,
+   "n3": 0.8240330014377832,
+   "n4": 0.8021651934832335
+  },
+  "delta_vs_n1": {
+   "n2-n1": {
+    "mean": -0.21446644887328148,
+    "sem": 0.004074696732230717
+   },
+   "n3-n1": {
+    "mean": -0.2836710922420025,
+    "sem": 0.005654649488578
+   },
+   "n4-n1": {
+    "mean": -0.3055389001965523,
+    "sem": 0.006100985836495458
+   }
+  }
+ }
+}

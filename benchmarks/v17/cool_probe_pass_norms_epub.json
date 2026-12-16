@@ -1,0 +1,39 @@
+{
+  "init_rms": 0.27386,
+  "passes": [
+    {
+      "pass": 1,
+      "step_rms": 0.75328,
+      "m_rms": 0.80906,
+      "cos_prev": 0.33767,
+      "cos_step": 0.02737,
+      "rel_move": 2.75061
+    },
+    {
+      "pass": 2,
+      "step_rms": 0.97067,
+      "m_rms": 1.44942,
+      "cos_prev": 0.76306,
+      "cos_step": 0.29094,
+      "rel_move": 1.19975
+    },
+    {
+      "pass": 3,
+      "step_rms": 1.24042,
+      "m_rms": 2.27646,
+      "cos_prev": 0.85585,
+      "cos_step": 0.4138,
+      "rel_move": 0.85581
+    },
+    {
+      "pass": 4,
+      "step_rms": 1.49219,
+      "m_rms": 3.29249,
+      "cos_prev": 0.92362,
+      "cos_step": 0.51292,
+      "rel_move": 0.65549
+    }
+  ],
+  "ckpt": "runs/v17-cool/ckpt_0072000.pt",
+  "buffer": "--eval-npy data/processed/v5cache/ln_epub_eval.npy"
+}
