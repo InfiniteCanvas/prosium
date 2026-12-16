@@ -28,6 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "experiments/train"))
 from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM  # noqa: E402
+from moe import collect_moe_aux_loss  # noqa: E402
 from probe_cot_pair import build_cfg  # noqa: E402
 
 LN2 = math.log(2)
@@ -363,6 +364,9 @@ def main() -> int:
             + 0.5 * chunk_rate_loss(b_ste_v.mean(), 1.0 / cfg.stage0_downsample_factor)
         )
         total = loss_lm + loss_rt
+        moe_aux = collect_moe_aux_loss(model)
+        if moe_aux is not None:
+            total = total + moe_aux
         opt.zero_grad(set_to_none=True)
         total.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)

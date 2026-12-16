@@ -1,0 +1,1134 @@
+{
+  "ckpt": "runs/v17-mopd/ckpt_best.pt",
+  "step": 2400,
+  "n_params": 229418000,
+  "eval_data": "runs/v13-step3/rpg_data/rpg_eval.jsonl",
+  "gen_seed": 1234,
+  "loss_metrics": {
+    "n_rows": 540,
+    "bark_weighted_nats": 0.06988,
+    "bark_weighted_bpb": 0.10081,
+    "bark_mean_nats": 0.0829,
+    "bark_mean_bpb": 0.1196,
+    "bark_sem_nats": 0.00513,
+    "bark_sem_bpb": 0.0074,
+    "fact_n_rows": 392,
+    "fact_weighted_nats": 0.02841,
+    "fact_weighted_bpb": 0.04099,
+    "fact_mean_bpb": 0.0494,
+    "fact_sem_bpb": 0.00506,
+    "gshare_pct": 47.24,
+    "breakdowns": {
+      "by_mode": {
+        "slot": {
+          "n": 108,
+          "nats": 0.05356,
+          "bpb": 0.07727,
+          "sem_bpb": 0.00709
+        },
+        "paraphrase": {
+          "n": 432,
+          "nats": 0.09024,
+          "bpb": 0.13019,
+          "sem_bpb": 0.00901
+        }
+      },
+      "fact_bearing": {
+        "n": 392,
+        "nats": 0.05989,
+        "bpb": 0.08641,
+        "sem_bpb": 0.00465
+      },
+      "factless": {
+        "n": 148,
+        "nats": 0.14384,
+        "bpb": 0.20752,
+        "sem_bpb": 0.02254
+      },
+      "single_turn": {
+        "n": 312,
+        "nats": 0.09579,
+        "bpb": 0.1382,
+        "sem_bpb": 0.01188
+      },
+      "multi_turn": {
+        "n": 228,
+        "nats": 0.06526,
+        "bpb": 0.09416,
+        "sem_bpb": 0.0062
+      },
+      "by_intent": {
+        "greet": {
+          "n": 59,
+          "nats": 0.05731,
+          "bpb": 0.08268,
+          "sem_bpb": 0.01227
+        },
+        "quest": {
+          "n": 71,
+          "nats": 0.06665,
+          "bpb": 0.09616,
+          "sem_bpb": 0.00963
+        },
+        "rumor": {
+          "n": 62,
+          "nats": 0.02999,
+          "bpb": 0.04327,
+          "sem_bpb": 0.00433
+        },
+        "gossip": {
+          "n": 66,
+          "nats": 0.05856,
+          "bpb": 0.08448,
+          "sem_bpb": 0.00978
+        },
+        "trade": {
+          "n": 65,
+          "nats": 0.10003,
+          "bpb": 0.14432,
+          "sem_bpb": 0.01805
+        },
+        "warn": {
+          "n": 69,
+          "nats": 0.04549,
+          "bpb": 0.06563,
+          "sem_bpb": 0.00532
+        },
+        "refuse": {
+          "n": 38,
+          "nats": 0.18919,
+          "bpb": 0.27294,
+          "sem_bpb": 0.04836
+        },
+        "farewell": {
+          "n": 70,
+          "nats": 0.09388,
+          "bpb": 0.13543,
+          "sem_bpb": 0.01653
+        },
+        "none": {
+          "n": 40,
+          "nats": 0.1882,
+          "bpb": 0.27151,
+          "sem_bpb": 0.06072
+        }
+      }
+    },
+    "ablations": {
+      "n": 540,
+      "uniform_floor": 5.545177444479562,
+      "gate_zero": {
+        "ablated_nats": 3.25805,
+        "ablated_bpb": 4.70037,
+        "past_uniform_floor": false,
+        "delta_nats": -3.17515,
+        "delta_sem_nats": 0.01549,
+        "delta_bpb": -4.58077
+      },
+      "resample": {
+        "ablated_nats": 3.08831,
+        "ablated_bpb": 4.45549,
+        "past_uniform_floor": false,
+        "delta_nats": -3.00541,
+        "delta_sem_nats": 0.02594,
+        "delta_bpb": -4.33589
+      }
+    },
+    "pass_curve": [
+      {
+        "pass": 1,
+        "nats": 0.8499,
+        "bpb": 1.22615
+      },
+      {
+        "pass": 2,
+        "nats": 0.31629,
+        "bpb": 0.45631,
+        "adj_delta_nats": -0.53361,
+        "adj_delta_sem": 0.00664,
+        "cum_delta_nats": -0.53361,
+        "cum_delta_sem": 0.00664
+      },
+      {
+        "pass": 3,
+        "nats": 0.12311,
+        "bpb": 0.17761,
+        "adj_delta_nats": -0.19318,
+        "adj_delta_sem": 0.00462,
+        "cum_delta_nats": -0.72679,
+        "cum_delta_sem": 0.00884
+      },
+      {
+        "pass": 4,
+        "nats": 0.0829,
+        "bpb": 0.1196,
+        "adj_delta_nats": -0.04021,
+        "adj_delta_sem": 0.00202,
+        "cum_delta_nats": -0.767,
+        "cum_delta_sem": 0.00948
+      }
+    ]
+  },
+  "reference_diversity": {
+    "distinct_1": 0.0937,
+    "distinct_2": 0.3244,
+    "distinct_3": 0.4855,
+    "rep_3_rate": 0.0037,
+    "rep_4_rate": 0.0,
+    "unique_bark_frac": 0.9019,
+    "mean_words": 14.61,
+    "p95_words": 26,
+    "mean_bytes": 73.53
+  },
+  "generation": {
+    "greedy": {
+      "n": 540,
+      "format": {
+        "clean_eos": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "no_header_leak": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "ascii_no_digits": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "valid_sentences": {
+          "rate": 0.9907,
+          "correct": 535,
+          "n": 540,
+          "ci95": [
+            0.9785,
+            0.996
+          ]
+        },
+        "format_pass": {
+          "rate": 0.9907,
+          "correct": 535,
+          "n": 540,
+          "ci95": [
+            0.9785,
+            0.996
+          ]
+        }
+      },
+      "grounding": {
+        "fact_required_all": {
+          "rate": 0.8469,
+          "correct": 332,
+          "n": 392,
+          "ci95": [
+            0.8079,
+            0.8792
+          ]
+        },
+        "slot_token_pass": {
+          "rate": 0.9074,
+          "correct": 98,
+          "n": 108,
+          "ci95": [
+            0.8379,
+            0.9489
+          ]
+        },
+        "paraphrase_entity_pass": {
+          "rate": 0.8239,
+          "correct": 234,
+          "n": 284,
+          "ci95": [
+            0.7754,
+            0.8638
+          ]
+        },
+        "multifact_rumor_pass": {
+          "rate": 0.8047,
+          "correct": 103,
+          "n": 128,
+          "ci95": [
+            0.7276,
+            0.8641
+          ]
+        },
+        "no_confabulation_factless": {
+          "rate": 1.0,
+          "correct": 148,
+          "n": 148,
+          "ci95": [
+            0.9747,
+            1.0
+          ]
+        },
+        "no_example_echo": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "grounding_pass": {
+          "rate": 0.8889,
+          "correct": 480,
+          "n": 540,
+          "ci95": [
+            0.8596,
+            0.9127
+          ]
+        },
+        "full_strict_pass": {
+          "rate": 0.8796,
+          "correct": 475,
+          "n": 540,
+          "ci95": [
+            0.8495,
+            0.9044
+          ]
+        }
+      },
+      "accent_markers": {
+        "overall_gen_rate": 0.6389,
+        "overall_ref_rate": 0.75,
+        "by_role": {
+          "beggar": {
+            "n": 30,
+            "gen_rate": 0.6667,
+            "ref_rate": 0.9
+          },
+          "child": {
+            "n": 30,
+            "gen_rate": 1.0,
+            "ref_rate": 1.0
+          },
+          "fisher": {
+            "n": 30,
+            "gen_rate": 0.5333,
+            "ref_rate": 0.7333
+          },
+          "priest": {
+            "n": 30,
+            "gen_rate": 0.6,
+            "ref_rate": 0.8333
+          },
+          "sailor": {
+            "n": 30,
+            "gen_rate": 0.2,
+            "ref_rate": 0.4
+          },
+          "scholar": {
+            "n": 30,
+            "gen_rate": 0.8333,
+            "ref_rate": 0.6333
+          }
+        }
+      },
+      "diversity": {
+        "distinct_1": 0.0808,
+        "distinct_2": 0.2689,
+        "distinct_3": 0.3994,
+        "rep_3_rate": 0.0241,
+        "rep_4_rate": 0.013,
+        "unique_bark_frac": 0.7722,
+        "mean_words": 14.65,
+        "p95_words": 26,
+        "mean_bytes": 73.46
+      },
+      "memorization": {
+        "exact_train_match_fact_bearing": 0.2372,
+        "exact_train_match_factless": 0.9324,
+        "substr_gt50_train_rate": 0.2537
+      }
+    },
+    "sampled_t0.7_p0.9": {
+      "n": 540,
+      "format": {
+        "clean_eos": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "no_header_leak": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "ascii_no_digits": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "valid_sentences": {
+          "rate": 0.9889,
+          "correct": 534,
+          "n": 540,
+          "ci95": [
+            0.976,
+            0.9949
+          ]
+        },
+        "format_pass": {
+          "rate": 0.9889,
+          "correct": 534,
+          "n": 540,
+          "ci95": [
+            0.976,
+            0.9949
+          ]
+        }
+      },
+      "grounding": {
+        "fact_required_all": {
+          "rate": 0.8291,
+          "correct": 325,
+          "n": 392,
+          "ci95": [
+            0.7887,
+            0.8631
+          ]
+        },
+        "slot_token_pass": {
+          "rate": 0.8333,
+          "correct": 90,
+          "n": 108,
+          "ci95": [
+            0.7519,
+            0.8919
+          ]
+        },
+        "paraphrase_entity_pass": {
+          "rate": 0.8275,
+          "correct": 235,
+          "n": 284,
+          "ci95": [
+            0.7792,
+            0.867
+          ]
+        },
+        "multifact_rumor_pass": {
+          "rate": 0.7734,
+          "correct": 99,
+          "n": 128,
+          "ci95": [
+            0.6936,
+            0.8374
+          ]
+        },
+        "no_confabulation_factless": {
+          "rate": 1.0,
+          "correct": 148,
+          "n": 148,
+          "ci95": [
+            0.9747,
+            1.0
+          ]
+        },
+        "no_example_echo": {
+          "rate": 1.0,
+          "correct": 540,
+          "n": 540,
+          "ci95": [
+            0.9929,
+            1.0
+          ]
+        },
+        "grounding_pass": {
+          "rate": 0.8759,
+          "correct": 473,
+          "n": 540,
+          "ci95": [
+            0.8454,
+            0.9011
+          ]
+        },
+        "full_strict_pass": {
+          "rate": 0.8648,
+          "correct": 467,
+          "n": 540,
+          "ci95": [
+            0.8334,
+            0.8911
+          ]
+        }
+      },
+      "accent_markers": {
+        "overall_gen_rate": 0.6833,
+        "overall_ref_rate": 0.75,
+        "by_role": {
+          "beggar": {
+            "n": 30,
+            "gen_rate": 0.8,
+            "ref_rate": 0.9
+          },
+          "child": {
+            "n": 30,
+            "gen_rate": 1.0,
+            "ref_rate": 1.0
+          },
+          "fisher": {
+            "n": 30,
+            "gen_rate": 0.6333,
+            "ref_rate": 0.7333
+          },
+          "priest": {
+            "n": 30,
+            "gen_rate": 0.7667,
+            "ref_rate": 0.8333
+          },
+          "sailor": {
+            "n": 30,
+            "gen_rate": 0.3,
+            "ref_rate": 0.4
+          },
+          "scholar": {
+            "n": 30,
+            "gen_rate": 0.6,
+            "ref_rate": 0.6333
+          }
+        }
+      },
+      "diversity": {
+        "distinct_1": 0.0877,
+        "distinct_2": 0.3042,
+        "distinct_3": 0.4618,
+        "rep_3_rate": 0.0278,
+        "rep_4_rate": 0.0167,
+        "unique_bark_frac": 0.8667,
+        "mean_words": 14.66,
+        "p95_words": 26,
+        "mean_bytes": 73.51
+      },
+      "memorization": {
+        "exact_train_match_fact_bearing": 0.2423,
+        "exact_train_match_factless": 0.8378,
+        "substr_gt50_train_rate": 0.2426
+      }
+    }
+  },
+  "panel_samples": [
+    {
+      "id": 0,
+      "role": "bandit",
+      "intent": "refuse",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: loud, coarse\n### player: I've earned that much.\n### intent: refuse\n### facts: none\n### reply: ",
+      "reference": "No. Not for that price.",
+      "required": [],
+      "greedy": {
+        "reply": "No. Not for that price.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "No. And no, you cannot talk me into it.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 1,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "paraphrase",
+      "n_turns": 2,
+      "prompt": "### role: bandit\n### voice: coarse, blunt, loud\n### said: \"You are alive because I have not decided otherwise today.\"\n### player: Who do people avoid?\n### intent: gossip\n### facts: the reeve's daughter | the burnt granary | They are to be married and nobody's happy.\n### reply: Street talk about the reeve's daughter at the burnt granary: They are to be married and nobody's happy. That one is free.\n### player: What's the news?\n### intent: rumor\n### facts: the reeve's daughter | the cellar under the tavern | They are to be married and nobody's happy.\n### reply: ",
+      "reference": "They were talking about the reeve's daughter at the cellar under the tavern. They are to be married and nobody's happy. That is worth something.",
+      "required": [
+        [
+          "rumor",
+          "They are to be married and nobody's happy."
+        ],
+        [
+          "rumor_who",
+          "the reeve's daughter"
+        ],
+        [
+          "fact",
+          "the cellar under the tavern"
+        ]
+      ],
+      "greedy": {
+        "reply": "They were talking about the reeve's daughter at the cellar under the tavern. They are to be married and nobody's happy. That is worth something.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "Word about the reeve's daughter at the cellar under the tavern was about the reeve's daughter. They are to be married and nobody's happy. Yeah.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 2,
+      "role": "bandit",
+      "intent": "greet",
+      "mode": "paraphrase",
+      "n_turns": 2,
+      "prompt": "### role: bandit\n### voice: coarse, mercenary\n### said: \"Bring the money. Bring nothing else.\"\n### said: \"One job, one price. I do not take complaints after.\"\n### said: \"I do not know your name and I do not want it. Names turn into debts.\"\n### player: What's the mood here?\n### intent: gossip\n### facts: {{rumor_who}} | the fish market | They are to be married and nobody's happy.\n### reply: They talk about {{rumor_who}} at the fish market. They are to be married and nobody's happy. Everyone is scared of it.\n### player: Any news?\n### intent: greet\n### facts: the woods | the door's never shut for someone with a question\n### reply: ",
+      "reference": "Nobody told you I would be at the woods. You are here anyway. Say it.",
+      "required": [
+        [
+          "fact",
+          "the woods"
+        ]
+      ],
+      "greedy": {
+        "reply": "You want a name? Grull. Something else costs more, and I am at the woods.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "You found me at the woods. Good. Do not look pleased.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 3,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: blunt, mercenary\n### said: \"The road is bad tonight. I will still go, and I am charging you for the walking.\"\n### said: \"One job, one price. I do not take complaints after.\"\n### player: What are people saying?\n### intent: rumor\n### facts: the reeve's daughter | the shrine in the hollow | They are to be married and nobody's happy.\n### reply: ",
+      "reference": "Ask at the shrine in the hollow about the reeve's daughter and you will get they are to be married and nobody's happy. I am not the only one selling it.",
+      "required": [
+        [
+          "fact",
+          "the shrine in the hollow"
+        ],
+        [
+          "rumor",
+          "They are to be married and nobody's happy."
+        ],
+        [
+          "rumor_who",
+          "the reeve's daughter"
+        ]
+      ],
+      "greedy": {
+        "reply": "They were talking about the reeve's daughter at the shrine in the hollow that evening. They are to be married and nobody's happy. That is worth something.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "They were talking about the reeve's daughter at the shrine in the hollow that evening. They are to be married and nobody has heard. I heard it at the bench.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      }
+    },
+    {
+      "id": 4,
+      "role": "bandit",
+      "intent": "farewell",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: mercenary, loud, blunt\n### player: That's me for now.\n### intent: farewell\n### facts: none\n### reply: ",
+      "reference": "Go on. Close the door.",
+      "required": [],
+      "greedy": {
+        "reply": "Go. If you are alive tomorrow, we talk business.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "Done. Whatever happens after this is not my problem.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 5,
+      "role": "bandit",
+      "intent": "quest",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: coarse, blunt\n### said: \"I do not know your name and I do not want it. Names turn into debts.\"\n### said: \"Every job needs a price. Some jobs need two people.\"\n### said: \"The job is simple. Getting paid for it is the hard part.\"\n### player: Where next?\n### intent: quest\n### facts: the cellar under the tavern | it's flooded to the second step\n### reply: ",
+      "reference": "You need a hand at the cellar under the tavern. It's flooded to the second step. Price is separate.",
+      "required": [
+        [
+          "detail",
+          "it's flooded to the second step"
+        ],
+        [
+          "fact",
+          "the cellar under the tavern"
+        ]
+      ],
+      "greedy": {
+        "reply": "The cellar under the tavern, then. It's flooded to the second step. Say the word and I am gone.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "You want it done at the cellar under the tavern. It's flooded to the second step. What are you paying?",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 6,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: blunt, coarse\n### said: \"Keep your mouth shut and I will keep my end up.\"\n### said: \"The job is simple. Getting paid for it is the hard part.\"\n### said: \"You want the job done, you pay the money I asked for. Pay less and you find someone else.\"\n### player: Anyone been asking about it?\n### intent: rumor\n### facts: the reeve's daughter | the shrine in the hollow | They are to be married and nobody's happy.\n### reply: ",
+      "reference": "Ask at the shrine in the hollow about the reeve's daughter and you will get they are to be married and nobody's happy. I am not the only one selling it.",
+      "required": [
+        [
+          "fact",
+          "the shrine in the hollow"
+        ],
+        [
+          "rumor",
+          "They are to be married and nobody's happy."
+        ],
+        [
+          "rumor_who",
+          "the reeve's daughter"
+        ]
+      ],
+      "greedy": {
+        "reply": "They were talking about the reeve's daughter at the shrine in the hollow that evening. They are to be married and nobody's happy. That is worth something.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "The talk at the shrine in the hollow was about the reeve's daughter. They are to be married and nobody's happy. That kind of thing sells.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 7,
+      "role": "bandit",
+      "intent": "warn",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: blunt, mercenary\n### said: \"I am not in the trade of doing things for free.\"\n### said: \"Keep your hands where I can see them.\"\n### player: Any trouble ahead?\n### intent: warn\n### facts: the toll gate | they've been asking questions and taking answers\n### reply: ",
+      "reference": "Danger at the toll gate. They've been asking questions and taking answers. I am telling you free, so do not expect that often.",
+      "required": [
+        [
+          "detail",
+          "they've been asking questions and taking answers"
+        ],
+        [
+          "fact",
+          "the toll gate"
+        ]
+      ],
+      "greedy": {
+        "reply": "The toll gate. They'll be here to bank on it.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      },
+      "sampled": {
+        "reply": "The toll gate. Weigh it and check your arrows.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      }
+    },
+    {
+      "id": 8,
+      "role": "bandit",
+      "intent": "none",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: coarse, mercenary, loud\n### player: You seen anything?\n### intent: none\n### facts: none\n### reply: ",
+      "reference": "Nothing to work with.",
+      "required": [],
+      "greedy": {
+        "reply": "Nothing to work with.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "Nothing to work with.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 9,
+      "role": "bandit",
+      "intent": "gossip",
+      "mode": "paraphrase",
+      "n_turns": 2,
+      "prompt": "### role: bandit\n### voice: blunt, loud, coarse\n### said: \"I am not in the trade of doing things for free.\"\n### said: \"Keep your mouth shut and I will keep my end up.\"\n### player: Any work going?\n### intent: quest\n### facts: the shrine in the hollow | the offerings are all fresh\n### reply: You need a hand at the shrine in the hollow. The offerings are all fresh. Price is separate.\n### player: Who do people avoid?\n### intent: gossip\n### facts: a red-haired stranger | the shrine in the hollow | They have been seen at the weir after dark.\n### reply: ",
+      "reference": "The shrine in the hollow was where it came up. They have been seen at the weir after dark. It was about a red-haired stranger.",
+      "required": [
+        [
+          "fact",
+          "the shrine in the hollow"
+        ],
+        [
+          "rumor",
+          "They have been seen at the weir after dark."
+        ],
+        [
+          "rumor_who",
+          "a red-haired stranger"
+        ]
+      ],
+      "greedy": {
+        "reply": "Gossip on a red-haired stranger at the shrine in the hollow. They have been seen at the weir after dark. Keep it between us.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "Gossip on a red-haired stranger at the shrine in the hollow. They have been seen at the weir after dark. Keep it between us.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 10,
+      "role": "bandit",
+      "intent": "greet",
+      "mode": "paraphrase",
+      "n_turns": 2,
+      "prompt": "### role: bandit\n### voice: coarse, mercenary\n### said: \"You want it fast, you pay more.\"\n### said: \"Keep your hands where I can see them.\"\n### player: Off I go.\n### intent: farewell\n### facts: none\n### reply: Go on. Close the door.\n### player: Is this the right place for that?\n### intent: greet\n### facts: the woods | come in out of the weather\n### reply: ",
+      "reference": "The woods, that is me. Coin first.",
+      "required": [
+        [
+          "fact",
+          "the woods"
+        ]
+      ],
+      "greedy": {
+        "reply": "Nobody told you I would be at the woods. You are here anyway. Say it.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "I am Lily. I work out of the woods. Keep it quiet.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 11,
+      "role": "bandit",
+      "intent": "warn",
+      "mode": "paraphrase",
+      "n_turns": 2,
+      "prompt": "### role: bandit\n### voice: mercenary, blunt, loud\n### said: \"That is my price.\"\n### player: What do you charge?\n### intent: trade\n### facts: a stoppered flask | the cork is sound\n### reply: You want a stoppered flask? That is what I have. Name a number, and do not insult me.\n### player: Am I walking into something?\n### intent: warn\n### facts: the fish market | they've been asking questions and taking answers\n### reply: ",
+      "reference": "Word of the fish market. They've been asking questions and taking answers. I would stay away, and staying away is your call.",
+      "required": [
+        [
+          "detail",
+          "they've been asking questions and taking answers"
+        ],
+        [
+          "fact",
+          "the fish market"
+        ]
+      ],
+      "greedy": {
+        "reply": "The fish market. Stay out of it. Whatever is there kills you faster than I would.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      },
+      "sampled": {
+        "reply": "The fish market. Stay out of it. Whatever is there kills you faster than I would.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      }
+    },
+    {
+      "id": 12,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "slot",
+      "n_turns": 4,
+      "prompt": "### role: bandit\n### voice: coarse, blunt\n### said: \"I am not in the trade of doing things for free.\"\n### said: \"You are alive because I have not decided otherwise today.\"\n### said: \"I do not know your name and I do not want it. Names turn into debts.\"\n### player: Is that road worth it?\n### intent: warn\n### facts: {{quest_place}} | wolves come down off the ridge in bad weather\n### reply: {{quest_place}}. Stay out of it. Whatever is there kills you faster than I would.\n### player: Anything worth knowing?\n### intent: rumor\n### facts: {{rumor_who}} | the fish market | They came back one horse short.\n### reply: They came back one horse short. That was {{rumor_who}}, at the fish market. I heard it on the way here.\n### player: That's enough for now.\n### intent: farewell\n### facts: none\n### reply: Done. Whatever happens after this is not my problem.\n### player: Any word on the road?\n### intent: rumor\n### facts: {{rumor_who}} | the fish market | They have been seen at the weir after dark.\n### reply: ",
+      "reference": "The talk at the fish market was about {{rumor_who}}. They have been seen at the weir after dark. That kind of thing sells.",
+      "required": [
+        [
+          "fact",
+          "the fish market"
+        ],
+        [
+          "rumor",
+          "They have been seen at the weir after dark."
+        ],
+        [
+          "rumor_who",
+          "{{rumor_who}}"
+        ]
+      ],
+      "greedy": {
+        "reply": "They have been seen at the weir after dark. That was {{rumor_who}}, at the fish market. I heard it on the way here.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "They have been seen at the weir after dark. That was {{rumor_who}}, at the fish market. I heard it on the way here.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 13,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "paraphrase",
+      "n_turns": 4,
+      "prompt": "### role: bandit\n### voice: mercenary, coarse, blunt\n### said: \"Coin does not talk.\"\n### player: Evening.\n### intent: greet\n### facts: the woods | the door's never shut for someone with a question\n### reply: The woods, that is me. Coin first.\n### player: I'll not keep you.\n### intent: farewell\n### facts: none\n### reply: Go. If you are alive tomorrow, we talk business.\n### player: Who wants something done?\n### intent: quest\n### facts: the burnt granary | the roof came down in the storm\n### reply: You need a hand at the burnt granary. The roof came down in the storm. Price is separate.\n### player: Seen anything odd?\n### intent: rumor\n### facts: a red-haired stranger | the cellar under the tavern | They have been seen at the weir after dark.\n### reply: ",
+      "reference": "The talk at the cellar under the tavern was about a red-haired stranger. They have been seen at the weir after dark. That kind of thing sells.",
+      "required": [
+        [
+          "fact",
+          "the cellar under the tavern"
+        ],
+        [
+          "rumor",
+          "They have been seen at the weir after dark."
+        ],
+        [
+          "rumor_who",
+          "a red-haired stranger"
+        ]
+      ],
+      "greedy": {
+        "reply": "Ask at the cellar under the tavern about a red-haired stranger and you will get they have been seen at the weir. I am not the only one selling it.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      },
+      "sampled": {
+        "reply": "Ask at the cellar under the tavern about a red-haired stranger and you will get they have been seen at the weir after dark. I am not the only one selling it.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 14,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: blunt, coarse, loud\n### said: \"The road is bad tonight. I will still go, and I am charging you for the walking.\"\n### player: What's the news?\n### intent: rumor\n### facts: a red-haired stranger | the shrine in the hollow | They have been seen at the weir after dark.\n### reply: ",
+      "reference": "They have been seen at the weir after dark. That was a red-haired stranger, at the shrine in the hollow. I heard it on the way here.",
+      "required": [
+        [
+          "rumor_who",
+          "a red-haired stranger"
+        ],
+        [
+          "fact",
+          "the shrine in the hollow"
+        ],
+        [
+          "rumor",
+          "They have been seen at the weir after dark."
+        ]
+      ],
+      "greedy": {
+        "reply": "Ask at the shrine in the hollow about a red-haired stranger and you will get they have been seen at the weir. I am not the only one selling it.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      },
+      "sampled": {
+        "reply": "Ask at the shrine in the hollow about a red-haired stranger and you will get they have been seen at the weir. I am not the only one selling it.",
+        "format_pass": true,
+        "grounding_pass": false,
+        "full_strict_pass": false
+      }
+    },
+    {
+      "id": 15,
+      "role": "bandit",
+      "intent": "rumor",
+      "mode": "slot",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: loud, coarse, blunt\n### said: \"Carry the heavy bag yourself. I will take anything sharp.\"\n### player: Talk?\n### intent: rumor\n### facts: {{rumor_who}} | the toll gate | They have been seen at the weir after dark.\n### reply: ",
+      "reference": "The talk at the toll gate was about {{rumor_who}}. They have been seen at the weir after dark. That kind of thing sells.",
+      "required": [
+        [
+          "fact",
+          "the toll gate"
+        ],
+        [
+          "rumor",
+          "They have been seen at the weir after dark."
+        ],
+        [
+          "rumor_who",
+          "{{rumor_who}}"
+        ]
+      ],
+      "greedy": {
+        "reply": "They have been seen at the weir after dark. That was {{rumor_who}}, at the toll gate. I heard it on the way here.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "The talk at the toll gate was about {{rumor_who}}. They have been seen at the weir after dark. That kind of thing sells.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 16,
+      "role": "bandit",
+      "intent": "greet",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: loud, blunt, mercenary\n### said: \"You want the job done, you pay the money I asked for. Pay less and you find someone else.\"\n### said: \"You pay first.\"\n### player: Got a minute?\n### intent: greet\n### facts: the woods | come in out of the weather\n### reply: ",
+      "reference": "You found me at the woods. Good. Do not look pleased.",
+      "required": [
+        [
+          "fact",
+          "the woods"
+        ]
+      ],
+      "greedy": {
+        "reply": "You want a name? Grull. Something else costs more, and I am at the woods.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "You want a name? Grull. Something else costs more, and I am at the woods.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 17,
+      "role": "bandit",
+      "intent": "none",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: coarse, loud\n### said: \"Every job needs a price. Some jobs need two people.\"\n### player: Tell me something.\n### intent: none\n### facts: none\n### reply: ",
+      "reference": "No question, no answer. Ask me something.",
+      "required": [],
+      "greedy": {
+        "reply": "Nothing to work with.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "Nothing to work with.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 18,
+      "role": "bandit",
+      "intent": "refuse",
+      "mode": "paraphrase",
+      "n_turns": 1,
+      "prompt": "### role: bandit\n### voice: loud, blunt, mercenary\n### said: \"You want the job done, you pay the money I asked for. Pay less and you find someone else.\"\n### said: \"You pay first.\"\n### said: \"I will not go back for it. Whatever is left of it stays where it fell.\"\n### player: What aren't you telling me?\n### intent: refuse\n### facts: none\n### reply: ",
+      "reference": "No. Not for that price.",
+      "required": [],
+      "greedy": {
+        "reply": "No. Not for that price.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "No. Not for that price.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    },
+    {
+      "id": 19,
+      "role": "bandit",
+      "intent": "quest",
+      "mode": "paraphrase",
+      "n_turns": 2,
+      "prompt": "### role: bandit\n### voice: mercenary, blunt, loud\n### player: I'll leave you to it.\n### intent: farewell\n### facts: none\n### reply: Go. If you are alive tomorrow, we talk business.\n### player: Where should I head?\n### intent: quest\n### facts: the toll gate | there's a debt on the name\n### reply: ",
+      "reference": "You need a hand at the toll gate. There's a debt on the name. Price is separate.",
+      "required": [
+        [
+          "detail",
+          "there's a debt on the name"
+        ],
+        [
+          "fact",
+          "the toll gate"
+        ]
+      ],
+      "greedy": {
+        "reply": "Do it at the toll gate. There's a debt on the name. If it goes wrong, you do not know me.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      },
+      "sampled": {
+        "reply": "Do it at the toll gate. There's a debt on the name. If it goes wrong, you do not know me.",
+        "format_pass": true,
+        "grounding_pass": true,
+        "full_strict_pass": true
+      }
+    }
+  ]
+}

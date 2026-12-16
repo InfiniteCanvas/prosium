@@ -34,6 +34,7 @@ from eval_ambient import generate_until_eos  # noqa: E402
 from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM  # noqa: E402
 from incremental_graph import StaticV16Decoder  # noqa: E402
+from moe import collect_moe_aux_loss  # noqa: E402
 from probe_cot_pair import build_cfg  # noqa: E402
 from sft_ambient import (  # noqa: E402
     EOS_SUFFIX as AMB_EOS,
@@ -242,7 +243,8 @@ def _distill_dialogue_step(
     anchor_ce = nll_tok[gt_cm].mean() if gt_cm.any() else nll_tok[cmask].mean()
 
     rt_loss, keep0 = _router_aux_loss(student, cfg, dmask)
-    loss = domain_weight * (jsd_loss + anchor_alpha * anchor_ce + rt_loss)
+    moe_aux = collect_moe_aux_loss(student)
+    loss = domain_weight * (jsd_loss + anchor_alpha * anchor_ce + rt_loss + (moe_aux if moe_aux is not None else 0.0))
     loss.backward()
     return {
         "jsd": float(jsd_loss.item()),
@@ -282,8 +284,9 @@ def _distill_prose_step(
     t_lp = F.log_softmax(t_logits.float(), dim=-1)
     fkl = F.kl_div(s_lp, t_lp, log_target=True, reduction="none").sum(dim=-1).mean()
     rt_loss, keep0 = _router_aux_loss(student, cfg, None)
+    moe_aux = collect_moe_aux_loss(student)
 
-    loss = domain_weight * (fkl + 0.20 * ce_loss + rt_loss)
+    loss = domain_weight * (fkl + 0.20 * ce_loss + rt_loss + (moe_aux if moe_aux is not None else 0.0))
     loss.backward()
     return {
         "fkl": float(fkl.item()),

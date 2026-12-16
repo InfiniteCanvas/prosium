@@ -1,0 +1,474 @@
+{
+  "ckpt": "runs/v17-8k/ckpt_0002000.pt",
+  "step": 2000,
+  "n_params": 229418000,
+  "device": "cuda",
+  "uncached_greedy_32B_text": "f more than 100 years, the Chine",
+  "uncached_P256": {
+    "prompt_len": 256,
+    "gen_bytes": 128,
+    "repeats": 2,
+    "total_ms": 5642.6,
+    "bytes_per_s": 22.68,
+    "tok_per_s": 5.04,
+    "ms_per_byte": 44.083,
+    "peak_mem_mb": 1048.3
+  },
+  "modes": {
+    "eager_cached": {
+      "status": "ok",
+      "setup_s": 0.0,
+      "parity": {
+        "prefill_128_plus_64": {
+          "max_abs_diff": 0.257812,
+          "mean_abs_diff": 0.027613,
+          "argmax_agreement": 1.0,
+          "boundary_agreement": 1.0
+        },
+        "greedy_32B": {
+          "exact_prefix_match": 32,
+          "exact_byte_matches": 32,
+          "full_match": true,
+          "cached_text": "f more than 100 years, the Chine"
+        }
+      },
+      "boundary_split_P256": {
+        "n_non_boundary": 95,
+        "n_boundary": 33,
+        "non_boundary_median_ms": 3.221,
+        "boundary_median_ms": 15.569
+      },
+      "rows": [
+        {
+          "prompt_len": 64,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 39.01,
+          "prefill_kb_s": 1.6,
+          "decode_ms": 1221.2,
+          "decode_bytes_per_s": 104.81,
+          "decode_tok_per_s": 23.29,
+          "decode_ms_per_byte": 9.541,
+          "decode_keep0": 0.5,
+          "total_ms": 1260.21,
+          "e2e_bytes_per_s": 101.57,
+          "peak_mem_mb": 1038.9,
+          "speedup_vs_uncached_decode": 4.62
+        },
+        {
+          "prompt_len": 256,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 41.92,
+          "prefill_kb_s": 5.96,
+          "decode_ms": 862.12,
+          "decode_bytes_per_s": 148.47,
+          "decode_tok_per_s": 32.99,
+          "decode_ms_per_byte": 6.735,
+          "decode_keep0": 0.2734,
+          "total_ms": 904.04,
+          "e2e_bytes_per_s": 141.59,
+          "peak_mem_mb": 1049.5,
+          "speedup_vs_uncached_decode": 6.55,
+          "speedup_vs_eager_cached_decode": 1.0
+        },
+        {
+          "prompt_len": 512,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 42.2,
+          "prefill_kb_s": 11.85,
+          "decode_ms": 853.61,
+          "decode_bytes_per_s": 149.95,
+          "decode_tok_per_s": 33.32,
+          "decode_ms_per_byte": 6.669,
+          "decode_keep0": 0.2656,
+          "total_ms": 895.81,
+          "e2e_bytes_per_s": 142.89,
+          "peak_mem_mb": 1060.8,
+          "speedup_vs_uncached_decode": 6.61
+        },
+        {
+          "prompt_len": 1024,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 44.46,
+          "prefill_kb_s": 22.49,
+          "decode_ms": 773.13,
+          "decode_bytes_per_s": 165.56,
+          "decode_tok_per_s": 36.79,
+          "decode_ms_per_byte": 6.04,
+          "decode_keep0": 0.2109,
+          "total_ms": 817.59,
+          "e2e_bytes_per_s": 156.56,
+          "peak_mem_mb": 1088.3,
+          "speedup_vs_uncached_decode": 7.3
+        }
+      ]
+    },
+    "eager_static": {
+      "status": "ok",
+      "setup_s": 0.0,
+      "parity": {
+        "prefill_128_plus_64": {
+          "max_abs_diff": 0.25,
+          "mean_abs_diff": 0.028856,
+          "argmax_agreement": 1.0,
+          "boundary_agreement": 1.0
+        },
+        "greedy_32B": {
+          "exact_prefix_match": 32,
+          "exact_byte_matches": 32,
+          "full_match": true,
+          "cached_text": "f more than 100 years, the Chine"
+        }
+      },
+      "boundary_split_P256": {
+        "n_non_boundary": 94,
+        "n_boundary": 34,
+        "non_boundary_median_ms": 3.175,
+        "boundary_median_ms": 16.496
+      },
+      "rows": [
+        {
+          "prompt_len": 64,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 39.69,
+          "prefill_kb_s": 1.57,
+          "decode_ms": 1298.65,
+          "decode_bytes_per_s": 98.56,
+          "decode_tok_per_s": 21.9,
+          "decode_ms_per_byte": 10.146,
+          "decode_keep0": 0.5078,
+          "total_ms": 1338.34,
+          "e2e_bytes_per_s": 95.64,
+          "peak_mem_mb": 1071.2,
+          "speedup_vs_uncached_decode": 4.35
+        },
+        {
+          "prompt_len": 256,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 42.57,
+          "prefill_kb_s": 5.87,
+          "decode_ms": 893.41,
+          "decode_bytes_per_s": 143.27,
+          "decode_tok_per_s": 31.84,
+          "decode_ms_per_byte": 6.98,
+          "decode_keep0": 0.2734,
+          "total_ms": 935.99,
+          "e2e_bytes_per_s": 136.75,
+          "peak_mem_mb": 1081.7,
+          "speedup_vs_uncached_decode": 6.32,
+          "speedup_vs_eager_cached_decode": 0.96
+        },
+        {
+          "prompt_len": 512,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 42.85,
+          "prefill_kb_s": 11.67,
+          "decode_ms": 880.99,
+          "decode_bytes_per_s": 145.29,
+          "decode_tok_per_s": 32.29,
+          "decode_ms_per_byte": 6.883,
+          "decode_keep0": 0.2656,
+          "total_ms": 923.84,
+          "e2e_bytes_per_s": 138.55,
+          "peak_mem_mb": 1093.1,
+          "speedup_vs_uncached_decode": 6.41
+        },
+        {
+          "prompt_len": 1024,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 45.1,
+          "prefill_kb_s": 22.18,
+          "decode_ms": 785.8,
+          "decode_bytes_per_s": 162.89,
+          "decode_tok_per_s": 36.2,
+          "decode_ms_per_byte": 6.139,
+          "decode_keep0": 0.2109,
+          "total_ms": 830.9,
+          "e2e_bytes_per_s": 154.05,
+          "peak_mem_mb": 1120.6,
+          "speedup_vs_uncached_decode": 7.18
+        }
+      ]
+    },
+    "cudagraph": {
+      "status": "ok",
+      "setup_s": 0.11,
+      "parity": {
+        "prefill_128_plus_64": {
+          "max_abs_diff": 0.25,
+          "mean_abs_diff": 0.028856,
+          "argmax_agreement": 1.0,
+          "boundary_agreement": 1.0
+        },
+        "greedy_32B": {
+          "exact_prefix_match": 32,
+          "exact_byte_matches": 32,
+          "full_match": true,
+          "cached_text": "f more than 100 years, the Chine"
+        }
+      },
+      "boundary_split_P256": {
+        "n_non_boundary": 94,
+        "n_boundary": 34,
+        "non_boundary_median_ms": 0.677,
+        "boundary_median_ms": 10.534
+      },
+      "rows": [
+        {
+          "prompt_len": 64,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 40.33,
+          "prefill_kb_s": 1.55,
+          "decode_ms": 745.67,
+          "decode_bytes_per_s": 171.66,
+          "decode_tok_per_s": 38.15,
+          "decode_ms_per_byte": 5.826,
+          "decode_keep0": 0.5078,
+          "total_ms": 786.0,
+          "e2e_bytes_per_s": 162.85,
+          "peak_mem_mb": 1071.2,
+          "speedup_vs_uncached_decode": 7.57
+        },
+        {
+          "prompt_len": 256,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 42.86,
+          "prefill_kb_s": 5.83,
+          "decode_ms": 448.18,
+          "decode_bytes_per_s": 285.6,
+          "decode_tok_per_s": 63.47,
+          "decode_ms_per_byte": 3.501,
+          "decode_keep0": 0.2734,
+          "total_ms": 491.04,
+          "e2e_bytes_per_s": 260.67,
+          "peak_mem_mb": 1081.7,
+          "speedup_vs_uncached_decode": 12.59,
+          "speedup_vs_eager_cached_decode": 1.92
+        },
+        {
+          "prompt_len": 512,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 43.21,
+          "prefill_kb_s": 11.57,
+          "decode_ms": 438.48,
+          "decode_bytes_per_s": 291.92,
+          "decode_tok_per_s": 64.87,
+          "decode_ms_per_byte": 3.426,
+          "decode_keep0": 0.2656,
+          "total_ms": 481.69,
+          "e2e_bytes_per_s": 265.73,
+          "peak_mem_mb": 1093.1,
+          "speedup_vs_uncached_decode": 12.87
+        },
+        {
+          "prompt_len": 1024,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 45.29,
+          "prefill_kb_s": 22.08,
+          "decode_ms": 368.97,
+          "decode_bytes_per_s": 346.91,
+          "decode_tok_per_s": 77.09,
+          "decode_ms_per_byte": 2.883,
+          "decode_keep0": 0.2109,
+          "total_ms": 414.26,
+          "e2e_bytes_per_s": 308.98,
+          "peak_mem_mb": 1120.6,
+          "speedup_vs_uncached_decode": 15.3
+        }
+      ]
+    },
+    "compile_inner_cudagraph": {
+      "status": "ok",
+      "setup_s": 17.53,
+      "parity": {
+        "prefill_128_plus_64": {
+          "max_abs_diff": 0.34375,
+          "mean_abs_diff": 0.027619,
+          "argmax_agreement": 1.0,
+          "boundary_agreement": 1.0
+        },
+        "greedy_32B": {
+          "exact_prefix_match": 32,
+          "exact_byte_matches": 32,
+          "full_match": true,
+          "cached_text": "f more than 100 years, the Chine"
+        }
+      },
+      "boundary_split_P256": {
+        "n_non_boundary": 94,
+        "n_boundary": 34,
+        "non_boundary_median_ms": 0.845,
+        "boundary_median_ms": 7.269
+      },
+      "rows": [
+        {
+          "prompt_len": 64,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 41.75,
+          "prefill_kb_s": 1.5,
+          "decode_ms": 517.17,
+          "decode_bytes_per_s": 247.5,
+          "decode_tok_per_s": 55.0,
+          "decode_ms_per_byte": 4.04,
+          "decode_keep0": 0.5,
+          "total_ms": 558.92,
+          "e2e_bytes_per_s": 229.01,
+          "peak_mem_mb": 1071.2,
+          "speedup_vs_uncached_decode": 10.91
+        },
+        {
+          "prompt_len": 256,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 45.42,
+          "prefill_kb_s": 5.5,
+          "decode_ms": 315.73,
+          "decode_bytes_per_s": 405.41,
+          "decode_tok_per_s": 90.09,
+          "decode_ms_per_byte": 2.467,
+          "decode_keep0": 0.2734,
+          "total_ms": 361.15,
+          "e2e_bytes_per_s": 354.42,
+          "peak_mem_mb": 1081.7,
+          "speedup_vs_uncached_decode": 17.88,
+          "speedup_vs_eager_cached_decode": 2.73
+        },
+        {
+          "prompt_len": 512,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 45.19,
+          "prefill_kb_s": 11.06,
+          "decode_ms": 309.35,
+          "decode_bytes_per_s": 413.77,
+          "decode_tok_per_s": 91.95,
+          "decode_ms_per_byte": 2.417,
+          "decode_keep0": 0.2656,
+          "total_ms": 354.55,
+          "e2e_bytes_per_s": 361.02,
+          "peak_mem_mb": 1093.1,
+          "speedup_vs_uncached_decode": 18.24
+        },
+        {
+          "prompt_len": 1024,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 46.53,
+          "prefill_kb_s": 21.49,
+          "decode_ms": 266.5,
+          "decode_bytes_per_s": 480.29,
+          "decode_tok_per_s": 106.73,
+          "decode_ms_per_byte": 2.082,
+          "decode_keep0": 0.2109,
+          "total_ms": 313.04,
+          "e2e_bytes_per_s": 408.9,
+          "peak_mem_mb": 1120.6,
+          "speedup_vs_uncached_decode": 21.18
+        }
+      ]
+    },
+    "compile_all_cudagraph": {
+      "status": "ok",
+      "setup_s": 7.876,
+      "parity": {
+        "prefill_128_plus_64": {
+          "max_abs_diff": 0.28125,
+          "mean_abs_diff": 0.034185,
+          "argmax_agreement": 1.0,
+          "boundary_agreement": 1.0
+        },
+        "greedy_32B": {
+          "exact_prefix_match": 32,
+          "exact_byte_matches": 32,
+          "full_match": true,
+          "cached_text": "f more than 100 years, the Chine"
+        }
+      },
+      "boundary_split_P256": {
+        "n_non_boundary": 94,
+        "n_boundary": 34,
+        "non_boundary_median_ms": 0.263,
+        "boundary_median_ms": 10.965
+      },
+      "rows": [
+        {
+          "prompt_len": 64,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 41.52,
+          "prefill_kb_s": 1.51,
+          "decode_ms": 691.61,
+          "decode_bytes_per_s": 185.08,
+          "decode_tok_per_s": 41.13,
+          "decode_ms_per_byte": 5.403,
+          "decode_keep0": 0.5,
+          "total_ms": 733.13,
+          "e2e_bytes_per_s": 174.59,
+          "peak_mem_mb": 1071.2,
+          "speedup_vs_uncached_decode": 8.16
+        },
+        {
+          "prompt_len": 256,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 44.21,
+          "prefill_kb_s": 5.65,
+          "decode_ms": 399.07,
+          "decode_bytes_per_s": 320.74,
+          "decode_tok_per_s": 71.28,
+          "decode_ms_per_byte": 3.118,
+          "decode_keep0": 0.2734,
+          "total_ms": 443.28,
+          "e2e_bytes_per_s": 288.75,
+          "peak_mem_mb": 1081.7,
+          "speedup_vs_uncached_decode": 14.14,
+          "speedup_vs_eager_cached_decode": 2.16
+        },
+        {
+          "prompt_len": 512,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 44.45,
+          "prefill_kb_s": 11.25,
+          "decode_ms": 358.31,
+          "decode_bytes_per_s": 357.24,
+          "decode_tok_per_s": 79.39,
+          "decode_ms_per_byte": 2.799,
+          "decode_keep0": 0.2422,
+          "total_ms": 402.76,
+          "e2e_bytes_per_s": 317.81,
+          "peak_mem_mb": 1093.1,
+          "speedup_vs_uncached_decode": 15.75
+        },
+        {
+          "prompt_len": 1024,
+          "gen_bytes": 128,
+          "repeats": 3,
+          "prefill_ms": 46.31,
+          "prefill_kb_s": 21.59,
+          "decode_ms": 316.43,
+          "decode_bytes_per_s": 404.51,
+          "decode_tok_per_s": 89.89,
+          "decode_ms_per_byte": 2.472,
+          "decode_keep0": 0.2031,
+          "total_ms": 362.74,
+          "e2e_bytes_per_s": 352.87,
+          "peak_mem_mb": 1120.6,
+          "speedup_vs_uncached_decode": 17.84
+        }
+      ]
+    }
+  }
+}

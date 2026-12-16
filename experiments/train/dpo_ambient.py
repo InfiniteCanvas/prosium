@@ -43,6 +43,7 @@ from gen_prosium_ambient import (  # noqa: E402
 from hnet import chunk_rate_loss, load_balancing_loss  # noqa: E402
 from hnet_v5 import HNetV5ByteLM  # noqa: E402
 from incremental_graph import StaticV16Decoder  # noqa: E402
+from moe import collect_moe_aux_loss  # noqa: E402
 from probe_cot_pair import build_cfg  # noqa: E402
 from sample_panel import _diversity_stats  # noqa: E402
 from sft_ambient import (  # noqa: E402
@@ -369,8 +370,8 @@ def cmd_build_pairs(args) -> list[dict]:
 
 
 def _encode_pair_side(prompt: str, completion: str) -> tuple[bytes, int, int, bytes, dict]:
-    pb = prompt.encode("ascii")
-    cb = (completion + EOS_SUFFIX).encode("ascii")
+    pb = prompt.encode("utf-8")
+    cb = (completion + EOS_SUFFIX).encode("utf-8")
     return pb + cb, len(pb), len(cb), cb, {}
 
 
@@ -516,6 +517,7 @@ def cmd_train_dpo(args) -> str:
             opt.zero_grad(set_to_none=True)
             lp_ch, ios_ch = _seq_mean_logp(policy, xs_ch, cm_ch, amp)
             lp_rj, _ = _seq_mean_logp(policy, xs_rj, cm_rj, amp)
+            aux_dpo = collect_moe_aux_loss(policy)
             with torch.no_grad():
                 ref_ch, _ = _seq_mean_logp(ref_model, xs_ch, cm_ch, amp)
                 ref_rj, _ = _seq_mean_logp(ref_model, xs_rj, cm_rj, amp)
@@ -545,15 +547,17 @@ def cmd_train_dpo(args) -> str:
                 ry = torch.from_numpy(seqs[:, 1:]).to(dev)
                 with amp:
                     _, rep_ce = policy(rx, ry)
+                aux_rep = collect_moe_aux_loss(policy)
                 rp, rbk = policy.router_ios[0]
                 rb_ste = rbk.detach() + rp - rp.detach()
                 ral = (
                     cfg.ratio_loss_weight * load_balancing_loss(rp, rbk, cfg.stage0_downsample_factor)
                     + 0.5 * chunk_rate_loss(rb_ste.mean(), 1.0 / cfg.stage0_downsample_factor)
                 )
-                rep_loss = rep_ce + 1.0 * ral
+                rep_loss = rep_ce + 1.0 * ral + (aux_rep if aux_rep is not None else 0.0)
 
-            loss = (1.0 - args.replay_frac) * (dpo_loss + args.rpo_alpha * rpo_nll + 1.0 * al) + args.replay_frac * rep_loss
+            dpo_term = dpo_loss + args.rpo_alpha * rpo_nll + 1.0 * al + (aux_dpo if aux_dpo is not None else 0.0)
+            loss = (1.0 - args.replay_frac) * dpo_term + args.replay_frac * rep_loss
             loss.backward()
             gn = float(torch.nn.utils.clip_grad_norm_(policy.parameters(), 1.0))
             opt.step()

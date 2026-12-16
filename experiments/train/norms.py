@@ -16,6 +16,7 @@ class ZeroCenteredRMSNorm(nn.Module):
     def __init__(self, d_model: int, eps: float = 1e-6, allow_wd: bool = True):
         super().__init__()
         self.d = int(d_model)
+        self.normalized_shape = (self.d,)
         self.eps = float(eps)
         self.weight = nn.Parameter(torch.zeros(self.d))
         if allow_wd:

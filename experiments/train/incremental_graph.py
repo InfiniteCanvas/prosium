@@ -36,6 +36,7 @@ def _sdpa_static(attn, q_in: torch.Tensor, k_buf: torch.Tensor, v_buf: torch.Ten
     q = q.view(B, T, attn.n_heads, attn.head_dim).transpose(1, 2)
     k = k.view(B, T, attn.n_heads, attn.head_dim).transpose(1, 2)
     v = v.view(B, T, attn.n_heads, attn.head_dim).transpose(1, 2)
+    q, k = attn._apply_qk_norm(q, k)
 
     cos = rope_cos.index_select(0, pos_idx).to(q.dtype).unsqueeze(0).unsqueeze(0)
     sin = rope_sin.index_select(0, pos_idx).to(q.dtype).unsqueeze(0).unsqueeze(0)
@@ -64,6 +65,7 @@ def _sdpa_static_shared(attn, q_in: torch.Tensor,
     q = q.view(B, T, attn.n_heads, attn.head_dim).transpose(1, 2)
     k = k.view(B, T, attn.n_heads, attn.head_dim).transpose(1, 2)
     v = v.view(B, T, attn.n_heads, attn.head_dim).transpose(1, 2)
+    q, k = attn._apply_qk_norm(q, k)
 
     cos = rope_cos.index_select(0, pos_idx).to(q.dtype).unsqueeze(0).unsqueeze(0)
     sin = rope_sin.index_select(0, pos_idx).to(q.dtype).unsqueeze(0).unsqueeze(0)
@@ -116,13 +118,13 @@ def _rms_block_linear_static(blk, x: torch.Tensor, fla_cache, layer_idx: int,
     return x + (f * blk.ls2 if blk.ls2 is not None else f)
 
 
-def _rms_block_ffn_tail(blk, x: torch.Tensor, a: torch.Tensor) -> torch.Tensor:
+def _rms_block_ffn_tail(blk, x: torch.Tensor, a: torch.Tensor, pass_idx: int = 0) -> torch.Tensor:
     if blk.residual_fp32:
         residual = x.float() + (a.float() * blk.ls1 if blk.ls1 is not None else a.float())
-        f = blk.ffn(blk.norm2(residual)).float()
+        f = blk.ffn(blk.norm2(residual), pass_idx=pass_idx).float()
         return residual + (f * blk.ls2 if blk.ls2 is not None else f)
     x = x + (a * blk.ls1 if blk.ls1 is not None else a)
-    f = blk.ffn(blk.norm2(x))
+    f = blk.ffn(blk.norm2(x), pass_idx=pass_idx)
     return x + (f * blk.ls2 if blk.ls2 is not None else f)
 
 
@@ -399,7 +401,7 @@ class StaticV16Decoder:
                             self.chunk_pos, allow_shared, self.chunk_pos,
                             pos_buf=None, rope_cos=self.in_rope_cos[i], rope_sin=self.in_rope_sin[i],
                         )
-                        out = _rms_block_ffn_tail(blk, out, a)
+                        out = _rms_block_ffn_tail(blk, out, a, pass_idx=r)
                 elif self.sharing:
                     for i, blk in enumerate(inner.blocks):
                         norm_o = blk.norm1(out.float() if blk.residual_fp32 else out)
@@ -414,7 +416,7 @@ class StaticV16Decoder:
                             self.chunk_pos, mask_cat, own_slot,
                             self.in_rope_cos[i], self.in_rope_sin[i],
                         )
-                        out = _rms_block_ffn_tail(blk, out, a)
+                        out = _rms_block_ffn_tail(blk, out, a, pass_idx=r)
                 else:
                     for i, blk in enumerate(inner.blocks):
                         norm_o = blk.norm1(out.float() if blk.residual_fp32 else out)
@@ -423,7 +425,7 @@ class StaticV16Decoder:
                             self.chunk_pos, allow_shared, self.chunk_pos,
                             pos_buf=None, rope_cos=self.in_rope_cos[i], rope_sin=self.in_rope_sin[i],
                         )
-                        out = _rms_block_ffn_tail(blk, out, a)
+                        out = _rms_block_ffn_tail(blk, out, a, pass_idx=r)
 
                 delta = out - h_in
                 if inner.orthogonal_write:
