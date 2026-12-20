@@ -39,13 +39,23 @@ def write_jsonl(path: Path, rows: list[dict]) -> None:
 def summarize(name: str, rows: list[dict]) -> None:
     modes = Counter(r["mode"] for r in rows)
     biomes = Counter(r["biome"] for r in rows)
+    teachers = Counter(r.get("teacher_model", "unknown") for r in rows)
+    archaic_n = sum(
+        1 for r in rows
+        if r.get("register") == "archaic" or "archaic" in r.get("mood", "") or "antiquated" in r.get("mood", "")
+    )
     max_b = max(r["total_bytes"] for r in rows) if rows else 0
     mean_b = sum(r["total_bytes"] for r in rows) / max(len(rows), 1)
     assert all(r["total_bytes"] + 2 <= 2048 for r in rows), f"{name}: found row > 2046 bytes"
     assert all(r["text"].isascii() for r in rows), f"{name}: found non-ASCII row"
+    extra = ""
+    if any(k != "unknown" for k in teachers):
+        extra += f" | teachers={dict(teachers)}"
+    if archaic_n:
+        extra += f" | archaic={archaic_n}"
     print(
         f"{name:12s}: {len(rows):5d} rows | modes={dict(modes)} | "
-        f"biomes={len(biomes)} | mean={mean_b:.1f}B max={max_b}B"
+        f"biomes={len(biomes)} | mean={mean_b:.1f}B max={max_b}B{extra}"
     )
 
 
@@ -57,6 +67,7 @@ def main() -> int:
     ap.add_argument("--out-eval", type=Path, default=Path("data/processed/sft/ambient_npc_2500_eval.jsonl"))
     ap.add_argument("--out-gold-eval", type=Path, default=Path("data/processed/sft/ambient_npc_gold_eval.jsonl"))
     ap.add_argument("--eval-frac", type=float, default=0.05)
+    ap.add_argument("--max-eval-parents", type=int, default=0, help="Optional cap on total held-out parent scenes (0=uncapped)")
     ap.add_argument("--seed", type=int, default=1337)
     args = ap.parse_args()
 
@@ -77,10 +88,20 @@ def main() -> int:
     rng = random.Random(args.seed)
     train_pids: set[str] = set()
     eval_pids: set[str] = set()
-    for bio in sorted(by_biome):
+    sorted_biomes = sorted(by_biome)
+    n_biomes = max(len(sorted_biomes), 1)
+    base_cap = args.max_eval_parents // n_biomes if args.max_eval_parents > 0 else 0
+    rem_cap = args.max_eval_parents % n_biomes if args.max_eval_parents > 0 else 0
+
+    for bi, bio in enumerate(sorted_biomes):
         pids = list(by_biome[bio])
         rng.shuffle(pids)
         n_eval = max(1, round(len(pids) * args.eval_frac))
+        if args.max_eval_parents > 0:
+            cap = max(1, base_cap + (1 if bi < rem_cap else 0))
+            n_eval = min(n_eval, cap)
+        if len(pids) > 1:
+            n_eval = min(n_eval, len(pids) - 1)
         eval_pids.update(pids[:n_eval])
         train_pids.update(pids[n_eval:])
 

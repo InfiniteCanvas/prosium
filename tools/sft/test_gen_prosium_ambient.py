@@ -327,6 +327,131 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(len(primary), 3)
         self.assertGreaterEqual(len(rows) - len(primary), 3)
 
+    def test_15k_card_diversity_and_distributions(self) -> None:
+        biomes = list(gpa.BIOME_SPECS.keys())
+        scenes: set[str] = set()
+        prompts: set[str] = set()
+        titled_cnt = 0
+        archaic_cnt = 0
+        num_counts: dict[str, int] = {}
+        n_cards = 15000
+
+        for i in range(n_cards):
+            local_rng = random.Random(10001 + i * 9973)
+            b = biomes[i % len(biomes)]
+            card = gpa.build_scenario_card(local_rng, b, single_bark=(local_rng.random() < 0.15))
+            p = card["prompt"]
+            self.assertNotIn("{", p)
+            self.assertTrue(p.isascii(), p)
+            prompts.add(p)
+            scenes.add(p.splitlines()[0])
+            if any(" " in name for name in card["cast"]):
+                titled_cnt += 1
+            if card["register"] == "archaic":
+                archaic_cnt += 1
+            for tok in set(re.findall(r"\b\d+\b", p)):
+                num_counts[tok] = num_counts.get(tok, 0) + 1
+
+        self.assertGreaterEqual(len(scenes), 10000)
+        self.assertGreaterEqual(len(prompts), 14500)
+        titled_frac = titled_cnt / n_cards
+        archaic_frac = archaic_cnt / n_cards
+        self.assertGreaterEqual(titled_frac, 0.10)
+        self.assertLessEqual(titled_frac, 0.45)
+        self.assertGreaterEqual(archaic_frac, 0.10)
+        self.assertLessEqual(archaic_frac, 0.30)
+        max_num_frac = max(num_counts.values()) / n_cards if num_counts else 0.0
+        self.assertLessEqual(max_num_frac, 0.12, f"Dominant numeric token: {max(num_counts.items(), key=lambda x: x[1])}")
+
+    def test_strip_thinking_tags(self) -> None:
+        raw = '<think>\nReasoning about the scene.\n</think>\nMaren: "Twelve coppers and no less."'
+        self.assertEqual(gpa.strip_thinking_tags(raw), 'Maren: "Twelve coppers and no less."')
+        raw_upper = '<THINK>Plan line 1</THINK>Tovik: "Deal."'
+        self.assertEqual(gpa.strip_thinking_tags(raw_upper), 'Tovik: "Deal."')
+        raw_unclosed = '<think>cut off before closing'
+        self.assertEqual(gpa.strip_thinking_tags(raw_unclosed), "")
+
+    def test_call_teacher_payload_variants(self) -> None:
+        from unittest import mock
+
+        captured: list[dict] = []
+
+        class FakeResp:
+            def __init__(self, body: bytes) -> None:
+                self._body = body
+
+            def read(self) -> bytes:
+                return self._body
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=60):
+            captured.append(json.loads(req.data.decode("utf-8")))
+            return FakeResp(json.dumps({"choices": [{"message": {"content": '<think>x</think>Maren: "Fine."'}}]}).encode("utf-8"))
+
+        msgs = [{"role": "user", "content": "hi"}]
+        with mock.patch.object(gpa.urllib.request, "urlopen", side_effect=fake_urlopen):
+            out1 = gpa.call_teacher("https://example.com/v1", "k", "qwen4-max", msgs, no_thinking=True)
+            out2 = gpa.call_teacher("https://example.com/v1", "k", "MiniMax-M4", msgs, reasoning_effort="low")
+            out3 = gpa.call_teacher("https://example.com/v1", "k", "glm-5.4", msgs, thinking_enabled=True, reasoning_effort="low")
+
+        self.assertEqual(out1, 'Maren: "Fine."')
+        self.assertEqual(out2, 'Maren: "Fine."')
+        self.assertEqual(out3, 'Maren: "Fine."')
+
+        self.assertEqual(captured[0].get("enable_thinking"), False)
+        self.assertNotIn("reasoning_effort", captured[0])
+        self.assertNotIn("thinking", captured[0])
+
+        self.assertEqual(captured[1].get("reasoning_effort"), "low")
+        self.assertNotIn("enable_thinking", captured[1])
+        self.assertNotIn("thinking", captured[1])
+
+        self.assertEqual(captured[2].get("thinking"), {"type": "enabled"})
+        self.assertEqual(captured[2].get("reasoning_effort"), "low")
+        self.assertNotIn("enable_thinking", captured[2])
+
+    def test_id_prefix_and_teacher_model_propagation(self) -> None:
+        from unittest import mock
+
+        def fake_teacher(base_url, api_key, model, messages, **kw):
+            card = messages[-1]["content"]
+            cast = gpa.extract_cast_from_prompt(card)
+            if len(cast) == 1:
+                return f'{cast[0]}: "Sleet on the cobbles tonight, so mind your step."'
+            a, b = cast
+            return "\n".join([
+                f'{a}: "Fourteen coppers for the crate, and no less than that."',
+                f'{b}: "Twelve, and I haul it to the cart myself before dawn."',
+                f'{a}: "Thirteen. My feet are soaked through already."',
+                f'{b}: "Fine. Thirteen, coin first, and the crate comes back."',
+                f'{a}: "Tuesday, then. And no chips in the lid this time."',
+                f'{b}: "Not one chip. You count them as I load the cart."',
+            ])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "mm4.jsonl"
+            argv = [
+                "gen_prosium_ambient.py", "--seed", str(SEED_PATH), "--out", str(out),
+                "--api-key", "test", "--model", "MiniMax-M4", "--id-prefix", "mm4",
+                "--count", "2", "--derive-next-turn", "--single-bark-frac", "0.0",
+            ]
+            with mock.patch.object(sys, "argv", argv), \
+                 mock.patch.object(gpa, "call_teacher", side_effect=fake_teacher), \
+                 redirect_stdout(io.StringIO()):
+                gpa.main()
+            rows = [json.loads(line) for line in out.read_text().splitlines() if line.strip()]
+
+        self.assertGreaterEqual(len(rows), 4)
+        for r in rows:
+            self.assertTrue(r["id"].startswith("mm4_"), r["id"])
+            self.assertEqual(r["teacher_model"], "MiniMax-M4")
+            self.assertIn(r["register"], ("standard", "archaic"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
