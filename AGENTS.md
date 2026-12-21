@@ -42,6 +42,12 @@ Spark Founders Edition. See `docs/findings.md` §1. Consequences that bite:
 
 - **121.6 GiB usable memory, not 128.** The official figure is 128 **decimal** GB; `free -g`
   printing `121` is correct, not a fault, and not missing RAM. Plan against ~113 GiB free.
+- **GB10 UMA page-cache CUDA OOM trap (`docs/findings.md` §46).** After heavy disk I/O,
+  Linux `buff/cache` (`Inactive(file)`) is not always reclaimed synchronously on CUDA init,
+  starving `torch.cuda.mem_get_info()` (`cuDevicePrimaryCtxRetain` OOM even when `free -h`
+  shows `>100 GiB` available). If CUDA OOMs at startup with `>50 GiB` in `buff/cache`,
+  verify with `free -h` and `torch.cuda.mem_get_info()` and ask the user to flush caches
+  (`sudo sh -c 'sync; echo 3 > /proc/sys/vm/drop_caches'`).
 - **CUDA works directly on the host — the old `cuInit` error 304 is gone.**
   Verified 2026-11-25: `torch 2.15.0+cu132` reports `cuda_available=True`, capability
   **`(12, 1)`**, and a bf16 matmul executes on `NVIDIA GB10` with no container (`docs/findings.md`

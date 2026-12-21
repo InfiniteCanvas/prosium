@@ -4,7 +4,7 @@ Byte-level dynamic-chunking and looped-depth language model experiments (`H-NeNe
 
 ---
 
-## Current State (`2026-12-17` — `v17` Pretraining, `8K` Extension, Fast Decode & Mini-MOPD Complete)
+## Current State (`2026-12-21` — `v17` Pretraining, `8K` Extension, Fast Decode, Mini-MOPD & `v17-mopd-20k` Complete)
 
 - **Environment:** Host CUDA runs natively (`torch 2.15.0+cu132`, capability `(12, 1)`, `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True`). Run Python **exclusively** via `uv run --no-sync python ...` (`export PATH="$HOME/.local/bin:$PATH"`).
 - **Architecture arc (`v1`–`v17`):**
@@ -49,7 +49,7 @@ For the executed `v17` `0 → 60k → 72k → +2k (8K)` pretraining and post-tra
 | --- | --- |
 | [`AGENTS.md`](AGENTS.md) | Operating rules, hardware/env constraints, and recorded project lessons |
 | [`benchmarks/`](benchmarks/README.md) | Promoted evaluation tables, JSON metrics, and generation panels (`v15a-cm`, `v16`, `v17`, `v17-mopd`, `v17-mopd-20k`) |
-| [`docs/`](docs/README.md) | Current verified truth (`findings.md` §1–§45, `report-what-works.md`, `provenance.md`, `seeds.md`, `corpus-status.md`) |
+| [`docs/`](docs/README.md) | Current verified truth (`findings.md` §1–§46, `report-what-works.md`, `provenance.md`, `seeds.md`, `corpus-status.md`) |
 | [`docs/todo/`](docs/todo/README.md) | Active tracks and deferred Review 4 / eval items |
 | [`docs/archive/`](docs/archive/README.md) | Completed goals & archived specs (`v17-scaleup-spec.md`, `v17-m4-yoink-goal.md`, `v16-*`), audits, Revision 4 snapshot |
 | [`versions/`](versions/README.md) | Active/milestone versions (`flat-pointer/`, `v12-1stage-loop/`, `v13-write-norm-loop/`, `v14-inner-topology/`) and `archive/` (`v1`–`v11`) |
