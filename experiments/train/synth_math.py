@@ -1,21 +1,7 @@
-"""Synthetic mathematics, generated on the fly.
+"""On-the-fly constructive synthetic mathematics byte generator.
 
-The user's direction: generate rather than store, because we own the functions, and cover a
-lot of ground - arithmetic and modulo, polynomials, differentiation and integration, Taylor
-series, Fourier series, homogeneous and inhomogeneous differential equations, number series.
-
-Every generator is **constructive**: the answer is built first and the question derived from
-it, so correctness is exact by construction and no computer algebra is needed on the hot
-path. That matters because this runs inside the training loop, generating fresh bytes for
-every batch - there is no stored corpus and no repeated document.
-
-Nothing here samples a result and hopes. Where a closed form has a free constant (an ODE's
-C, an integral's +C) it is written as a constant of integration rather than invented, and
-where a coefficient would be fractional the polynomial is chosen so it is not.
-
-    from synth_math import SynthMathGenerator
-    g = SynthMathGenerator()
-    g.doc(random.Random(0))     # -> one document, bytes
+Builds exact ground-truth answers first across arithmetic/mod, polynomials, calculus,
+Taylor/Fourier series, ODEs, and number series (`SynthMathGenerator().doc(rng)` -> bytes).
 """
 from __future__ import annotations
 
@@ -23,15 +9,7 @@ import math
 import random
 from fractions import Fraction
 
-# --------------------------------------------------------------------------- held-out split
-#
-# The seed split decides whether "generalisation" means anything. Two splits were tried and
-# both were splits on a digit:
-#   contiguous (000-799 / 800-999) removed the hundreds digit 8-9 from training
-#   seed % 5 removed the units digit 0 and 5 from training (`s % 5 == 0` means the units
-#             digit is 0 or 5, so the partition *is* the units digit)
-# Both produced gate numbers that looked like partial competence and were distribution shift.
-# A frozen random assignment has no such structure: every digit is uniform on both sides.
+# Frozen random 80/20 seed split so every decimal digit stays uniform on both sides (unlike contiguous or `% 5` splits).
 GATE_SPLIT_SEED = 778899
 GATE_FRACTION = 0.2
 
@@ -150,25 +128,7 @@ class SynthMathGenerator:
         self.seed_lo, self.seed_hi = seed_range if seed_range else (0, mod)
 
     def _seed(self, rng: random.Random) -> int:
-        """A starting value from the train or gate partition.
-
-        The split is a FROZEN RANDOM assignment, because both obvious splits are splits on a
-        digit and both were caught only by reading raw sampled prompts:
-
-          contiguous (train 000-799, gate 800-999) - the hundreds digit 8 or 9 was never
-              trained. First ladder run: 72% of errors had the last two digits right and only
-              the hundreds digit wrong, and every sampled error had an input hundreds digit
-              of 8.
-          stratified (seed % 5) - `seed % 5 == 0` *is* "units digit is 0 or 5". Train saw
-              units digits {1,2,3,4,6,7,8,9} and never 0 or 5; the gate saw only 0 and 5.
-              Second ladder run: 58% of answers ended in 0 against 15% of targets, and 40%
-              were the correct answer rounded to the nearest ten.
-
-        Any split keyed on the seed's numeric residue is a split on a digit. `_split_for`
-        assigns seeds with a fixed-seed `random.sample`, which is uniform in every digit on
-        both sides, disjoint, and reproducible across processes (Mersenne Twister is stable).
-        The 20% gate is exactly `random.Random(GATE_SPLIT_SEED).sample(range(mod), mod // 5)`.
-        """
+        """Draw a seed from `[seed_lo, seed_hi)` or the frozen random 80/20 `train`/`gate` partition."""
         if self.seed_split is None:
             return rng.randrange(self.seed_lo, self.seed_hi)
         train_set, gate_set = _split_for(self.mod)

@@ -1,37 +1,8 @@
-"""H-NeNeNet — v5 from-scratch model: 2-stage dynamic chunking + a looped inner network.
+"""H-NeNeNet (`HNetV5ByteLM`) — 1-stage and 2-stage dynamic chunking + looped inner network.
 
-Reference-faithful translation of goombalab/hnet (`hnet/models/hnet.py`,
-`hnet/modules/isotropic.py`, `hnet/modules/dc.py`) with the Mamba-2 mixers replaced by
-windowed attention — the same substitution hnet2.py makes (docs/hnet-2stage.md). The
-differences from hnet2.py are each a fix for a measured failure, not a preference:
-
-1. **Width changes use a learned zero padding + truncation**, exactly as the reference's
-   `HNet.pad_dimension`: the child stage pads its input to its own width and truncates its
-   output back to the parent width. hnet2 used bare `proj_in`/`proj_out` linears; findings
-   §9 names those unnormalised projections as the defect that collapsed the inner path.
-
-2. **Every sub-network ends in RMSNorm** (the reference's `Isotropic.rmsnorm`), so each
-   stage's output is unit scale. hnet2 had no between-stage norm: the stream went
-   0.021 → 0.007 RMS through the inner path (findings §9). Here it cannot.
-
-3. **The stage residual is the reference `residual_func`**:
-   `y = dechunk(main) * ste(p) + residual`, `residual = residual_proj(encoder_out)`,
-   `residual_proj` zero-initialised. hnet2 used a full `y = d + h` skip, which let the
-   model ignore the inner path (it did: 19% of its own input, findings §9).
-
-4. **The dechunk weight is the reference STE**: `ste_func(p)` has forward 1.0 and backward
-   `dp`; that is algebraically `p + (1-p).detach()`. This is the **v2** weight, which left
-   invented names as one token (1.1% split). The v3/v4 "fix" to `w = p` inverted the name
-   preference (100% split, v4-spec §15/§17). It was never the bug.
-
-5. **The loop carries a fixed per-pass signal.** The reference has no loops; GLM-5.4 /
-   SenseNova-Loop do. v4 measured that a *learned* per-pass inject is free to shrink and
-   the passes then correlate 97–99.6% (v4-spec §14/§15). Here the signal is a buffer (not
-   a Parameter, no weight decay) added after the loop norm, at `loop_pos_std` of the unit
-   loop input, so it cannot be learned away. R=2; the gates are per-dimension and
-   zero-init, as in v2/v3, and both gate means and cross-pass correlations are logged.
-
-No donor, no tokenizer, no frozen weights: the whole stack trains jointly.
+Reference-faithful Eq. (4)–(10) routing (`goombalab/hnet`), stage-end RMSNorm, residual
+`dechunk(main) * ste(p) + linear_proj(enc_out)`, fixed per-pass `loop_pos` buffer, optional
+`ByteEngram`, `per_pass` MoE, `ZeroCenteredRMSNorm`, and `MSA2BlockSparseAttention`.
 """
 
 from __future__ import annotations
@@ -88,187 +59,60 @@ class HNetV5Config:
     inner_loops: int = 2
 
     window: int = 256            # stage-0 window (local mixing over bytes)
-    # Stage 1's sequence is ~250 tokens, so a 256 window is *global* attention: six blocks
-    # of it average all chunk representations together and collapse them to rank-1 (measured:
-    # cos 0.999993, singular values 344 vs 1 after 300 steps; the router then only sees a
-    # constant and its keep rate becomes 0 or 1). A small window keeps stage-1 mixing local.
+    # Stage-1 local window keeps ~250-token chunk mixing from collapsing to rank-1.
     window_stage1: int = 32
-    # LayerScale on the two residual branches (Touvron et al. / DeepNet residual scaling).
-    # Stage-1's residual stream develops a large shared component and the per-token
-    # variation disappears (measured cos 0.999993, sv ratio 344): six blocks of attention +
-    # FFN with full-strength residual branches smooth the tokens together. A learnable
-    # per-channel scale, initialised small, keeps the branches from dominating the residual
-    # while still allowing the model to grow them. 0.0 disables it (plain reference block).
     layer_scale_init: float = 0.0
-    # Running-mean centering. Measured on the real corpus: the stage-1 encoder output
-    # develops a huge shared component (mean/token norm 0.99) that hides the per-token
-    # variation (raw adjacent cos 0.99, but 0.31 after subtracting the batch mean). The
-    # shared component changes as the network trains, so the centre is a running mean
-    # buffer updated from training batches and frozen at eval/decode (a running statistic,
-    # like a BatchNorm mean; decode stays exact because the buffer does not change in eval).
+    # Running-mean centering over stage outputs (updated during train, frozen in eval).
     center_stage1: bool = True
     center_inner: bool = False
-    # Hybrid stack: 'A' = full attention, 'G' = the linear mixer named by mixer_kind.
-    # The reference H-Net interleaves Mamba-2 and attention (m4 / T1m4); with mamba_ssm
-    # unavailable we tested fla's GatedDeltaNet and GLA instead. "GGGA" = 3:1.
+    # Mixer pattern: 'A' = attention, 'G' = mixer_kind ("gdn" | "gla" | "mamba2").
     mixer_kind: str = "attn"          # "attn" | "gdn" | "gla" | "mamba2"
     mixer_pattern: str = "A"
-    # Inner-loop mixer cycle. The user's choice is 7 linear : 1 full attention, i.e.
-    # "GGGGGGGA" (8-block cycle). The single attention layer stays GLOBAL (the exact
-    # long-range path); the seven linear mixers provide the rest at linear cost. Use an
-    # inner depth that is a multiple of 8 for the exact 7:1 ratio (8 blocks = 7 G + 1 A).
     inner_pattern: str = "A"
-    # GLM-5.4 loop KV cache: pass 0 computes the full K/V; later passes reuse it as a
-    # globally-shared stream and keep only their own sliding window of K/V. Training uses
-    # the same attention pattern, so decoding is exact.
+    # GLM-5.4 hybrid loop KV cache (pass 0 full K/V shared; later passes attend locally).
     loop_kv_sharing: bool = False
     loop_local_window: int = 8
     block_size: int = 1024
 
-    # chunking rates. Stage 0 is BPE-matched (4.57 bytes/chunk). Stage 1 is deliberately
-    # coarser (user decision 2026-11-27): keep 1/8 -> ~37 bytes per inner token, so a name
-    # or a multi-word place can be ONE token at the level the looped net consumes.
+    # Downsampling targets (stage0 = 4.57 B/chunk BPE-matched) & Eq. (10) ratio loss weight.
     stage0_downsample_factor: float = 4.57
     stage1_downsample_factor: float = 8.0
-    # Cartesia H-Net's ratio loss (their Eq. 10), weight 0.03 in all paper experiments.
-    # It is the *only* chunk-rate objective: no offset controller, no separate rate MSE.
     ratio_loss_weight: float = 0.03
-    # Tie the router's q and k projections (see hnet.Router). With separate projections
-    # they converge to mutual orthogonality (measured: cos +0.0068 +/- 0.0055 on an
-    # input whose own adjacent cosine is +0.776 +/- 0.630), which flattens p to a
-    # constant (std 0.0028, 100% of positions within +/-0.05 of the cut) and turns the
-    # hard boundary decision into a coin flip on a ~0.003 bias. Tied, p is read straight
-    # off the input's adjacent cosine (std 0.3191) and the keep rate tracks the
-    # representations instead of noise.
-    router_tie_outer: bool = False
+    router_tie_outer: bool = False   # Keep untied for Stage 0; tied splits single-byte delimiters.
     router_tie_middle: bool = False
-    # Initial value of the inner loop's per-dimension gate. Zero means the loop starts as
-    # an exact identity on the residual stream (the v2/v3 choice), but the gate multiplies
-    # the block output, so a shut gate also scales the inner blocks' gradient down.
-    # Measured on the 4 KB run: the gate settled at ~0.02, so the inner blocks' gradient
-    # was ~2% of the outer stack's, they trained 31% (outer: 72%), and zeroing the whole
-    # inner stack changed held-out bpb by 0.04%. A non-zero init lets the blocks learn
-    # fast enough for the loop to become useful; the gate stays learnable either way.
-    inner_gate_init: float = 0.0
-    # Blocks that frame the loop at the inner resolution: applied once before the
-    # repeated passes and once after them. Inkling-2-Mini does exactly this - its config
-    # has 24 layers with loop_config core_start 6 / core_end 18, i.e. 6 layers before
-    # the looped core, 12 inside it (3 passes), 6 after. Our inner net had nothing at
-    # its own resolution except the shared blocks, so every pass had to serve both the
-    # input preparation and the readout with the same weights - and the gate that
-    # multiplies them was shut (0.02), so the whole path was damped.
-    # Middle stage's residual, which is what lets the inner net stay decorative. The
-    # decoder gets residual_proj(encoder_state) - a linear projection of the full-resolution
-    # encoder output - alongside the inner path's dechunked chunk vectors. Measured on the
-    # 600-step checkpoint: cos(inner output, residual) = 0.78 at stage 1, the inner net gets
-    # 0.03% of stage0's gradient, and both ablations (zero the inner output, replace it with
-    # its own input) move the loss by 2.5e-4 nats. The cheap solution is to reproduce the
-    # residual, so the loop never has to be load-bearing.
-    #   residual_rank > 0 : bottleneck the projection (d_stage -> rank -> d_stage)
-    #   residual_off      : drop it at this stage entirely
-    # The loop's write-back, m += gate*(out - h_in). Measured on f6: the 12 blocks amplify
-    # their input 193x while staying parallel to it (cos(out, h_in) = 0.9956), and because
-    # the closing RMSNorm cancels a pure scale, that enormous amplification is invisible to
-    # the loss - the loop had learned a scalar gain and was decorative (replacing it with
-    # its own input cost 0.0007 nats). Removing the component of the write along h_in makes
-    # scale useless: the loop can only move the representation by rotating it.
-    # v2: the loop's state starts empty and is conditioned on the input at every pass,
-    # so the representation must be BUILT by the blocks rather than inherited. In v1 the
-    # state started as pad(z) ("input"), which made the output passthrough-dominated: the
-    # blocks wrote small corrections the decoder could ignore, and the loop's parameters
-    # took 0.1-0.2% of stage-0's gradient from step 5,000 on.
-    # v5: adaptive computation time. Each position decides when to stop looping, inside
-    # [inner_act_min, inner_loops]. With a fixed R the gradient is dominated by the easy
-    # majority of tokens, so the cheapest global solution is one pass that suffices for
-    # everything and the loop goes idle. A per-position halt with a cost per pass makes the
-    # marginal pass valuable exactly where it helps.
+    inner_gate_init: float = 0.0     # Initial per-dimension loop gate (1.0 avoids dead gradient).
+    # Legacy ACT / halting / reconstruction / residual ablation flags (kept for old checkpoints):
     inner_act: bool = False
     inner_act_min: int = 1
-    # Budget conditioning: the price is an INPUT to the halting head, sampled per batch from
-    # [act_price_min, act_price_max] during training. That makes the head learn a family of
-    # policies - one per price - instead of a single policy calibrated to a number that has
-    # no meaning at deploy time. At inference the price is set explicitly, which is the dial.
     inner_act_cond: bool = False
     act_price_min: float = 0.002
     act_price_max: float = 0.05
-    # Scalar stop counter, from the user: the stop parameter rides WITH the loop as a scalar
-    # that enters at the loop input as 0 and is done at 1. Per pass a small head emits an
-    # increment; the position halts when the running total reaches 1. Unlike a free halting
-    # logit this cannot collapse to "always stop at the minimum" for free - stopping early
-    # requires emitting large increments every pass, which is itself a visible choice.
     inner_stop_scalar: bool = False
-    # Byte-reconstruction on the stage-1 chunk state. Eighth finding: the chunk the loop reads
-    # does not carry its bytes (seed R-squared 0.025), because nothing ever required it to - the
-    # byte head reads digits from stage 0's byte-level path, so the chunked path only ever had
-    # to carry structure. This loss makes every byte in a chunk's span decodable from the chunk
-    # state, conditioned on its offset. Then the loop has the operands, and only then is a pass
-    # curve a measurement of the loop rather than of a reading failure upstream.
-    # Byte lookback. Eighth finding: the chunk the loop reads does not carry its bytes, and
-    # reconstruction could not make it. So give the loop the bytes by construction: for every
-    # stage-1 chunk, a learned summary of the W bytes BEFORE its boundary is added to the loop's
-    # input. The chunk state is what the chunk means; the lookback is what it says. Causal-safe
-    # (only bytes behind the boundary), no auxiliary loss, nothing to fight the router.
-    # Zero-initialised, so the model is unchanged at init and learns to use it.
     inner_lookback: int = 0
     chunk_recon: bool = False
     chunk_recon_weight: float = 0.5
     chunk_recon_max_offset: int = 64
-    # Global stop: one counter for the whole window instead of one per position. The state is
-    # mean-pooled over the sequence before the increment head, so the loop stops for every
-    # token at once. That is the version that actually saves compute - per-position halting
-    # only masks; it still runs every pass for every token.
     inner_stop_global: bool = False
-    # Weighted vote: the window counter is a learned softmax-weighted mean over positions, so
-    # tokens that are still working dominate the decision to stop. A plain mean lets the
-    # easiest tokens veto stopping - their state is converged, their increment is tiny, and
-    # they drag the average down while nothing is being computed.
     inner_stop_weighted: bool = False
-    # Argmax voting: forward takes the single highest-poll position's state, backward uses
-    # the softmax gradient (straight-through). Hard argmax alone would leave poll_head with
-    # no gradient at all and let the selected token flip between passes; this keeps argmax's
-    # semantics - the most-demanding token decides, so the loop errs toward quality - while
-    # the selector still learns. act_poll_temp < 1 sharpens the soft direction.
     inner_stop_argmax: bool = False
-    # Ramped floor on the pass count. Measured failure: with the counter free from step 0 it
-    # collapsed to 1.00 passes within 200 steps, because at init the loop's random increments
-    # add noise and halting immediately lowers the loss. The option to skip the loop is taken
-    # whenever compute is not yet useful, and then it never becomes useful. So the floor
-    # starts at the maximum and decays: the loop is forced to run while it learns to be worth
-    # running, and only then is skipping allowed.
     act_min_final: int = 1
-    # Convergence-trained halting. The ponder cost cannot work in training (skipping a useless
-    # loop lowers the loss, so the cheapest policy is always to stop) and does not exist at
-    # deployment at all. So the halt signal is instead trained against a self-supervised
-    # target: the relative change in the loop state between this pass and the next. A state
-    # still moving has not converged, and that is measurable at inference from the loop alone.
-    # Correctness-gated halting, from the user: do not stop looping while the answer is wrong,
-    # and do not depend on the loss at deployment. In training the target comes from whether
-    # the window is actually answered correctly; at deployment the head predicts it from the
-    # loop state alone, so the deployed rule needs no labels and no loss.
     inner_stop_correctness: bool = False
     inner_stop_convergence: bool = False
     conv_tau: float = 0.15
     act_poll_temp: float = 1.0
     act_ponder_weight: float = 0.0
     inner_latent_init: str = "input"        # "input" | "zero"
-    inner_input_each_pass: bool = False     # project the input into every pass's read
-    inner_input_mix: bool = False           # Closing the Loop scalar input mix (1-a)*m + a*x
+    inner_input_each_pass: bool = False     # project input into every pass read
+    inner_input_mix: bool = False           # (1-a)*m + a*x scalar mix
     inner_orthogonal_write: bool = False
-    # Normalise the increment to unit RMS so the loop cannot express itself through scale.
-    inner_write_norm: bool = False
-    # v12b: channel projections on inner entry/exit + parameter-free state RMSNorm per pass.
-    inner_proj: bool = False
+    inner_write_norm: bool = False          # normalize increment delta only (preserves stream norms)
+    inner_proj: bool = False                # linear entry/exit + per-pass state RMSNorm (legacy v12b)
     inner_state_norm: bool = False
     middle_residual_rank: int = 0
     middle_residual_off: bool = False
     inner_pre_blocks: int = 0
     inner_post_blocks: int = 0
-    # Mixer cycle for the pre/post groups. The user chose the outer stack's "GGGA"
-    # (3 GDN + 1 attention) as the smallest building block, so a framing group is a
-    # whole GGGA cycle, not a single layer.
     inner_frame_pattern: str = "GGGA"
-    # Reference blocks keep the residual stream in fp32 (residual_in_fp32=True) while the
-    # mixers run in bf16. That numerical headroom is part of their training stability.
     residual_fp32: bool = True
 
     ffn_mult: float = 3.6
@@ -276,25 +120,13 @@ class HNetV5Config:
     chunk_bucket: int = 1
     flex_kv_sharing: bool = False
 
-    # fixed per-pass loop signal, as a fraction of the unit loop input
-    loop_pos_std: float = 0.10
+    loop_pos_std: float = 0.10       # fixed per-pass signal norm relative to unit loop input
 
-    # Per-stage LR multipliers, applied DIRECTLY to the base rate: entry i is the multiplier
-    # for stage i (0 = outer, 1 = middle, 2 = inner net + head). The reference's `lambda^s`
-    # is "lambda for stage s" - a superscript label, not an exponent.
-    #
-    # This was compounded (`m *= lr_multipliers[i]` down the stack), which turns
-    # (3.0, 1.7, 0.9) into 3.0 / 5.1 / 4.59 and *inverts* the intended ordering: the inner
-    # net trained at 4.59x base while the outer stack trained at 3.0x. An external reviewer
-    # caught this against arXiv:2507.07955 Appendix C. Every run before 2026-12-01 used the
-    # compounded version. See docs/provenance.md item 9.7.
+    # Direct per-stage LR multipliers (arXiv:2507.07955 App. C lambda^s, uncompounded).
     lr_multipliers: tuple = (3.0, 1.7, 0.9)
-    # training-speed option: windowed attention via flex_attention block masks (same
-    # mask, ~2.7x faster on stage 0). Off by default; validated in attention_flex.py
     flex_attention: bool = False
 
-    # ---- v10 (external review §4C): give the chunked path a consumer ----
-    # Per-stage overrides so stage 0 can be demoted to a local codec. -1 / "" = inherit.
+    # Per-stage overrides for Stage-0 local codec ("" / -1 = inherit).
     stage0_pattern: str = ""
     stage0_window: int = -1
     stage0_encoder_layers: int = -1
@@ -409,38 +241,16 @@ def chunk_start_probs(p, b, n_chunks):
 
 
 def smooth_chunks(x, p_starts):
-    """Reference smoothing module: zbar_m = P_m z_m + (1 - P_m) zbar_{m-1}.
-
-    Note (why recurrence rather than triangular scan): differentiating a blockwise triangular
-    exp scan through saturated P=1 boundaries caused NaNs in gradient w.r.t. P; the reverse
-    recurrence is exact and NaN-free. Dispatches to Triton on CUDA (`smooth_triton.py`) and
-    falls back to Python on CPU.
-    """
+    """Reference EMA smoothing (`z_bar_m = P_m z_m + (1-P_m) z_bar_{m-1}`) via Triton reverse scan."""
     return smooth_chunks_fast(x, p_starts)
 
 def ste_weight(p_sel):
-    """Reference `STE` (hnet/models/hnet.py): forward 1.0, backward identity.
-
-    Algebraically `p + (1 - p).detach()`: forward exactly 1, gradient dp. This is the
-    reference H-Net's residual gate and the weight v2 trained with. It is NOT the
-    `w = p` of v3/v4 — that confidence weighting was the change that made the router split
-    invented names (v4-spec §17).
-    """
+    """Reference STE weight `p + (1 - p).detach()`: forward 1.0, backward dp."""
     return p_sel + (1.0 - p_sel).detach()
 
 
 def dechunk(x, idx, p, b):
-    """Reference dechunking: smoothing module + confidence-weighted upsampler.
-
-    1. smooth the chunk vectors over the chunk sequence with their start probabilities;
-    2. expand each smoothed chunk vector over the positions it covers;
-    3. multiply by STE(c_t), where c_t = p_t at a boundary and 1 - p_t otherwise
-       (the router's confidence in its own decision; forward value 1).
-
-    Cartesia's ablation is explicit that the smoothing module is what keeps the
-    compression ratio stable; gathering chunk vectors directly (what we did before) is
-    the "w/o smoothing" ablation.
-    """
+    """EMA-smooth chunk vectors, gather per-byte via `idx`, and scale by `STE(c_t)`."""
     x = x.float()
     p64 = p.float()
     p_starts = chunk_start_probs(p64, b, x.shape[1])
@@ -1445,30 +1255,9 @@ class HNetV5ByteLM(nn.Module):
         return (z + self.lookback_pw(x).to(z.dtype),)
 
     def _next_chunk_loss(self, idx, loss):
-        """v10-b (external review §4C.2): predict the NEXT J bytes after each chunk boundary.
-
-        The twin of `_chunk_recon_loss`, with two differences that matter. It reads the output
-        of the CHILD (stage 1's result for a stage-0 chunk, before dechunk and before the
-        residual is added), and it asks for the FUTURE rather than the past.
-
-        Why the direction is the whole point: reconstruction asked the chunk state for bytes it
-        had already seen, which the LM objective has no use for, so nothing pressured the state
-        to keep them (findings §16, the v7-recon dead end). Predicting forward is the LM
-        objective at chunk granularity, and it delivers gradient to the chunked path through a
-        route that does not pass through the stage-0 decoder that has learned to ignore it.
-
-        A fixed horizon J is used rather than "up to the next boundary" so that moving
-        boundaries cannot shrink the target and game the loss.
-
-        Sanity floor (checked in probe_next_head.py, not here): the head must beat the
-        offset-conditional byte marginal. If it cannot, the head is broken and `abl` should not
-        be read.
-        """
+        """Auxiliary loss: predict next J bytes (`start_c + 1 + j`) from stage-0 child chunk state."""
         if loss is None:
-            # forward() without targets: there is no LM loss to add to, and returning a bare
-            # aux term would silently change what `model(x)` means for every caller. The
-            # gradient-share probe lost an entire run to this (gshare=nan for 5,000 steps)
-            # because its caller wraps the forward in `except Exception`.
+            # Skip aux when called without targets (e.g., gradient-share probe).
             return loss
         out = self.stage0._last_child_out          # [B, T0, d_middle], one per stage-0 chunk
         idx0 = self.stage0._last_idx               # [B, T]   byte -> stage-0 chunk
@@ -1480,12 +1269,7 @@ class HNetV5ByteLM(nn.Module):
         ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
         start = torch.full((B, T0), T, device=idx.device, dtype=torch.long)
         start = start.scatter_reduce(1, idx0, ar, reduce="amin", include_self=True)
-        # Review 4 (T3/T9.5, v10-b'): the head is read at chunk c's own vector and asked for the
-        # bytes AFTER chunk c's first byte, start_c + 1 + j. v10-b used `start[:, 1:] + j` with
-        # `out[:, :-1]`, i.e. the vector of chunk c asked for the bytes from the start of chunk
-        # c+1: a lag of L_c + j (L_c ~ 3.5 bytes) instead of 1 + j, with the rest of chunk c
-        # skipped. The chunk vector is the hidden at the chunk's FIRST byte (causal), so
-        # `start_c + 1 + j` is the true "next bytes" target.
+        # Chunk c vector is hidden at start_c (causal), so target is start_c + 1 + j (Review 4 T9.5).
         state = out                                # [B, T0, d]: every chunk's own vector
         valid_c = start < T                        # a real chunk (not padding)
         tot, n = state.new_zeros(()), 0
@@ -1520,19 +1304,9 @@ class HNetV5ByteLM(nn.Module):
         ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
         start = torch.full((B, T1), T, device=idx.device, dtype=torch.long)
         start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)   # first byte of each chunk
-        # The chunk state is the hidden state AT a boundary and the encoder is causal, so it
-        # has seen the bytes BEHIND the boundary and cannot know the ones ahead. Predicting a
-        # byte from its own chunk's start was asking it to foresee the future; the first version
-        # sat above the byte-marginal floor for exactly that reason. So each byte is predicted
-        # from the NEXT boundary, which has seen it, at a backward offset. That is also the
-        # property the loop needs: the chunk after the answer operator must recover the seed.
-        nxt = (c1 + 1).clamp(max=T1 - 1)                 # the boundary that follows byte t
-        # Digits only. A broad target was satisfied by collapsing the router to one chunk and
-        # learning the line format, which reconstructs ~70% of bytes from position alone at
-        # recon 0.86 while n1=1. The operands are the digits; a collapsed state cannot encode
-        # hundreds of specific digit values in d_middle, a fine chunk can carry the few in its
-        # span, so this target pushes the router toward finer chunks instead of coarser.
-        valid = (c1 < (T1 - 1)) & (idx >= 0x30) & (idx <= 0x39)
+        # Predict digit bytes backward from the NEXT boundary `nxt` (causal encoder constraint).
+        nxt = (c1 + 1).clamp(max=T1 - 1)
+        valid = (c1 < (T1 - 1)) & (idx >= 0x30) & (idx <= 0x39)  # digits only to avoid format cheat
         back = (start.gather(1, nxt) - ar).clamp(0, self.cfg.chunk_recon_max_offset - 1)
         state = z1.gather(1, nxt.unsqueeze(-1).expand(-1, -1, z1.shape[-1])) + self.recon_pos(back)
         lr = self.recon_head(state)
@@ -1545,18 +1319,7 @@ class HNetV5ByteLM(nn.Module):
     # ---- instruments ----------------------------------------------------------
     @torch.no_grad()
     def scale_trace(self, idx):
-        """Elementwise RMS at every boundary we introduced. findings §9: correctness checks
-        did not catch a 20-40x collapse, magnitude did.
-
-        **CAVEAT (external review, 2026-12-01): this re-implements the forward pass by hand and
-        does NOT match the trained model when any of `inner_pre_blocks`, `inner_post_blocks`,
-        `inner_orthogonal_write` or `inner_write_norm` is on** - it skips the pre/post framing
-        blocks, the orthogonal projection and the write norm. Stage-1 centring (`enc_center`)
-        is applied here since review 4, so `_matches_trained_forward` no longer lies about it.
-        When any of the four above is on, `inner_cos`, `inner_delta_rel`, `inner_out`, `s1_out`
-        and `s0_out` describe a different network from the one being trained. Treat them as a
-        sanity sketch. Replacing this with hooks on the real modules is outstanding work.
-        """
+        """Log elementwise RMS across stage boundaries (`_matches_trained_forward=False` if write_norm/pre/post/hc)."""
         rms = lambda t: round(t.float().pow(2).mean().sqrt().item(), 5)  # noqa: E731
         out = {"_matches_trained_forward": not (
             self.inner.pre_blocks or self.inner.post_blocks

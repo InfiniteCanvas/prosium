@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
-"""v11 (external review §4D): extend a trained R=1 checkpoint to R passes, exactly.
-
-The review's point about how to add passes: "copy `gate[0]` and `loop_pos[0]` from the
-checkpoint, zero-init `gate[1:]` ... Assert the loss at the first resumed step equals the
-checkpoint's - the new passes are an exact no-op by construction, so any difference is a bug."
-
-That assertion is the whole instrument. If it holds, the added passes can only *open* if they
-pay, which is why the zero-gate problem (gate 0.02 -> 2% gradient, measured earlier) does not
-recur here: pass 1 keeps its full gradient and the new passes start as an exact identity.
-
-This performs the surgery and verifies the no-op. Training is then resumed with
-`--random-passes 1,N` so the pass curve is an in-distribution measurement rather than an
-ablation.
+"""Extend a trained R=1 checkpoint to R passes (`gate[1:]` zero-init so pass 1+ is an exact no-op at step 0).
 
 Usage:
-    .venv/bin/python experiments/train/extend_passes.py \
-        runs/v10-a/ckpt_0005000.pt --passes 3 --out runs/v11/ckpt_r3_init.pt
+    uv run --no-sync python experiments/train/extend_passes.py runs/v10-a/ckpt_0005000.pt --passes 3 --out runs/v11/ckpt_r3_init.pt
 """
 from __future__ import annotations
 

@@ -1,24 +1,8 @@
 #!/usr/bin/env python3
-"""Normalise typography corpus-wide, so `"` never becomes a style signal.
+"""Shared corpus typography normaliser (curly quotes/dashes/NBSP -> ASCII, accented letters preserved).
 
-docs/data-collection.md §3: "Normalise curly quotes/dashes to ASCII consistently across
-the whole corpus — the model must not learn that “ vs " is a style signal that only
-exists in your novels."
-
-Measured on the raw Gutenberg corpus: non-ASCII is only ~0.115% of characters, and the
-top offenders are exactly the ones the plan names — “ ” ’ ‘ and U+00A0 — followed by
-accented letters (é ...) that must be *left alone*, because they are spelling, not
-typography. So this maps punctuation only, by explicit codepoint, and never folds
-anything else.
-
-The same function is meant to run on the novels (§3), the dialogue sets (§4) and later
-on any generated data used for comparison, so the mapping has to be one shared definition
-and not a per-corpus judgement call.
-
-    python tools/collect/normalise.py --in data/processed/gutenberg_clean.jsonl \
-        --out data/processed/gutenberg_norm.jsonl
-
-    # report only, to see what a corpus does and does not contain
+Usage:
+    python tools/collect/normalise.py --in IN.jsonl --out OUT.jsonl
     python tools/collect/normalise.py --in PREFIX --report-only
 """
 import argparse
@@ -86,37 +70,12 @@ def normalise(text: str) -> str:
     return repair_mojibake(text.translate(TABLE))
 
 
-# --- mojibake repair -------------------------------------------------------------
-#
-# A small number of Gutenberg documents are double-encoded: their UTF-8 bytes were read
-# as Latin-1/Windows-1252 and written back out as UTF-8. The result reads as
-# "It is-dÃ©goÃ"tant" where the original was "dégoûtant".
-#
-# The repair is done SPAN BY SPAN rather than by round-tripping the whole document.
-# A whole-document round trip fails on mixed-encoding documents (71 of the 104 affected
-# documents contain characters outside Latin-1), and using cp1252 for the whole document
-# turns the Windows-1252 mangling of an em-dash into a replacement character.
-#
-# Measured on the current corpus: 1,052 documents contain a mojibake marker, but only 88
-# actually change - the rest are legitimate text that merely looks similar (for example
-# "Effects Produced by Acids" contains no mojibake at all). The repair declines every span
-# it cannot decode confidently, so it cannot corrupt correct text.
+# Span-by-span mojibake repair (avoids corrupting mixed-encoding docs or valid French `â`, e.g. `châteaux`).
 MOJIBAKE_SPAN = re.compile(
-    r"[ÃÂâ][\x80-¿]{1,3}"        # a lead byte plus its continuation(s): recoverable
-    r"|ï¿½"                        # UTF-8 bytes EF BF BD: an already-lost character
-    r"|â€[\x80-¿]"                 # cp1252 rendering of a 3-byte sequence
+    r"[ÃÂâ][\x80-¿]{1,3}"        # lead byte + continuations (recoverable)
+    r"|ï¿½"                        # double-encoded U+FFFD replacement char
+    r"|â€[\x80-¿]"                 # cp1252-mangled 3-byte sequence
 )
-#
-# NOTE: a rule for "a lead byte whose continuation byte was lost" (e.g. a stray "Ã"
-# before an ASCII character) was tried and REMOVED. It looks reasonable but "â" is a
-# legitimate letter - it appears in ordinary French ("sâges", "châteaux", "Tâvita") - so the
-# rule corrupted 11,404 documents (30% of the corpus). The recoverable-span rule below
-# changed only 88 documents and leaves legitimate text alone. Stray lead bytes are left
-# as they are: a few wrong characters are much cheaper than a third of the corpus.
-
-# "ï¿½" is the double-encoded form of U+FFFD, a replacement character that the source
-# document already contained. The original character is unrecoverable, so the honest
-# repair is to restore the single replacement character rather than three mojibake chars.
 _LOST = {"ï¿½": "\ufffd"}
 
 

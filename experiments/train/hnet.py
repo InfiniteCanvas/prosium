@@ -1,31 +1,9 @@
-"""Dynamic chunking (H-Net), 1-stage.
+"""Dynamic chunking (H-Net), 1-stage (`arXiv:2507.07955` Eqs. 4–10).
 
-Implements the router/chunk/dechunk equations from Hwang, Wang, Gu,
-*Dynamic Chunking for End-to-End Hierarchical Sequence Modeling* (arXiv:2507.07955),
-as recorded in docs/findings.md §4.
-
-    Encoder -> Chunk -> MainNetwork -> Dechunk -> Decoder
-                                       + residual Linear(encoder_out) at dechunk
-
-The equations, verbatim from our findings note:
-
-    p_t = 1/2 (1 - cos(q_t, k_{t-1}))     in [0,1];  p_1 = 1
-    b_t = 1[p_t >= 0.5]
-    z_bar_t = P_t ẑ_t + (1 - P_t) z_bar_{t-1}          (EMA smoothing)
-    c_t   = p_t if b_t else 1 - p_t
-    z_tilde_t = z_bar_{cumsum(b)_t}
-    out_t = STE(c_t) * z_tilde_t
-    ratio loss: L = N/(N-1) * ((N-1) F G + (1-F)(1-G)),  F = mean(b), G = mean(p)
-
-Three things in here are easy to get wrong and are called out where they happen:
-  1. the P_t weight in the EMA is not the same as p_t (it differs at the first position);
-  2. `cumsum(b)` must index from 0 and must never exceed the number of kept chunks;
-  3. b_t is a *hard* threshold, so gradients for the boundary decision come only through
-     the ratio loss, not through straight-through on `b`.
-
-1-stage caveat (findings.md §4): measured to collapse to whitespace boundaries, i.e. it
-rediscovers words. That is expected and is precisely why the entity/consolidation metric
-must be the gate on whether this pays off - not bpb alone.
+`p_t = 0.5 * (1 - cos(q_t, k_{t-1}))`, `p_1 = 1`, `b_t = 1[p_t >= 0.5]`, EMA smoothing `z_bar`,
+`out_t = STE(c_t) * z_bar_{cumsum(b)_t}`, and ratio loss `N/(N-1) * ((N-1)FG + (1-F)(1-G))`.
+Invariants: `P_t != p_t` at pos 0; `cumsum(b)` is 0-indexed; boundary `b_t` gets gradient only
+via ratio/rate loss (not STE on `b`).
 """
 
 from __future__ import annotations
@@ -59,45 +37,10 @@ class HNetConfig:
 
 
 class Router(nn.Module):
-    """Boundary router, matching goombalab/hnet `RoutingModule` (hnet/modules/dc.py).
-
-    p_t = 1/2 (1 - cos(q_t, k_{t-1})),  p_1 = 1,  b_t = [p_t > 0.5]
-
-    There is **no learnable threshold / offset**: the decision boundary is fixed at
-    cos = 0 (`p = 0.5`). The reference release never had one, and the paper's ablation
-    makes the design intent explicit: the router must become *confident* (p near 0 or 1)
-    through the training signal, not through a moving threshold. The chunk rate is
-    controlled by the ratio loss and the smoothing module, not by a control loop on an
-    offset. We previously added a learnable `boundary_offset` plus periodic
-    re-quantilation because our attention-only stack drifted; that machinery was a second
-    feedback loop fighting the representation drift, and it produced the
-    0.00 <-> 1.00 keep oscillation we measured. The reference formulation is used here.
-
-    Causality: boundary at position i depends only on h_{i-1} and h_i, both available when
-    predicting byte i+1. The training-time `cos(q[:, :-1], k[:, 1:])` is an alignment
-    shift, not lookahead - verified against `RoutingModule.step`, which compares the
-    previous hidden state with the current one.
-
-    **Tied projections (`tie=True`) - why this exists.** With separate q and k the
-    projections have no training signal that depends on *which* positions are boundaries:
-    the ratio loss only sees the mean probability, and the dechunk's STE confidence weight
-    only rescales the chunk values. The projections are therefore free to drift, and they
-    did. Measured on the 4 KB run's step-60,000 checkpoint: the router's input has a
-    healthy adjacent cosine (+0.776 +/- 0.630) but the learned projections turned it into
-    +0.0068 +/- 0.0055 - q and k converged to being mutually orthogonal, with norms of
-    ~360. The router's p became a constant (mean 0.4966, std 0.0028, 100% of positions
-    within +/-0.05 of the cut), so the hard decision was a coin flip on a ~0.003 bias and
-    the keep rate was bistable between 0.002 and 0.185.
-
-    Tying q and k removes that attractor by construction: p is read off the input's own
-    adjacent cosine, so it cannot flatten out, and the projection can only learn a
-    *metric* over dimensions (emphasise the ones where adjacency matters) rather than
-    decouple the two sides of the comparison. On the same checkpoint, a tied
-    identity-initialised router gives p mean 0.1152, std 0.3191, 0% at the threshold, and
-    a keep rate of 0.1152 - the same rate the model ran at for 55,000 steps, but read
-    from the representations instead of decided by noise. The representations then carry
-    the learning signal: the ratio loss gradient reaches the encoder through p, so the
-    encoder learns to expose boundaries at roughly 1/N of the positions.
+    """Causal boundary router matching `goombalab/hnet` `RoutingModule`:
+    `p_t = 0.5 * (1 - cos(q_t, k_{t-1}))`, `p_1 = 1`, `b_t = [p_t >= 0.5]`, fixed `cos = 0` boundary.
+    Identity init; `tie=True` shares `q/k` projection (keep `False` on Stage 0 to avoid
+    symmetric double-splits on single-byte delimiters).
     """
 
     def __init__(self, d_model: int, tie: bool = False):
@@ -137,14 +80,7 @@ class Router(nn.Module):
                 z = self.proj(x.float())
                 cos = F.cosine_similarity(z[:, :-1], z[:, 1:], dim=-1)
             else:
-                # Paper Eq. (4): p_t = 1/2 (1 - cos(q_t, k_{t-1})), i.e. the CURRENT
-                # query against the PREVIOUS key. This was written the other way round
-                # (q_{t-1}, k_t) - harmless under tied projections, where cosine is
-                # symmetric and W_q == W_k, but wrong whenever the projections are untied.
-                # Corrected 2026-12-01 against the paper. NOTE (review 4): the stage-0
-                # router is UNTIED in every shipped config (`router_tie_outer: false`;
-                # only the stage-1 router is tied), so the old order WAS live for stage 0
-                # and a pre-fix stage-0 checkpoint loaded by this code swaps q and k's roles.
+                # Paper Eq. (4): p_t = 1/2 (1 - cos(q_t, k_{t-1})) (current query vs previous key).
                 cos = F.cosine_similarity(
                     self.q(x[:, 1:].float()), self.k(x[:, :-1].float()), dim=-1
                 )                                       # (B, T-1), fp32
@@ -155,28 +91,8 @@ class Router(nn.Module):
 
 
 def load_balancing_loss(p, b, downsample_factor: float):
-    """Load-balancing loss, verbatim from goombalab/hnet `hnet/utils/train.py`.
-
-        true_ratio    = mean(b)
-        average_prob  = mean(p)
-        L = ((1 - true_ratio) * (1 - average_prob)
-             + true_ratio * average_prob * (N - 1)) * N / (N - 1)
-
-    `N` is the downsample factor (e.g. 4.57 for BPE-matched prose), NOT a binarisation
-    threshold. This is the loss Cartesia used for all their experiments.
-
-    Why this replaced our earlier Eq. (10) implementation: Eq. (10) as we had it rose
-    monotonically with the keep rate (1.46 at 0.10 -> 64 at 1.0, measured) and had no
-    minimum at any target, so it dragged the router to keep=0.009 and we papered over it
-    with a hand-tuned anchor. This form is a proper load-balancing objective: it is
-    minimised when the hard rate and the soft probability agree AND both settle at the
-    value implied by N. Let me be precise - it penalises disagreement between
-    true_ratio and average_prob, and the *sensitivity* to the rate comes through N, so a
-    strong weight is required to hold the target.
-
-    **Correction 2026-12-01:** the paper DOES state the weight - Section 2.2.3, "We fixed
-    alpha = 0.03 in all experiments in this paper". Our ratio-loss weight of 0.03 matches
-    it. An earlier note here said the reference published no weight, which was wrong.
+    """H-Net ratio loss (arXiv:2507.07955 Eq. 10, `alpha = 0.03` in paper §2.2.3):
+    `((1 - F)(1 - G) + F * G * (N - 1)) * N / (N - 1)`, `F = mean(b)`, `G = mean(p)`.
     """
     if p.shape[1] < 2:
         return p.new_zeros(())
@@ -190,30 +106,7 @@ def load_balancing_loss(p, b, downsample_factor: float):
 
 
 def chunk_rate_loss(keep_rate, target_keep: float):
-    """Pin the ACHIEVED soft chunk rate to the target implied by N.
-
-    `load_balancing_loss` alone cannot do this, and that is not a guess: its gradient with
-    respect to the true rate is exactly 0 whenever true_ratio == average_prob, for ANY
-    common value. Verified numerically - at tr=ap=0.22 the gradient is +0.007, at
-    tr=ap=0.05 it is also ~0. It is a pure disagreement penalty, so the chunk rate is
-    unconstrained and drifts (measured: keep collapsed to 0.001).
-
-    It also has a tempting degenerate corner at (tr -> 0, ap -> 1) where L -> 0.28, which
-    is the basin our runs kept falling into.
-
-    Cartesia's release does not include the weight(s) they used for this. This term is the
-    minimal explicit constraint, expressed on the soft rate so it has a clean gradient:
-
-        L = (keep_rate - target)^2
-
-    The constraint is applied to the ACHIEVED rate b.mean(), not to mean(p). Those are
-    different quantities and confusing them is what made an earlier attempt fail: measured,
-    with mean(p) ~ 0.36 the hard keep rate was 0.001, so a term on mean(p) reported
-    "satisfied" while the model chunked almost nothing. b.mean() is what the main network
-    actually sees, so that is what must be constrained.
-
-    Target is 1/N (0.219 for BPE-matched prose), which is what "downsample factor" means.
-    """
+    """Explicit `(achieved_keep_rate - target_keep)^2` anchor (`target_keep = 1/N`)."""
     return (keep_rate - target_keep).pow(2)
 
 

@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
-"""Direct answer against written-out chain, using the format the corpus actually contains.
-
-The earlier CoT probe returned 0%/0% at every depth and both causes were in the probe: it
-prompted with `rule:x*2+1 seed:13 k:05 answer:`, a format that exists only in an earlier
-probe, and it capped generation at 30 bytes so the final number was truncated (361 read as
-36). This probe uses the `answer_pair` kind's real format, which the generator emits in both
-variants from one prefix:
-
-    series x*2+1 seed 013 n 05 ⇛ 447                    answer only
-    series x*2+1 seed 013 n 05 ⇝ 13→27→55→111→223→447   worked steps
-
-Same distribution, same prefix, different operator. So: prompt with ⇛ and read one number,
-or prompt with ⇝ and read the chain, then compare the final value against the truth.
-
-Both variants were in the training data, so a model trained on synth maths can do either.
-If chain accuracy beats direct accuracy, depth in tokens buys something at this scale. If
-they are equal, the model already collapsed the recurrence into a single step and the
-limitation is capacity, not method.
+"""Compare direct (`⇛`) vs chain (`⇝`) accuracy on shared `answer_pair` prefixes across depths.
 
 Usage:
-    .venv/bin/python experiments/train/probe_cot_pair.py runs/v6-scalar-stop/ramp/ckpt_0002400.pt
+    uv run --no-sync python experiments/train/probe_cot_pair.py runs/v6-scalar-stop/ramp/ckpt_0002400.pt
 """
 from __future__ import annotations
 

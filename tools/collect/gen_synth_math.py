@@ -1,28 +1,8 @@
 #!/usr/bin/env python3
-"""Generate synthetic mathematics for a curriculum stage.
+"""Generate offline exact synthetic mathematics JSONL (`chain`, `series`, `arith`, `verify`, mod 1000).
 
-The user's proposal: train on synthetic maths first, until the model can predict, then open
-up to the mixed corpus. The recurrence probe gives a reason to expect this to matter — the
-same blocks with 4 loop passes fitted recurrence chains far better than with 1 (0.346 nats
-against 1.214), so there is a regime where depth is converted into learning. A curriculum
-puts the model in that regime first, before the much larger and more diffuse language mix.
-
-What is generated, and why each kind:
-
-  chain        f applied k times, written out step by step:
-                 7 -> 7*3+1 = 22 -> 22*3+1 = 67 -> ...
-               The next step depends on the previous result, so predicting it requires
-               carrying a running value. This is the shape the loop can help with.
-  series       n, f(n), f(f(n)), ... with the rule stated, continued one term further.
-  arith        two- and three-digit addition / subtraction / multiplication with the worked
-               answer, as a grounding signal for digit-level arithmetic.
-  verify       a chain with one step possibly corrupted, and a yes/no verdict. This forces the
-               model to actually evaluate rather than pattern-match the continuation.
-
-Everything is exact: the answers are computed, never sampled. Values are kept in 0..999 so
-answers are at most three digits and the byte vocabulary stays small.
-
-    uv run python tools/collect/gen_synth_math.py --gb 2 --out data/processed/synth_math.jsonl
+Usage:
+    uv run --no-sync python tools/collect/gen_synth_math.py --gb 2 --out data/processed/synth_math.jsonl
 """
 from __future__ import annotations
 

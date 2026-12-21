@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
-"""Why is the inner stack's ablation delta zero? Measure the two terms that meet.
-
-Stage.forward ends with
-
-    y = dechunk(inner_out) + residual_proj(h)      # then the decoder blocks
-
-and the ablation delta replaces the inner term with zero. If |dechunk(inner)| is small
-next to |residual_proj(h)|, then removing it cannot move the loss no matter what the
-inner blocks learn - the measurement would be reporting a scale mismatch, not whether
-the loop is useful.
-
-This prints, for each stage of a checkpoint:
-  - the norm of the innermost stage's dechunked output against the residual it is added to
-  - the ratio, per token, and the cosine between them
-  - residual_proj's weight norm (it is zero-init at the start, so how far it has moved)
-  - the gradient norm reaching the inner net against the outer stacks, in one step
-  - three ablations: inner output zeroed, inner output replaced by its own input (the
-    loop's *computation* removed but the path kept), and the whole inner net removed
+"""Diagnose inner-stage vs `residual_proj` output norms, cosines, gradient norms, and single-batch ablations.
 
 Usage:
-    uv run python experiments/train/diagnose_inner.py runs/v5-arms/f4-loop12-gate1/ckpt_0000600.pt
+    uv run --no-sync python experiments/train/diagnose_inner.py runs/v5-arms/f4-loop12-gate1/ckpt_0000600.pt
 """
 from __future__ import annotations
 

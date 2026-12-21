@@ -1,18 +1,7 @@
-"""Train v5 from scratch: 2-stage dynamic chunking + looped inner net, entity-aware.
+"""Train HNetV5ByteLM from scratch or `--init-from` checkpoint (`WSD`, `--compile-scope`, ablations).
 
-Confirmed run (user decisions 2026-11-27):
-  * config F = HNetV5Config.small(): 96.0M params (256/448/768, 4/6/10/4, R=4);
-  * stage-0 keep 0.219 (4.57 B/chunk), stage-1 keep 0.125 (~37 B/token, coarse);
-  * reference STE dechunk weight (forward 1, backward dp) — v2's regime, not w=p;
-  * FineWeb-Edu + Gutenberg, 50/50 by batch, both normalised;
-  * budget: `--target-bytes` (default 16.3 GB ≈ 3 days at the estimated 63 KB/s). Steps are
-    computed from bytes/step so the WSD schedule always anneals over the whole budget.
-
-    python experiments/train/train_v5.py --out runs/v5-small
-
-One memory-resident job on the GPU. Checkpoints: every N steps, tmp+rename (atomic), and
-the newest is verified before older ones are pruned (last `--ckpt-keep` + milestones).
-SIGINT and SIGTERM checkpoint and exit.
+Supports 1-stage & 2-stage dynamic chunking, mixed corpora (`FineWeb`/`Gutenberg`/`EPUB`/`Code`/`Math`),
+MoE/MSA2 auxiliary losses, atomic checkpointing, and graceful SIGINT/SIGTERM save-and-exit.
 """
 
 from __future__ import annotations
@@ -236,15 +225,7 @@ class _ZeroOut(torch.nn.Module):
 
 @torch.no_grad()
 def inner_pass_curve(model, x) -> dict:
-    """Loss (nats) as a function of how many loop passes run, first n gates kept.
-
-    `x` is one [B, T] tensor or a LIST of them (the fixed 64 KB buffer); the loss is averaged
-    over the windows. This is an ABLATION-style curve (gates after n are zeroed), not a
-    count of passes used. Keeping pass 0 and dropping later passes keeps a real
-    representation and asks whether iterating improves the model.
-
-    Returns {"n1": loss, ..., "nR": loss}. Flat means extra passes buy nothing.
-    """
+    """Loss (nats) with only the first `n = 1..R` inner gates active (`{"n1": ..., "nR": ...}`)."""
     batches = list(x) if isinstance(x, (list, tuple)) else [x]
     inner = model.inner
     was_training = model.training
@@ -272,16 +253,7 @@ def inner_pass_curve(model, x) -> dict:
 
 
 def inner_grad_share(model, x):
-    """The inner net's gradient norm against stage 0's, in one step.
-
-    The ablation says whether the decoder depends on the loop's output; this says whether
-    the loop's *parameters* do any work. v1 had a large ablation and a 0.1-0.2% share, which
-    means the decoder depended on the output shape while the blocks barely mattered. Any
-    version claiming a useful loop has to move this number, so it is logged at every eval
-    rather than computed by hand.
-
-    Returns (inner_norm, stage0_norm, share_percent) or (nan, nan, nan) on failure.
-    """
+    """Return `(inner_grad_norm, stage0_grad_norm, share_percent)` or NaNs on failure."""
     inner = model.inner
     was_training = model.training
     try:
@@ -341,19 +313,7 @@ def abl_on_buffer(model, batches, fn) -> float:
 
 
 def inner_gate_zero_delta(model, x) -> float:
-    """Loss with the loop's per-pass gates zeroed, minus the loss as trained.
-
-    The clean ablation, and the one to trust. With the gates at zero, `m` never leaves
-    `pad(z)`, so the twelve blocks x four passes contribute nothing - but the output still
-    goes through the same out_norm at the same width and scale, so the stage decoder sees
-    an input of the shape it was trained on. The two cruder ablations (zero the output,
-    replace the output with its input) hand the decoder something out of distribution, and
-    with the middle residual off that breaks it rather than removing computation: on the
-    long run at step 999 `inner_compute_delta` reports 6.31 nats when uniform over 256
-    bytes is 5.55, which cannot be "the loop is worth 6.3 nats".
-
-    Negative means the loop helps.
-    """
+    """Clean in-distribution ablation (`loss - loss_gates_zero`, nats; negative = loop helps)."""
     inner = model.inner
     was_training = model.training
     model.eval()
@@ -378,20 +338,7 @@ def inner_gate_zero_delta(model, x) -> float:
 
 @torch.no_grad()
 def inner_compute_delta(model, x) -> float:
-    """Loss with the loop replaced by its own input, minus the loss with the loop.
-
-    This is the instrument that separates the two things `inner_ablation_delta` conflates.
-    Zeroing the inner net's output removes the *path*, so with the middle residual switched
-    off it necessarily costs a lot - the outer decoder loses every route for stage-1
-    information. That says the path is connected, not that the loop computes anything.
-
-    Replacing the inner net's output with its own input keeps the path and removes only the
-    12 blocks x 4 passes, so a delta near zero here means the loop is a passthrough and its
-    parameters are decorative. Measured 2026-11-30 on the 600-step arms: f6-pre1-noresid
-    scores -0.284 on the zeroed ablation but only -0.0007 here; the loop had learned a
-    scalar gain (its output was 193x its input and parallel to it, cos 0.9956, which the
-    closing RMSNorm cancels). Negative means the loop computes something useful.
-    """
+    """Loss minus input-bypassed loop loss (nats; negative = loop computes useful transform)."""
     inner = model.inner
     was_training = model.training
     model.eval()
@@ -415,16 +362,7 @@ def inner_compute_delta(model, x) -> float:
 
 
 def inner_ablation_delta(model, x) -> float:
-    """Loss with the inner stack minus loss without it, in NATS (a difference of
-    F.cross_entropy; divide by ln 2 for bits per byte). The logged key still says "bpb".
-
-    SIGN: negative means the inner stack HELPS. Removing it (zeroing out_norm) raises the
-    loss, so `full - abl` is negative for a useful second stage. This docstring said the
-    opposite until 2026-11-30, which inverted every reading of the metric - the full-scale
-    arms were recorded as "ablation +0.0021" and read as healthy when they meant the inner
-    stack was costing 0.0021 nats. Cartesia's 1.75B reference measures -0.141 on the same
-    construction, i.e. its second stage is worth 0.141 nats.
-    """
+    """Loss minus inner-zeroed loss in nats (negative = upper path helps)."""
     inner = model.inner
     orig = inner.out_norm
     was_training = model.training
@@ -448,29 +386,7 @@ def inner_ablation_delta(model, x) -> float:
 
 def ratio_loss(model, cfg: HNetV5Config, weight: float, chunk_rate_weight: float = 0.0,
                chunk_rate_stages: tuple[int, ...] = (1,)):
-    """Reference H-Net ratio loss (paper Eq. 10) plus an optional rate anchor.
-
-    L = N/(N-1) * ((N-1)FG + (1-F)(1-G)), F = mean hard boundary, G = mean soft prob.
-
-    The ratio loss alone cannot hold a chunk rate, and the reason is mechanical, not
-    a guess: `b = (p > 0.5).to(dtype)` has no gradient path to `p`, so F is detached.
-    The loss can only reach the router through G, the mean soft probability. When the
-    router is unconfident (p clustered just under 0.5, as the stage-1 router was by
-    step 65k), F is a step function of G: push the mean a little and the whole
-    sequence crosses the threshold at once. Measured on the 4 KB run: keep1 sat at
-    0.107 for 55k steps, then flipped to 0.002 (n1 = 1.5) on ~33% of steps, with the
-    ratio loss *lower* in the collapsed mode (aux 0.047 vs 0.056).
-
-    `chunk_rate_loss` pins the ACHIEVED HARD rate to 1/N. Applied to b.mean() it has
-    no gradient either (b is detached), so it is applied to an STE hard rate:
-    `b_ste = b.detach() + p - p.detach()` - forward value is the hard rate, backward
-    is dp. Gradient w.r.t. p is then 2*(b_bar - target)/M per position, which is a
-    direct restoring force on the rate rather than on a proxy for it.
-
-    Stage 1 is the default target: its rate collapsed. Stage 0 sat at 0.219 against
-    a 1/4.57 = 0.2188 target, i.e. already on it, so anchoring it would change
-    nothing and would muddy the attribution.
-    """
+    """H-Net Eq. (10) load-balancing loss + STE hard chunk-rate anchor targeting `1/N`."""
     total = 0.0
     keeps = []
     anchors = []

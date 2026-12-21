@@ -1,41 +1,11 @@
 #!/usr/bin/env python3
-"""Review item A1 + A4: the four ablations, done properly (rewritten after review 4).
+"""Paired held-out (>=64 KB) ablation deltas (`abl`, `gate_zero`, `compute`, `resample`) and pass curves in nats.
 
-The review's objections to the in-training ablations were (A1) they ran on a single batch of
-2 x 2,048 bytes, where the noise is +-0.003 nats, and (A4) the existing instruments cannot
-separate "the loop computes something" from "the path is connected".
-
-This probe computes four deltas on a **fixed held-out buffer of at least 64 KB**, per window,
-so every delta carries a paired standard error. All deltas are in **NATS** (differences of
-F.cross_entropy), all with the same sign convention (**negative = the path helps**):
-
-    abl        zero the inner output            -> deletes the chunked path
-    gate_zero  zero the per-pass gates          -> keeps the path's shape and scale
-    compute    replace the output with its input -> keeps the path, removes the arithmetic
-    resample   rotate the output along the batch dimension, so each sequence receives another
-               sequence's inner output. Removes the loop's *information* while keeping its
-               output statistics intact - the distinction the review turns on.
-
-Fixes since the first version (review 4, T8):
-  * `--seed` was dead (an `rng` was built and never used) and the "held-out" buffer was the
-    first bytes of the TRAINING stream. Prose checkpoints now read the run's own held-out
-    FineWeb eval buffer (the one `train_v5.py` ablates on); curriculum checkpoints draw from
-    the GATE partition at `--seed`.
-  * forwards run under bf16 autocast on CUDA, as in training (fla kernels need it).
-  * the "noise floor" printed np.std([0]); it is replaced by a per-window paired SEM.
-  * every ablated loss is flagged if it is past the uniform floor ln(256) = 5.5452 nats - a
-    reading past it means the decoder broke, not that compute was removed.
-  * with R > 1, the pass curve is also measured on the 64 KB buffer (n_R - n_1, negative =
-    extra passes help), with its paired SEM.
+Negative delta means the ablated path helps; flags ablated losses exceeding the `ln(256) = 5.5452` floor.
 
 Usage:
-    uv run python experiments/train/probe_abl.py runs/v10-a/ckpt_0005000.pt \
-        --bytes 65536 --out runs/v10-a/probe_abl_64k.json
-
-    # A run whose corpus was a NARROW slice (e.g. --fineweb-bytes 400000000) has no cached
-    # 400 MB eval buffer on disk. Rebuild the run's actual corpus and take its eval stream:
-    uv run python experiments/train/probe_abl.py runs/v10-a/ckpt_0005000.pt \
-        --build-run-corpus --out runs/v10-a/probe_abl_64k.json
+    uv run --no-sync python experiments/train/probe_abl.py runs/v10-a/ckpt_0005000.pt --bytes 65536 --out out.json
+    uv run --no-sync python experiments/train/probe_abl.py runs/v10-a/ckpt_0005000.pt --build-run-corpus --out out.json
 """
 from __future__ import annotations
 

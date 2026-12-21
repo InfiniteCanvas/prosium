@@ -1,30 +1,7 @@
-"""2-stage byte-level H-Net with a looped innermost main network.
+"""2-stage byte-level H-Net with a looped innermost main network (windowed attn outer/mid stages).
 
-Structure transcribed from goombalab/hnet `configs/hnet_2stage_L.json`
-(`arch_layout: ["m4", ["T1m4", ["T26"], "m4T1"], "m4"]`) with `m`/`M` (Mamba-2) replaced by
-windowed attention. See docs/hnet-2stage.md for the substitution and its cost.
-
-    stage 0 (outer, windowed)
-      encoder  : k windowed-attn layers
-      [router -> chunk]
-    stage 1 (middle, windowed)
-      encoder  : k windowed-attn layers
-      [router -> chunk]
-    stage 2 (innermost, global)
-      main network : n blocks, LOOPED R times with zero-init gate + input injection
-      [dechunk]
-      decoder  : k windowed-attn layers
-    [dechunk]
-      decoder  : k windowed-attn layers
-    head -> 256
-
-Two properties the tests below pin down, because both are easy to break and silent:
-
-1. **Causality across stages.** Stage 1's chunker must not depend on stage 2's future
-   chunks. Everything is causal by construction (attention is causal, the router looks at
-   t-1 and t), but this is the classic place for an off-by-one to leak the future.
-2. **Chunk index validity at every level.** `cumsum(b) - 1` must never index past the
-   number of chunks actually produced, including when a level yields very few chunks.
+Invariants: stage-1 chunker is strictly causal wrt stage-2 future chunks, and
+`cumsum(b) - 1` stays within chunk bounds even when a sequence yields few chunks.
 """
 
 from __future__ import annotations
@@ -66,11 +43,7 @@ class HNet2Config:
 
     ffn_mult: float = 3.6
 
-    # Per-stage LR multipliers, applied recursively and COMPOUNDED exactly as the
-    # reference does it (`HNet._apply_lr_multiplier`): stage-0 params get m[0],
-    # stage-1 params get m[0]*m[1], inner params get m[0]*m[1]*m[2]. The reference's
-    # example is [3.0, 1.7, 0.9] -> outer 3.0, middle 5.1, inner 4.59, so OUTER stages
-    # train faster. We had none of this, and our deeper router would not hold its rate.
+    # Compounded per-stage LR multipliers: stage 0 m[0], stage 1 m[0]*m[1], inner m[0]*m[1]*m[2].
     lr_multipliers: tuple = (3.0, 1.7, 0.9)
 
     # Sliding window used by the hybrid KV: loop 1 keeps only this many positions of its
@@ -140,54 +113,24 @@ def chunk(x, b):
 
 
 def dechunk_weight(p_sel):
-    """The weight dechunk applies to each gathered chunk vector.
-
-    The forward value is the router's confidence p, and the gradient is dp - p is already
-    differentiable, so no straight-through estimator is needed.
-
-    HISTORY: this used to be `p_sel + (1.0 - p_sel).detach()`, which evaluates to
-    **identically 1.0** in the forward pass (the detach stops the gradient, it does not
-    change the value) while carrying the gradient of p. The confidence-weighted dechunk was
-    therefore never active in any run before 2026-11-25, and the router was trained against
-    a forward pass it was not actually part of. See docs/training-harness.md.
-
-    Kept in one function so the training path and the incremental decoder cannot drift
-    apart. `dechunk_weight_is_one()` reports the old behaviour for the record.
-    """
+    """Confidence weight applied to each gathered chunk vector (p is already differentiable)."""
     return p_sel
 
 
 def dechunk_weight_is_one() -> bool:
-    """False since the fix: the weight is p, not 1."""
+    """False since replacing the constant-1 STE weight with router confidence p."""
     return False
 
 
 def chunk_start_positions(b):
-    """For each byte, the position of the FIRST byte of the chunk it belongs to.
-
-    A boundary at position t means "byte t starts a new chunk", so the start of byte t's
-    chunk is the largest t' <= t with b[t'] == 1. Computed as a cummax over the positions
-    where b is 1.
-
-    BUG HISTORY: `dechunk` used to gather the router confidence at the chunk INDEX rather
-    than at the chunk's start byte. `p` is indexed by BYTE (length T) while
-    `cumsum(b)-1` is a chunk index (range 0..n_chunks-1), so it read the confidence of an
-    essentially arbitrary early byte. The bug was invisible while the weight evaluated to
-    1.0; the two mistakes masked each other.
-    """
+    """Byte index of the start boundary (largest t' <= t with b[t'] == 1) for each byte t."""
     T = b.shape[1]
     pos = torch.arange(T, device=b.device).unsqueeze(0).expand_as(b)
     return torch.where(b.bool(), pos, torch.full_like(pos, -1)).cummax(dim=1).values
 
 
 def dechunk(x, idx, p, b):
-    """Gather chunk-level vectors back to byte resolution, weighted by boundary confidence.
-
-    The weight for each byte is the router's confidence at the FIRST byte of that byte's
-    chunk - the byte where the boundary was declared. (The reference `DeChunkLayer` does
-    not weight a gather at all; it runs an EMA deaggregator through a Mamba-2 chunk scan.
-    This is our own construction, and it had two bugs - see docs/training-harness.md.)
-    """
+    """Gather chunk vectors to byte positions, weighted by start-byte router confidence p."""
     gathered = x.gather(1, idx.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
     starts = chunk_start_positions(b)
     p_sel = p.gather(1, starts)
@@ -242,13 +185,7 @@ class HNet2ByteLM(nn.Module):
         # innermost: the LOOPED main network, global attention
         self.inner = nn.ModuleList([Block(cfg.d_inner, bs, -1, m) for _ in range(cfg.inner_layers)])
         self.inner_inject = nn.Parameter(torch.zeros(cfg.inner_loops, cfg.d_inner))
-        # Per-token gates (shape [loops, d_model]), not a scalar per loop.
-        # GLM-5.4 (findings.md §5b) report that their per-token loop gates develop a clear
-        # division of labour: the first pass writes conservatively to keep activation norms
-        # stable, the second opens up for refinement, and the step size adapts to token
-        # difficulty. A single scalar per loop cannot express any of that.
-        # Zero-init keeps the original property: the model starts as an identity on the
-        # residual stream, so R can be raised without damaging the initialisation.
+        # Per-token zero-init loop gates [loops, d_inner] so passes start as identity and adapt per token.
         self.inner_gate = nn.Parameter(torch.zeros(cfg.inner_loops, cfg.d_inner))
 
         self.norm_f = nn.LayerNorm(cfg.d_outer)
@@ -279,18 +216,7 @@ class HNet2ByteLM(nn.Module):
         return m
 
     def _inner_hybrid(self, z):
-        """GLM-5.4's hybrid KV, as a full forward pass.
-
-        Loop 0 computes and keeps the KV for the whole sequence. Loop 1 attends to that
-        shared context KV **and** keeps its own KV for the positions inside the sliding
-        window, so an extra loop costs one window of KV rather than a full context cache.
-        The two streams overlap in position by design: the second pass sees both the
-        first-pass context representations and its own updated local ones.
-
-        This is a different function from `_inner`, not just a different memory layout -
-        a model trained with `_inner` is not the same model. Use it only after training
-        with it.
-        """
+        """Hybrid KV inner loop: pass 0 caches full KV; subsequent passes attend to shared KV + local window."""
         m = z
         w = self.cfg.inner_window
         saved = []
@@ -335,14 +261,7 @@ class HNet2ByteLM(nn.Module):
 
     @torch.no_grad()
     def scale_trace(self, idx):
-        """RMS norm of the residual stream at each stage boundary.
-
-        Costs one forward pass. Exists because a model whose signal collapses between
-        stages still passes every correctness check (incremental == full forward, RoPE
-        relative position, dechunk forward/backward). None of those measure *magnitude*.
-        The first two finished runs had a 20-40x collapse between stage 0 and the inner
-        net that nothing in the training log showed (findings.md §9).
-        """
+        """RMS norm of the residual stream at each stage boundary (detects inter-stage collapse)."""
         x = self.tok_emb(idx)
         out = {"emb": x.float().pow(2).mean().sqrt().item()}
         h = x
@@ -394,14 +313,7 @@ class HNet2ByteLM(nn.Module):
         return [{"params": ps, "lr": lr, "weight_decay": wd} for (lr, wd), ps in groups.items()]
 
     def load_state_dict(self, state_dict, strict=True, **kw):
-        """Accept checkpoints saved with the older scalar per-loop gates.
-
-        Before the per-token gate change, `inner_gate` had shape [loops]; now it is
-        [loops, d_model]. A finished run (`runs/hnet2-v2`) was trained with the scalar
-        form. Broadcasting it back is exact for that checkpoint - the scalar was applied
-        uniformly across the token dimension - so the trained model stays loadable instead
-        of being orphaned by an architecture edit.
-        """
+        """Broadcast legacy 1D scalar `inner_gate` checkpoints to `[loops, d_inner]`."""
         sd = dict(state_dict)
         key = "inner_gate"
         if key in sd and sd[key].dim() == 1 and key in self.state_dict():

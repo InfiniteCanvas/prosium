@@ -1,28 +1,9 @@
 #!/usr/bin/env python3
-"""Generate the RPG-NPC SFT dataset from role voice banks.
-
-The dataset teaches a small byte-level LM to render one NPC turn: a short reply in
-that NPC's role voice that carries a fact the game supplied. Prompt grammar (see
-docs/rpg-npc-sft.md):
-
-    ### role: blacksmith
-    ### voice: gruff, terse
-    ### said: "Cold iron. Cold hands. You want blade, you pay first."
-    ### player: Where next?
-    ### intent: quest
-    ### facts: {{quest_place}} | the wheel's been dead a month
-    ### reply: Head for {{quest_place}}. The wheel's been dead a month. Go armed.
-
-Fact modes:
-  slot       the facts line carries a literal token ({{quest_place}}, {{rumor_who}},
-             {{item}}) that the reply must repeat, so the engine can substitute the
-             exact proper noun after generation.
-  paraphrase the facts line carries plain prose; the reply must carry the same
-             subject and detail in its own words.
+"""Generate the RPG-NPC SFT dataset from role voice banks (slot and paraphrase fact modes).
 
 Usage:
-    uv run python tools/sft/gen_rpg_sft.py --check-banks
-    uv run python tools/sft/gen_rpg_sft.py --per-role 520 --seed 1337
+    uv run --no-sync python tools/sft/gen_rpg_sft.py --check-banks
+    uv run --no-sync python tools/sft/gen_rpg_sft.py --per-role 520 --seed 1337
 """
 from __future__ import annotations
 

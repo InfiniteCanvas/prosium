@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
-"""Review item A2: does the gate result survive deleting everything above stage 0?
-
-The external review's central claim is that the chunked hierarchy (stage 1 + the loop) is
-discarded by the stage-0 decoder, so the v8 accuracy numbers are statements about an eight-block
-byte transformer rather than about the hierarchy. The loss ablation says so (`abl` ~ 0 from step
-399), but a loss ablation is not an accuracy measurement.
-
-This runs the *gate* — the same instrument that produced 99.5% / 100% / 97.1% — with the inner
-net's output replaced by zeros. With `middle_residual_off`, that removes every route for
-stage-1 information to reach the stage-0 decoder, so what is left is stage 0 alone.
-
-    ours     = gate(model)
-    abl      = gate(model with inner output zeroed)
-
-If they match, the hierarchy contributed nothing to the number and the claim is confirmed in
-accuracy terms. If `abl` collapses, the loss ablation was misleading.
+"""Run the accuracy `gate` with the inner hierarchy zeroed vs intact (`ours` vs `abl`).
 
 Usage:
-    .venv/bin/python experiments/train/probe_hierarchy_ablation.py \
-        runs/ladder2/stage2-a1/ckpt_0002000.pt --stage 2 --n 800 \
-        --out runs/ladder2/gate_stage2_no_hierarchy.json
+    uv run --no-sync python experiments/train/probe_hierarchy_ablation.py runs/ladder2/stage2-a1/ckpt_0002000.pt --stage 2 --n 800 --out out.json
 """
 from __future__ import annotations
 

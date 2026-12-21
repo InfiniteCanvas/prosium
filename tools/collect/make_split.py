@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
-"""Split a corpus into train / heldout, whole works only, and record the decision.
+"""Split a JSONL corpus into train/heldout manifests by whole `work_id` (`<text_number>-<part>` -> `<text_number>`).
 
-docs/data-collection.md §3: "Reserve 2-3 novels entirely as a held-out set. Then you can
-measure whether the model learned style or memorised passages." The holdout is only
-useful if it is decided *before* anything is trained and never leaked into train, so
-this writes the split to a committed manifest keyed by document id, rather than
-re-rolling a seed at training time.
-
-Whole works, never chunks: a heldout made of random passages from the same books is
-measuring interpolation within a text you already memorised, which is exactly the
-false confidence the plan is trying to avoid.
-
-Gutenberg's ids are `<text_number>-<part>`; a multi-part book is one work, so the
-split is on the text number, not the part.
-
-    python tools/collect/make_split.py --in data/processed/gutenberg_norm.jsonl \
-        --n-heldout 3 --out data/processed/splits/gutenberg_split.json
+Usage:
+    python tools/collect/make_split.py --in IN.jsonl --n-heldout 3 --out split.json
 """
 import argparse
 import json

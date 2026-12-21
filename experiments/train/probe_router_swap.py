@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
-"""Review 4, T2: did the Eq. 4 index fix change the ladder2 checkpoints?
-
-`hnet.Router` computed cos(q_{t-1}, k_t) until 2026-12-01 and now computes the paper's
-cos(q_t, k_{t-1}). Under TIED projections the two are identical (cosine is symmetric, W_q = W_k),
-and only the stage-1 router is tied: the stage-0 router is UNTIED in every shipped config
-(`router_tie_outer: false`). For an untied router the fix swaps the roles of q and k, so a
-checkpoint trained with the old order and loaded by today's code runs a different stage-0 router
-than it trained with, and nothing in the loaders compensates.
-
-For each checkpoint this runs the SAME model under both index orders and reports
-
-  * the stage-1 gate at n = 800 (the headline instrument; seed 1234),
-  * stage 0's realised keep rate on packed training-format windows,
-  * the keep0 the training run logged at its last evals,
-
-so we can see which order the checkpoint actually trained with (the one that reproduces its logged
-keep0 and its gate) and how much the other one costs.
+"""Compare untied stage-0 router order `cos(q_t, k_{t-1})` vs `cos(q_{t-1}, k_t)` on gate accuracy and realised keep0.
 
 Usage:
-    uv run python experiments/train/probe_router_swap.py \
-        runs/ladder2/stage1-a0/ckpt_0002000.pt --stage 1 --out runs/review4-checks/swap_s1.json
+    uv run --no-sync python experiments/train/probe_router_swap.py runs/ladder2/stage1-a0/ckpt_0002000.pt --stage 1 --out swap_s1.json
 """
 from __future__ import annotations
 

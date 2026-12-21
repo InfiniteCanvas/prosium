@@ -1,31 +1,8 @@
 #!/usr/bin/env python3
-"""Sanity floor for v10-b / v10-b': can the next-chunk head beat the offset-conditional marginal?
-
-Rewritten after review 4 (T3, T8). Two fixes and one option:
-  * `--align`: `next_byte` (default) is the corrected target, chunk c's vector asked for the
-    bytes `start_c + 1 + j`; `next_chunk` is the v10-b training target (`out[:, :-1]` asked for
-    `start_{c+1} + j`, a lag of L_c + j). Probe a checkpoint with the alignment it trained on.
-  * the "marginal" was the plug-in entropy of ~450 targets INSIDE each 2,048-byte window - an
-    in-sample, per-window oracle, biased low. It is now fit on a disjoint 1 MB slice of the
-    TRAINING stream (offset-conditional byte histogram, small Laplace smoothing) and SCORED on
-    the eval buffer, so it is a proper out-of-sample baseline.
-
-Review §4C.2: "Sanity floor: it must at least reach the offset-conditional byte marginal ...
-If it cannot beat the marginal, the head is broken or untrained — do not read `abl`."
-
-For every stage-0 chunk the head predicts the next J bytes after that chunk's boundary. The
-null model is the empirical distribution of those target bytes *given the offset j* — i.e. the
-best you can do knowing only "this is byte j after a boundary". A head that cannot beat that
-has learned nothing about the sequence and the auxiliary loss is decoration.
-
-    head_ce[j]  vs  marginal_h[j] = H(target byte at offset j), measured on the same positions
-
-Also reports offset-1 CE beside the model's own next-byte loss: the review says offset 1 should
-*approach* it, which is the upper bound for a "this is a real next-token model" reading.
+"""Score auxiliary next-chunk byte prediction head against an out-of-sample offset-conditional marginal baseline.
 
 Usage:
-    uv run python experiments/train/probe_next_head.py \
-        runs/v10-b/ckpt_0005000.pt --align next_chunk --out runs/v10-b/probe_next_head_v2.json
+    uv run --no-sync python experiments/train/probe_next_head.py runs/v10-b/ckpt_0005000.pt --align next_chunk --out out.json
 """
 from __future__ import annotations
 

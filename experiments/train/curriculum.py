@@ -1,23 +1,9 @@
 #!/usr/bin/env python3
-"""A mastery curriculum over compositional depth, with gates that cannot be passed by guessing.
-
-Idea (the user's): teach the easiest thing first, verify it works, and only advance when the
-previous stage is genuinely learned. Two design decisions make it work rather than stall or lie.
-
-**Order by compositional depth, not by mathematical topic.** Topic changes which rule applies;
-our measurements show the binding variable is how many sequential applications are needed and
-whether the operand is visible. Addition at depth 1 and multiplication at depth 1 are the same
-task to this model.
-
-**Gate on held-out seeds with a confidence interval and an invariance test.** "All tests
-correct" on a small in-distribution probe is satisfiable by memorisation - at 524 MB of data
-every prompt in the 90,000-point space has been seen ~19 times (docs/audit-scale.md B1). So the
-gate draws from a seed range the training corpus never sees, needs n >= 800, and additionally
-requires that the model agrees with itself on two presentations that are equal by construction.
+"""Mastery curriculum over compositional depth with held-out seed & invariance gates.
 
 Usage:
-    .venv/bin/python experiments/train/curriculum.py --list
-    .venv/bin/python experiments/train/curriculum.py --gate runs/<run>/ckpt_0001000.pt --stage 2
+    uv run --no-sync python experiments/train/curriculum.py --list
+    uv run --no-sync python experiments/train/curriculum.py --gate runs/<run>/ckpt_0001000.pt --stage 2
 """
 from __future__ import annotations
 
@@ -38,11 +24,7 @@ from synth_math import SynthMathGenerator  # noqa: E402
 
 RULE_NAMES = [n for n, _ in SynthMathGenerator.RULES]
 
-# The split is a frozen random 80/20 assignment, not a numeric residue. See
-# SynthMathGenerator._seed for why both earlier splits failed: contiguous (000-799 / 800-999)
-# removed the hundreds digit 8-9 from training, and seed % 5 is a partition of the *units*
-# digit (s % 5 == 0 means the units digit is 0 or 5), which removed 0 and 5 instead. A residue
-# split is always a split on a digit; a fixed-seed sample is uniform in every digit.
+# Frozen random 80/20 split (see `SynthMathGenerator._seed` for digit-uniformity rationale).
 TRAIN_PARTITION = "train"
 GATE_PARTITION = "gate"
 gen_mod = SynthMathGenerator()
@@ -161,11 +143,7 @@ class CurriculumSource:
         """Same contract as MixedCorpus.get_batch: fresh documents, windows sliced out of them."""
         import numpy as np
         import torch
-        # Independent windows. The old form requested `block_size + 1 + batch_size * 64`
-        # bytes and then cut `batch_size` windows of `block_size` out of that one buffer, so
-        # every start landed inside the first `64 * batch_size` bytes and the whole batch was
-        # the same ~2.3 KB of text shifted by a few dozen bytes. Measured: 9,220 distinct bytes
-        # per step against the 32,768 the log printed, and a batch with one example's diversity.
+        # Sample independent strided windows so batch elements do not overlap into one shifted slice.
         stride = block_size + 1 + 64
         buf = self.sample_bytes(batch_size * stride)
         starts = [i * stride + rng.randrange(64) for i in range(batch_size)]
@@ -196,15 +174,7 @@ def _parse_last_number(txt: str) -> int | None:
 
 
 def gate(model, stage: Stage, n: int = 800, device: str = "cuda", seed: int = 1234) -> dict:
-    """Exact-match accuracy on held-out seeds, plus the invariance check.
-
-    Invariance: two prompts that are equal by construction must get the same answer, at the
-    same depth and in the same form as the stage trains.
-        series x+7  seed S        n k  ->  S + k*7
-        series x+13 seed S-6k     n k  ->  S + k*7
-    A model that computes agrees; a model keying on surface form does not. It costs one extra
-    decode per problem and is the check a memorising model cannot pass.
-    """
+    """Held-out exact-match accuracy plus same-depth additive invariance (`S + k*7` == `(S-6k) + k*13`)."""
     model.eval()
     rng = random.Random(seed)
     ok = 0
@@ -234,24 +204,13 @@ def gate(model, stage: Stage, n: int = 800, device: str = "cuda", seed: int = 12
         if len(raw_samples) < 5:
             raw_samples.append((prefix, got_txt, got, want))
 
-        # Invariance, on additive rules only. Both prompts are the SAME depth and the SAME
-        # form as the stage trains, and are equal by construction:
-        #
-        #     x+a applied k times to S          = S + k*a
-        #     x+b applied k times to S + k*(a-b) = S + k*a
-        #
-        # The earlier version compared `x+a n k` against `x+(a*k) n 01`. That is equal by
-        # construction too, but at stage 0 it asks for a depth-3 chain when only depth 1 was
-        # ever trained, so it read 0% for a structural reason and would have blocked any
-        # stage-0 pass no matter how good the accuracy was.
+        # Same-depth additive invariance: x+a from S equals x+b from S + k*(a-b).
         if name.startswith("x+"):
             a = int(name[2:])
             b = 13 if a == 7 else 7
             x2 = (parts[0] + k * (a - b)) % gen_mod.mod
             comp = f"series x+{b} seed {x2:03d} n {k:02d}"
-            # NOTE the leading space: the corpus writes "... n 02 ⇛ ". Dropping it produces
-            # "n 02⇛ ", a prompt the model has never seen, and the invariance reading then
-            # measures robustness to a malformed prompt instead of agreement on the task.
+            # Keep spaces around the operator to match training prompt tokenization.
             op = " ⇛ " if stage.form == "direct" else " ⇝ "
             prompt2 = comp + op
             assert prompt2 == f"{comp} ⇛ " or prompt2 == f"{comp} ⇝ ", prompt2

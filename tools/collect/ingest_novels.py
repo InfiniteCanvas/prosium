@@ -1,29 +1,8 @@
 #!/usr/bin/env python3
-"""Ingest your novels into the corpus: one plain UTF-8 text file per document.
+"""Ingest `.txt`/`.md`/`.epub` novels into `data/private/novels/out/`, normalise typography, and record provenance.
 
-docs/data-collection.md §3. You drop files in `data/private/novels/in/`, this writes
-cleaned documents to `data/private/novels/out/` plus the provenance rows the plan asks
-for. It never invents metadata: anything it cannot read from the file or from your
-sidecar is left null and reported, so a gap shows up as a gap rather than a guess.
-
-Accepted input: .txt (and .md/.text), plus .epub. HTML/PDF are rejected with a message
-rather than half-parsed, because both silently produce mangled paragraphing.
-
-What it does, in order:
-  1. decode (UTF-8, BOM, UTF-16, and Windows-1252 fallback — old .txt files are often not
-     UTF-8, and a wrong decode is invisible downstream),
-  2. strip an EPUB when the input is one, keeping paragraph boundaries,
-  3. drop furniture: page numbers, running headers/footers, chapter-heading numbers is
-     NOT dropped (it is prose structure), but `Page 12`, `[Illustration]`, form feeds and
-     repeated-every-page lines are,
-  4. normalise typography through the shared normalise.py table (§3 requires this to be
-     identical across novels, Gutenberg and dialogue),
-  5. write provenance to meta.jsonl, register coverage, and holdouts.
-
-    # 1. see what it would do, change nothing
+Usage:
     python tools/collect/ingest_novels.py --dry-run
-
-    # 2. after the dry run looks right
     python tools/collect/ingest_novels.py
 """
 import argparse

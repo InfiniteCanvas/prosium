@@ -1,38 +1,12 @@
 #!/usr/bin/env python3
-"""Review item B: is a loop load-bearing where the path and the compute cannot be separated?
+"""Bypass-free flat looped transformer on k-hop pointer chasing (`a>c ... s=a k=3 r=e`).
 
-Every loop result in this project is confounded, because the chunked path can be bypassed: the
-decoder has a residual route that does not pass through the loop, and findings §19 shows it takes
-it (deleting the loop, the whole upper hierarchy, costs 0.2% accuracy).
+Evaluates whether extra shared-block passes R buy accuracy when path and compute cannot separate.
+Supports `--prompt-format start_at_end`, `--eval-n`, and `--eval-only CKPT`.
 
-This is the control model. A **flat** model - no chunkers, no residual bypass - whose only trunk
-is the shared block applied R times. Path and compute are the same thing here: if the block is
-deleted there is no model left. The question is not whether an ablation shows the loop matters
-(it trivially does) but whether **more passes buy accuracy**, which is what the premise claims.
-
-The task is k-hop pointer chasing over a lookup table written in the prompt:
-
-    a>c b>a c>e d>b e>d f>h g>f h>g
-    s=a k=3 r=e
-
-One hop is one attention lookup, so the number of hops needed is a direct read on the number of
-sequential operations. `k` is drawn per document and the pass count is drawn per batch, so the
-pass curve is measured **in distribution** rather than by ablation.
-
-Review 4 additions (all optional; the defaults reproduce the 40,000-step run of findings §20):
-  --prompt-format start_at_end   ends the prompt on the START letter itself ("... k=2 j" -> answer),
-                                 which removes the layout offset the review identified (the answer
-                                 position holds "=", so one attention op is needed just to fetch s).
-  --eval-n N                     eval set size (default 4000; the first 400 documents are the
-                                 original eval set, same seed)
-  --eval-only CKPT               evaluate a checkpoint and write the diagnostics below
-  every eval logs the per-pass gates and elapsed time; log.json carries the args and param count
-  the final eval writes final_eval.json (per-(k,R) counts + Wilson, the R=1 echo rate, the error
-  taxonomy by revisit/start letter/intermediate node) and final_preds.json (per document)
-
-    uv run python experiments/train/flat_pointer.py --steps 40000
-    uv run python experiments/train/flat_pointer.py --eval-only runs/flat-pointer/ckpt_040000.pt \
-        --out runs/review4-checks/flat_pointer_40k
+Usage:
+    uv run --no-sync python experiments/train/flat_pointer.py --steps 40000
+    uv run --no-sync python experiments/train/flat_pointer.py --eval-only runs/flat-pointer/ckpt_040000.pt --out runs/out
 """
 from __future__ import annotations
 

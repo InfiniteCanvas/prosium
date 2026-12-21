@@ -1,53 +1,15 @@
 #!/usr/bin/env python3
-"""A task whose prompt is a complete program, not a rule name.
+"""Parameterized per-document modular recurrence task (`direct` vs `chain`) over ~10^9 problems.
 
-The v8 ladder trains on
-
-    series x*3 seed 596 n 02 ⇛ 364
-
-and nothing in that document says what `x*3` means, that the arithmetic is modulo 1000, or where
-either comes from. The model has to induce both from co-occurrence, and the loss is equally
-satisfied by storing the answer. This module emits a document that states the whole computation:
-
-    f(x)=x*3+1
-    n0=596
-    n1=f(n0)%1000
-    n2=f(n1)%1000
-    n2=368
-
-Every quantity needed to compute the answer is visible: the function, the modulus, the seed, and
-the number of steps. Nothing is memorisable, because `a`, `b`, `M`, `n0` and `k` are all drawn
-per document - the support is on the order of 10^9, so a 2,000-step run draws every problem at
-most once. The modulus is a *parameter in the prompt*, so a correct answer requires reading it
-rather than assuming 1000.
-
-Two forms, same prefix:
-
-    direct   prompt ends at the answer slot, model emits the final value
-    chain    model emits every intermediate pre-mod value and residue
-
-The direct form is the one that bears on the loop: it asks for k applications of a written
-recurrence inside a single forward pass, with the operands in the prompt. The chain form is the
-same computation scaffolded across tokens.
-
-Usage (samples):
-    .venv/bin/python experiments/train/synth_prog.py --samples 6
+Usage:
+    uv run --no-sync python experiments/train/synth_prog.py --samples 6
 """
 from __future__ import annotations
 
 import argparse
 import random
 
-# PRIME moduli, near 100 / 1000 / 10000 - not powers of ten.
-#
-# A modulus of 1000 is 8*125 and lines up with decimal digits, so partial credit is available to
-# any mechanism that works digit-wise: the last three digits of the answer are influenced by the
-# last three digits of the operand. A prime modulus has no such decomposition - the residue is
-# not aligned with any digit boundary, so an answer cannot be assembled from digit-local
-# reasoning, and a model that is guessing/interpolating has no gradient-free shortcut.
-#
-# Several primes per magnitude, so that the modulus itself has to be read from the prompt rather
-# than guessed: a model that assumes 1000 is wrong on every problem whose header says 997.
+# Prime moduli avoid decimal-digit alignment shortcuts; multiple primes per band force reading M from the header.
 PRIMES_NEAR_100 = (97, 101, 103)
 PRIMES_NEAR_1000 = (997, 1009, 1013)
 PRIMES_NEAR_10000 = (9973, 10007, 10009)

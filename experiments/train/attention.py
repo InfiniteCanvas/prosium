@@ -1,28 +1,4 @@
-"""Causal attention with an optional left-only sliding window.
-
-The reference H-Net uses `flash_attn` with `window_size=(W, -1)`, i.e. each position
-attends to at most the previous W positions (plus itself), causally. PyTorch's
-`scaled_dot_product_attention` has no window argument, so the mask is built explicitly.
-
-**Correction 2026-12-01, against the paper (arXiv:2507.07955 §2.1.2 and its config).** An
-earlier version of this note claimed "the outer and middle stages use a bounded window and only
-the innermost main network is global, which is what makes their chunking a genuinely local
-judgement". That is wrong twice over:
-
-- in the *reference*, `window_size` applies only to the attention layers (`t`/`T` in the layout
-  string). The outer stages are dominated by Mamba-2 (`m`/`M`), whose recurrent state has no
-  window at all, so the reference's encoders are not local either;
-- in *our* GGGA blocks, three of every four layers are gated DeltaNet, which is also unbounded.
-  Only the single attention layer per block honours `window`.
-
-So neither model's outer stage is a local judgement. The window is a property of one layer type,
-not of a stage, and the "hierarchy is local" intuition does not survive contact with the
-architectures. Nothing about `window` needs to change; the *claim* about what it buys does.
-
-We substitute this for the reference's Mamba-2 blocks (see docs/hnet-2stage.md). It is not
-equivalent - attention is O(W) per position rather than O(1) state, and it has no SSM
-recurrence - but it preserves the local-receptive-field property that the experiment tests.
-"""
+"""Causal sliding-window attention (1D sequence) and factorised-RoPE 2D patch attention."""
 
 from __future__ import annotations
 
@@ -45,18 +21,8 @@ class WindowedAttention(nn.Module):
                  dropout: float = 0.0, qk_norm: bool = False,
                  zero_centered_norm: bool = False, qk_norm_wd: bool = False):
         super().__init__()
-        # How many positions this layer may represent.
-        #
-        # A windowed layer may represent arbitrarily many positions: RoPE attention
-        # scores depend only on the RELATIVE distance (m - n), because
-        # q_m . k_n = q^T R(m-n) k. The window keeps every visible pair within W, so a
-        # longer context never presents an out-of-distribution relative distance. This is
-        # verified empirically: extending the RoPE cache leaves the first `block_size`
-        # positions bit-identical.
-        #
-        # A global layer is different: it attends over the whole stream, so its positions
-        # must stay inside the range it was trained on. It is therefore capped at
-        # `block_size` positions.
+        # Windowed layers depend only on relative offsets (<= W), so RoPE extends dynamically;
+        # global attention stays capped at trained `block_size`.
         self.max_positions = None if (window is not None and window > 0) else block_size
         if d_model % n_heads:
             raise ValueError("d_model must be divisible by n_heads")
@@ -140,29 +106,7 @@ class WindowedAttention(nn.Module):
 
     def forward(self, x, attn_bias=None, cache=None, shared=None,
                 window_override=None, return_kv: bool = False):
-        """Causal self-attention.
-
-        window_override:
-            Optional per-call window. A loop pass can then use a small local window for
-            its own keys while the shared (first-pass) keys stay global — GLM-5.4's
-            "global sharing + independent sliding window" loop cache.
-
-        cache:
-            Optional dict mutated in place. Keys: "k" [B,H,Tc,hd], "v", "n" (number of
-            positions consumed so far), "pos" (absolute position of each cached key).
-            When given, the cached K/V are prepended to this call's K/V, so the output for
-            the new positions equals the output of a full forward over the whole prefix.
-            The cache keeps only what the window needs: for a windowed layer that is the
-            last W+1 positions; for a global layer, everything.
-
-        shared:
-            Optional (k, v, pos) from a previous pass (GLM-5.4's cross-loop KV sharing).
-            Those keys are attended to in addition to this pass's own, and they may
-            overlap in position with this pass's keys by design.
-
-        Absolute positions are carried explicitly rather than inferred from lengths,
-        because with two key streams the keys are not contiguous in position.
-        """
+        """Causal self-attention with optional KV `cache`, `shared` first-pass keys, and `window_override`."""
         B, T, C = x.shape
         w = self.window if window_override is None else window_override
         q, k, v = self.qkv(x).split(C, dim=2)
@@ -261,24 +205,7 @@ class WindowedAttention(nn.Module):
         return (out, kv_cap) if return_kv else out
 
 class WindowedAttention2D(nn.Module):
-    """Windowed attention over a 2D grid of patches, with factorised (row, col) RoPE.
-
-    Why this exists rather than reusing WindowedAttention: the text model's outer stages
-    are 1D windowed attention over a sequence. A 32x32 patch grid flattened row-major
-    breaks that receptive field - a 256-window spans 8 rows and sees nothing above or
-    below. Image compressibility is spatial-local (measured, docs/vision-plan.md §3), so
-    the vision outer stages need a window that is a square in the grid.
-
-    RoPE is factorised: half the head dimensions rotate by ROW offset, half by COLUMN
-    offset. Applying it to the flattened index would make relative position wrong across
-    row boundaries (patch 31 and 32 are adjacent in the index, opposite ends of a row).
-
-    window:
-        -1   every patch attends to the whole grid (causal-free: an image is not a sequence)
-        W>0  attends to the (2W+1) x (2W+1) neighbourhood
-
-    No causal mask: there is no "next patch" to predict at this stage.
-    """
+    """Non-causal `(2W+1)^2` 2D grid attention with factorised `(row, col)` RoPE (`window=-1` = global)."""
 
     def __init__(self, d_model: int, n_heads: int, grid: int, window: int = -1,
                  dropout: float = 0.0):
@@ -319,19 +246,7 @@ class WindowedAttention2D(nn.Module):
         self._cache_grid = grid
 
     def _rope2d(self, x, device, dtype):
-        """x: [B, H, G*G, hd] -> rotated by (row, col) of each grid position.
-
-        Standard rotation, per consecutive pair (2i, 2i+1):
-            out[2i]   = x[2i] cos - x[2i+1] sin
-            out[2i+1] = x[2i+1] cos + x[2i] sin
-        With rows driving the first half's angles and columns the second half's, this makes
-        q_m . k_n depend only on (row_m - row_n, col_m - col_n). The property is tested.
-
-        (Two earlier versions broke it: one used a rotate-half that was not the inverse
-        pairing between q and k, the other split even/odd dims after building the angles
-        the other way round. Both gave attention scores that depended on ABSOLUTE position -
-        spread 0.33 and 5.02 across positions with the same relative offset.)
-        """
+        """Apply factorised row/column RoPE over `[B, H, G*G, hd]` patch tokens."""
         g = int(x.shape[2] ** 0.5)
         if g != getattr(self, "_cache_grid", None):
             self._build(g)

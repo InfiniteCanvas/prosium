@@ -1,27 +1,4 @@
-"""Byte-level transformer with a looped core.
-
-Architecture rationale lives in docs/design.md and docs/base-model.md; this file
-implements the provisional shape and nothing more. Deliberately minimal (AGENTS.md:
-build the harness first, one change at a time) - no dynamic encoding yet.
-
-The loop:
-
-    h = embed(x)
-    h = h + injection(0)
-    for r in range(R):
-        h = h + gate[r] * block(h)      # gate is zero-initialised
-    logits = head(norm(h))
-
-`gate` zero-initialised per loop means the model starts as an identity on the residual
-stream and learns how much of each loop to use - so R can be raised at init without
-destroying the model, and a loop that turns out to be useless can be gated off to
-nothing rather than needing a retrain.
-
-Why loop at all is settled (AGENTS.md): dense D params read once costs the same weight
-bytes as L shared params read R times when D = L*R, so loops buy depth at equal weight
-bytes, which is nearly free on a box with far more compute than bandwidth. They are
-**not** a decode-speed win. That question is closed; do not re-open it.
-"""
+"""Minimal byte-level transformer with zero-init gated looped core (`h += gate[r] * block(h)`)."""
 
 from __future__ import annotations
 
@@ -42,11 +19,7 @@ class ModelConfig:
     ffn_mult: float = 3.6      # SwiGLU hidden = round(d_model * ffn_mult)
     # SwiGLU has 3 matmuls, so a SwiGLU 3.6x is wider than a 4x GELU MLP. See _ffn.
     dropout: float = 0.0
-    # Weight tying at vocab=256 saves only 256*d_model params (~0.2M at d_model=768),
-    # i.e. 0.13% of a 150M model. It is NOT free: a tied head shares the embedding's
-    # 0.02-std scale, and at larger d_model the RMSNorm output spread makes the tied
-    # logits too sharp, collapsing softmax (measured: loss 15.5 at d=768 vs 5.7 target).
-    # Off by default. If you turn it on, verify init loss ~= ln(256) = 5.545 first.
+    # Keep untied by default: vocab=256 saves negligible params (~0.2M at d=768) and tying collapses softmax at larger widths.
     tie_embeddings: bool = False
 
     def __post_init__(self):
@@ -67,13 +40,7 @@ class RMSNorm(nn.Module):
 
 
 class Attention(nn.Module):
-    """Causal self-attention with RoPE.
-
-    RoPE is applied to q and k by rotation, which is what gives the model any notion of
-    order at all - without it, attention is permutation-invariant and cannot model
-    sequence. Precomputed up to `block_size`; the model asserts on longer input rather
-    than silently extrapolating wrong.
-    """
+    """Causal self-attention with RoPE precomputed up to `block_size`."""
 
     def __init__(self, cfg: ModelConfig):
         super().__init__()

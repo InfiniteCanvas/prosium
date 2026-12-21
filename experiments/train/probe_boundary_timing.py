@@ -1,32 +1,9 @@
 #!/usr/bin/env python3
-"""Review item A3: does a stage-1 boundary ever fall where the answer begins? (rewritten, review 4)
-
-The inner net computes only at stage-1 boundaries, and its output at a boundary serves the
-bytes *after* it. A prompt-to-immediate-answer task therefore needs a boundary in the handful of
-bytes between the last operand and the first answer digit, or the loop's contribution is read
-before the question is finished.
-
-What changed since the first version (review 4, T2):
-  * It used to mirror the encoders by hand and SKIPPED stage-1 centring (`enc_center`), which
-    biases adjacent cosines and therefore the boundary mask. It now runs the model's REAL forward
-    (`HNetV5ByteLM.chunk_boundaries`, eval mode, bf16 autocast) and reads the routers' decisions.
-  * Prompts fed alone have position 0 as a boundary by `p_1 = 1`; "one stage-1 chunk, at byte
-    0" in isolation is that forced boundary. `--packed` therefore ALSO measures the training
-    presentation: packed 2,048-byte windows of the stage's own curriculum stream.
-  * The answer window is (last operand digit, prediction position]: the slice starts at the
-    byte right after the last digit (the space that opens the operator), not one further.
-
-Reports, over the same prompts the gate uses (isolated) or over every operator in packed
-training windows (`--packed`):
-  * fraction with a stage-0 / stage-1 boundary inside (last operand digit, prediction position]
-  * the distribution of "bytes since the last stage-1 boundary" at the prediction position
-  * `--packed`: the realised keep0 / keep1 and a histogram of that offset.
+"""Measure stage-0/stage-1 boundary timing in `(last operand digit, prediction position]` on isolated prompts or `--packed` windows.
 
 Usage:
-    uv run python experiments/train/probe_boundary_timing.py \
-        runs/ladder2/stage2-a1/ckpt_0002000.pt --stage 2 --n 200 --out out_iso.json
-    uv run python experiments/train/probe_boundary_timing.py \
-        runs/ladder2/stage2-a1/ckpt_0002000.pt --stage 2 --packed --n-windows 16 --out out_packed.json
+    uv run --no-sync python experiments/train/probe_boundary_timing.py runs/ladder2/stage2-a1/ckpt_0002000.pt --stage 2 --n 200 --out out_iso.json
+    uv run --no-sync python experiments/train/probe_boundary_timing.py runs/ladder2/stage2-a1/ckpt_0002000.pt --stage 2 --packed --n-windows 16 --out out_packed.json
 """
 from __future__ import annotations
 

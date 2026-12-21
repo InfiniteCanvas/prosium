@@ -1,18 +1,8 @@
 #!/usr/bin/env python3
-"""Mixed-distribution source and gate for the v9 program task.
-
-There is no curriculum here. Every document draws its own function, modulus, seed and depth from
-the full space, so the training distribution and the evaluation distribution are the same
-distribution and no rung structure is needed. This is the direct replacement for
-`curriculum.CurriculumSource` (v8), which needed a held-out split only because its support was
-8,000 problems wide.
-
-Why no held-out split: `ProgramTask` measures 400 distinct problems in 400 draws (see
-`synth_prog.py`), so a fresh draw *is* held out. The split machinery was the component that went
-wrong three times in v8; removing it removes that failure mode rather than guarding it.
+"""Mixed-distribution source and held-out gate for the v9 `ProgramTask` (`synth_prog.py`).
 
 Usage:
-    .venv/bin/python experiments/train/prog_curriculum.py --samples 4
+    uv run --no-sync python experiments/train/prog_curriculum.py --samples 4
 """
 from __future__ import annotations
 

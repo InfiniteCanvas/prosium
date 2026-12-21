@@ -1,33 +1,8 @@
 #!/usr/bin/env python3
-"""Check our dynamic-chunking implementation against the paper, equation by equation.
-
-The reference is Hwang, Wang & Gu, *Dynamic Chunking for End-to-End Hierarchical Sequence
-Modeling* (arXiv:2507.07955v2). The equations are re-implemented here **from the paper text**,
-independently of our model code, and then compared numerically against ours.
-
-Why this file exists: the project's transcription of these equations was checked against the
-*repository* by eye, and three deviations survived that check (a compounded learning-rate
-multiplier, a swapped q/k time index in the untied router, and a documented aux-loss weight the
-paper does publish). An external reviewer found them by reading the paper. A runnable diff is
-cheaper than an argument.
-
-Every check prints max|ours - paper|. Anything above the tolerance is a transcription error.
-
-Review 4 (T8) tightened three weaknesses of the first version:
-  * Eq. 5 compared `smooth_chunks` against a second copy of the same loop, with BOTH fed by our
-    own `chunk_fast` / `chunk_start_probs`. The chunking and the chunk-start probabilities now
-    have independent pure-Python references (`paper_chunk`, `paper_chunk_probs`), checked on
-    their own AND used to feed the smoothing reference.
-  * "13/13 exact" could not see the Eq. 4 tie, because random inputs never hit p == 0.5. A
-    constructed case (orthogonal q_t, k_{t-1}, so cos == 0 and p == 0.5 exactly) now asserts
-    b == 1, i.e. the paper's `>=`.
-  * `paper_lambda` (Eq. 11) was dead code with 4.57 hard-coded for every stage. It now takes
-    the per-stage downsample factors and its values are PRINTED beside ours. Eq. 11 is the
-    paper's heuristic, not a requirement, so it is informational. The Appendix C rows only
-    guard against re-compounding the multiplier; they are not a check against the paper.
+"""Numerically verify dynamic-chunking functions against independent pure-Python H-Net paper equations (arXiv:2507.07955v2).
 
 Usage:
-    uv run python experiments/train/verify_paper_equations.py
+    uv run --no-sync python experiments/train/verify_paper_equations.py
 """
 from __future__ import annotations
 

@@ -1,32 +1,8 @@
 #!/usr/bin/env python3
-"""Structural cleaning for `nikolina-p/gutenberg_clean_en` before it goes into the corpus.
+"""Strip leading Gutenberg credits paragraphs and trailing end-of-ebook boilerplate (no body reflow).
 
-The dataset name says "clean", so this was measured rather than assumed: across a
-4000-document sample, ~3672 documents (92%) still begin with a `Produced by ...` /
-`E-text prepared by ...` attribution paragraph, and ~3163 carry a standalone
-`End of the Project Gutenberg EBook of ...` trailer. The dataset strips the
-`*** START OF ... ***` / `*** END OF ... ***` envelope but not the credits inside it.
-
-That matters beyond tidiness: the boilerplate is identical across thousands of books,
-so it is exactly the kind of high-frequency string a byte-level model memorises and
-then regurgitates. It also wrecks any verbatim-overlap leak check later, because the
-first match in every generated sample would be the credits line.
-
-Two rules, both deliberately conservative:
-
-  * leading block: drop *whole paragraphs* from the top that match credit lines. Stops
-    at the first paragraph that looks like prose. Handles the common
-    `Produced by` / `Note:` / `Release Date:` run.
-  * trailing block: drop from a paragraph-anchored end marker to the end of the text.
-    The anchor (`^...` at a paragraph start) was checked against the whole sample: it
-    fired 3163 times and never once mid-sentence.
-
-Nothing else is touched — no smart-quote normalisation here, no whitespace reflowing of
-the body. See normalise.py for those.
-
-    python tools/collect/clean_gutenberg.py \
-        --in data/processed/gutenberg_docs.jsonl \
-        --out data/processed/gutenberg_clean.jsonl
+Usage:
+    python tools/collect/clean_gutenberg.py --in IN.jsonl --out OUT.jsonl
 """
 import argparse
 import json

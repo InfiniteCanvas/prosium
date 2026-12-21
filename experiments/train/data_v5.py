@@ -1,23 +1,7 @@
-"""Mixed FineWeb-Edu + Gutenberg corpus for v5 from scratch.
+"""Mixed byte-level corpora loader (FineWeb-Edu, Gutenberg, LN-EPUB, code, math).
 
-Why a new loader: `data.ByteCorpus` is built around one JSONL with Gutenberg work-id
-holdout. v5 trains on **two** corpora (user decision 2026-11-27), in a 50/50 byte mix, and
-FineWeb needs two things the old loader does not do:
-
-  * typography normalisation at load time. The FineWeb pull is not normalised (AGENTS.md
-    requires `tools/collect/normalise.py` for a new corpus, and the Gutenberg eval is
-    normalised); applying the shared table here means the byte distribution matches;
-  * a deterministic hash split. FineWeb ids are uuids, so the Gutenberg `work_id` holdout
-    is meaningless for them. 0.2% of documents (by blake2b of the id) form the in-domain
-    heldout buffer.
-
-The Gutenberg side keeps the committed split: heldout *works* are excluded from training
-and form the cross-domain eval buffer plus the prose used by the recall/entity probes.
-
-Buffers are materialised as uint8 numpy arrays (1 byte per training position) because the
-model is byte-level; 11.5 GB per corpus is the default quota (enough for ~4 days at the
-measured small-model rate). They can be cached under `--cache-dir` so a restart does not
-re-parse 61 GB of JSONL.
+Applies `tools/collect/normalise.py` on the fly, holds out deterministic blake2b/work_id
+eval slices, and caches uint8 buffers as memmaps under `--cache-dir`.
 """
 
 from __future__ import annotations
@@ -37,11 +21,7 @@ DOC_SEP = b" "
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The corpora live on an external drive behind `data/processed`. If that symlink is broken (drive
-# mounted elsewhere, or unmounted) every caller fails with a bare FileNotFoundError that names a
-# relative path and explains nothing. This is the fallback list: if `data/processed/<name>` does
-# not exist, the first existing `<dir>/<name>` here is used instead. `tools/collect/check_mount.sh`
-# is still the guard for anything that WRITES under data/; this only rescues reads.
+# Read fallback roots if `data/processed` symlink is broken/automounted elsewhere (`check_mount.sh` still guards writes).
 _DATA_ROOTS = [
     ROOT / "data/processed",
     Path("/media/chaana/Data1/prosium/data/processed"),
@@ -453,14 +433,7 @@ class MixedCorpus:
         if not (f.exists() and e.exists()):
             return None
         try:
-            # mmap, not a copy. The corpora are 10.4 + 13.75 GB and np.load used to put
-            # all of it in anonymous memory: a single training job held 26 GB, and a
-            # second memory-resident job - even a 39M-param search arm - pushed the box
-            # into swap and starved the trainer (2026-11-30: a 3.5-day run reached step
-            # 100 with bpb 7.68 against an arm's 3.52 before it was killed). As a memmap
-            # the pages live in the reclaimable page cache instead, so they are shared
-            # between readers and given back under pressure. get_batch() slices and
-            # np.stack copies, so nothing downstream changes.
+            # Default to mmap so large uint8 corpora live in reclaimable page cache rather than anonymous RAM.
             if os.environ.get("PROSIUM_CACHE_EAGER") == "1":
                 return np.load(f), np.load(e)
             return np.load(f, mmap_mode="r"), np.load(e, mmap_mode="r")
@@ -473,10 +446,7 @@ class MixedCorpus:
             return
         d = Path(cache_dir)
         try:
-            # mkdir is INSIDE the try: with the data drive missing, `data/processed` is a symlink
-            # to a nonexistent target, and mkdir(parents=True) fails with FileExistsError on the
-            # broken link. The cache is optional - never let it kill the run, and never let it
-            # create `data/processed` as a real directory on the SSD.
+            # Keep mkdir inside try: when the external drive is unmounted, `data/processed` is a broken symlink.
             d.mkdir(parents=True, exist_ok=True)
             np.save(d / f"{name}.train.npy", train)
             np.save(d / f"{name}.eval.npy", ev)

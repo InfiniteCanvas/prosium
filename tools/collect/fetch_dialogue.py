@@ -1,25 +1,7 @@
 #!/usr/bin/env python3
-"""Collect the dialogue sets from docs/data-collection.md §4 into SFT-shaped JSONL.
+"""Download SFT-only dialogue sets (`chimbiwide/NPC-Dialogue_v2`, `agentlans/multi-character-dialogue`) into `data/processed/sft/`.
 
-These are SFT-only, never pretrain. That is enforced by where the output goes:
-`data/processed/sft/`, never the pretrain stream, and every record carries
-`"split": "sft_only"` so a later corpus-assembly step can filter on it.
-
-Measured facts about each set (probed 2026-11-24, not assumed from the cards):
-
-  chimbiwide/NPC-Dialogue_v2      npc_dialogue.jsonl, 1688 rows, one row =
-                                  {"messages": [{"role":"user"/"assistant","content":...}]}
-                                  16 turns each; turn 0 is a roleplay system prompt
-                                  carrying the character bio, not a user utterance.
-  agentlans/multi-character-dialogue
-                                  train.jsonl.gz, {"setting", "characters", "conversation",
-                                  "setting after interaction"}; conversation is a flat list of
-                                  {"from": <character name>, "message": ...} — no "user" role
-                                  at all, so it is a 3-speaking-character script, and the
-                                  author's own card warns "cliché writing". Use it for turn
-                                  structure, not voice, exactly as §4 says.
-  MiniMaxAI/role-play-bench       ***EVAL ONLY***. Deliberately not downloaded here.
-
+Usage:
     python tools/collect/fetch_dialogue.py --out data/processed/sft
 """
 import argparse
@@ -51,18 +33,7 @@ def fetch(repo, path, dest):
 
 
 def _fix_surrogates(s):
-    """Repair lone UTF-16 surrogates.
-
-    Observed in agentlans/multi-character-dialogue: exactly one record contains
-    `\\ud8217` where `’` (U+2019) was meant — a GPT-4 generation artifact. A lone
-    surrogate cannot be encoded as UTF-8, so it silently breaks any downstream writer.
-    Any lone surrogate is mapped to a right single quote — that is what every observed
-    instance intended. Note the artifact is `can\\ud8217t`, i.e. the byte encoding the
-    quote was folded into the *following* source character ('t'), so the digit that
-    survives belongs to the original codepoint, not the text. Cosmetic only: it is one
-    character in one record out of ~14k, and quote normalisation (normalise.py) is a
-    separate corpus-wide pass anyway.
-    """
+    """Map lone UTF-16 surrogates (e.g. `\\ud8217` artifact) to right single quote U+2019 so UTF-8 encode succeeds."""
     if not isinstance(s, str):
         return s
     return "".join(
