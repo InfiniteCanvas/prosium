@@ -1,0 +1,231 @@
+{
+  "n_items": 44,
+  "base_mean_coherence": 1.5,
+  "dpo_mean_coherence": 1.8864,
+  "delta": 0.3864,
+  "dpo_wins": 30,
+  "ties": 3,
+  "dpo_losses": 11,
+  "details": [
+    {
+      "id": "dsv4_mar_000273_nt2",
+      "dpo_score": 1.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "glm54_mar_003848",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "q4m_mar_002782",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_mar_003367",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_chu_000385",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "glm54_alc_003230",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "q4m_bla_000380",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "q4m_mar_002782_nt2",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_mar_000273",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "glm54_mar_000598",
+      "dpo_score": 3.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "mm4_mar_000884_nt2",
+      "dpo_score": 1.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_mar_004550",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "glm54_mar_003575",
+      "dpo_score": 1.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "dsv4_mar_003822",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mm4_mar_000884_nt1",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_mar_004706",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_mar_003822_nt1",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "dsv4_mar_004550_nt1",
+      "dpo_score": 2.0,
+      "base_score": 3.0
+    },
+    {
+      "id": "glm54_mar_000806_nt2",
+      "dpo_score": 1.0,
+      "base_score": 3.0
+    },
+    {
+      "id": "dsv4_mar_003367_nt2",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "hsp_02",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_04",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "grd_02",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_01_nt1",
+      "dpo_score": 2.0,
+      "base_score": 3.0
+    },
+    {
+      "id": "mkt_05_nt1",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_04_nt2",
+      "dpo_score": 3.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "mkt_01",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_02",
+      "dpo_score": 2.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "chr_01",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_04_nt1",
+      "dpo_score": 2.0,
+      "base_score": 4.0
+    },
+    {
+      "id": "hrb_02",
+      "dpo_score": 2.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "blk_01",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_03_nt1",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_02_nt1",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_08",
+      "dpo_score": 1.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "mkt_06",
+      "dpo_score": 2.0,
+      "base_score": 3.0
+    },
+    {
+      "id": "mkt_01_nt2",
+      "dpo_score": 1.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "alc_01",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_03",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "mkt_05",
+      "dpo_score": 1.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "live_market_haggle",
+      "dpo_score": 1.0,
+      "base_score": 2.0
+    },
+    {
+      "id": "live_tavern_gossip",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "live_guard_post",
+      "dpo_score": 2.0,
+      "base_score": 1.0
+    },
+    {
+      "id": "live_mage_immaterial",
+      "dpo_score": 3.0,
+      "base_score": 2.0
+    }
+  ]
+}

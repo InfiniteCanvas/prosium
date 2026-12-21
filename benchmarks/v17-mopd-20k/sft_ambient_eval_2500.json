@@ -1,0 +1,271 @@
+{
+  "ckpt": "runs/v17-sft-ambient-20k/ckpt_best.pt",
+  "step": 3800,
+  "decoder_mode": "cudagraph",
+  "decoder_setup_s": 0.138,
+  "nll_gen": {
+    "n": 344,
+    "weighted_bpb": 1.00451,
+    "mean_bpb": 1.03995,
+    "sem_bpb": 0.00994,
+    "by_mode": {
+      "ambient_scene": {
+        "n": 108,
+        "weighted_bpb": 0.98588,
+        "mean_bpb": 0.98106
+      },
+      "next_turn": {
+        "n": 214,
+        "weighted_bpb": 1.07465,
+        "mean_bpb": 1.07551
+      },
+      "single_bark": {
+        "n": 22,
+        "weighted_bpb": 0.98645,
+        "mean_bpb": 0.98314
+      }
+    }
+  },
+  "nll_gold": {
+    "n": 124,
+    "weighted_bpb": 1.18911,
+    "mean_bpb": 1.25905,
+    "sem_bpb": 0.01917,
+    "by_mode": {
+      "ambient_scene": {
+        "n": 38,
+        "weighted_bpb": 1.15027,
+        "mean_bpb": 1.15121
+      },
+      "next_turn": {
+        "n": 79,
+        "weighted_bpb": 1.32628,
+        "mean_bpb": 1.32527
+      },
+      "single_bark": {
+        "n": 7,
+        "weighted_bpb": 1.09549,
+        "mean_bpb": 1.09706
+      }
+    }
+  },
+  "gen_gold_greedy": {
+    "tag": "gold_greedy",
+    "n": 124,
+    "temperature": 0.0,
+    "strict_pass": 72,
+    "strict_rate": 0.5806,
+    "by_mode": {
+      "ambient_scene": {
+        "pass": 18,
+        "total": 38,
+        "rate": 0.4737
+      },
+      "next_turn": {
+        "pass": 49,
+        "total": 79,
+        "rate": 0.6203
+      },
+      "single_bark": {
+        "pass": 5,
+        "total": 7,
+        "rate": 0.7143
+      }
+    },
+    "eos_rate": 0.871,
+    "avg_scene_lines": 4.29,
+    "failures": {
+      "scene_lines=3": 20,
+      "bad_next_turn_format": 30,
+      "bad_line_format": 2
+    },
+    "soft_warnings": {},
+    "diversity": {
+      "distinct_1": 0.1657,
+      "distinct_2": 0.4952,
+      "rep_3_rate": 0.5
+    },
+    "bytes_per_sec": 296.0,
+    "elapsed_s": 100.51
+  },
+  "gen_gold_sampled": {
+    "tag": "gold_sampled",
+    "n": 124,
+    "temperature": 0.72,
+    "strict_pass": 48,
+    "strict_rate": 0.3871,
+    "by_mode": {
+      "ambient_scene": {
+        "pass": 14,
+        "total": 38,
+        "rate": 0.3684
+      },
+      "next_turn": {
+        "pass": 30,
+        "total": 79,
+        "rate": 0.3797
+      },
+      "single_bark": {
+        "pass": 4,
+        "total": 7,
+        "rate": 0.5714
+      }
+    },
+    "eos_rate": 0.7823,
+    "avg_scene_lines": 4.66,
+    "failures": {
+      "scene_lines=3": 15,
+      "bad_next_turn_format": 49,
+      "unknown_speaker:Archivist MorrA": 1,
+      "unknown_speaker:Master BrightBrigg": 1,
+      "unknown_speaker:Forgemaster ToVer": 1,
+      "bad_line_format": 5,
+      "non_ascii": 1,
+      "unknown_speaker:Ward-Healer BeRa": 1,
+      "unknown_speaker:Sergeant Olin": 1,
+      "single_bark_lines=3": 1
+    },
+    "soft_warnings": {
+      "word_chain": 1
+    },
+    "diversity": {
+      "distinct_1": 0.2475,
+      "distinct_2": 0.7515,
+      "rep_3_rate": 0.0806
+    },
+    "bytes_per_sec": 289.6,
+    "elapsed_s": 111.98
+  },
+  "gen_eval_sampled": {
+    "tag": "eval_gen_sampled",
+    "n": 344,
+    "temperature": 0.72,
+    "strict_pass": 175,
+    "strict_rate": 0.5087,
+    "by_mode": {
+      "ambient_scene": {
+        "pass": 47,
+        "total": 108,
+        "rate": 0.4352
+      },
+      "next_turn": {
+        "pass": 106,
+        "total": 214,
+        "rate": 0.4953
+      },
+      "single_bark": {
+        "pass": 22,
+        "total": 22,
+        "rate": 1.0
+      }
+    },
+    "eos_rate": 0.7733,
+    "avg_scene_lines": 4.43,
+    "failures": {
+      "bad_line_format": 2,
+      "bad_next_turn_format": 108,
+      "scene_lines=3": 56,
+      "unknown_speaker:Flatboat crew": 1,
+      "non_ascii": 1,
+      "unknown_speaker:Islanders": 1
+    },
+    "soft_warnings": {
+      "word_chain": 1
+    },
+    "diversity": {
+      "distinct_1": 0.146,
+      "distinct_2": 0.6301,
+      "rep_3_rate": 0.0843
+    },
+    "bytes_per_sec": 286.7,
+    "elapsed_s": 304.16
+  },
+  "live_scenes": [
+    {
+      "id": "live_market_haggle",
+      "biome": "market_haggling",
+      "prompt": "Scene: Crowded lantern-lit canvas stall beside the weigh-house, wet cobbles, dusk bell tolling.\nMood: shrewd, impatient\nTopic: Secondhand brass astrolabe with a hairline crack on the horizon ring; seller asking 24 silvers, buyer offering 16 plus a waxed wolfskin.\nCast:\n- Garrick (tinker, shrewd, hurried)\n- Sera (surveyor, blunt, thrifty)\nDialogue:\n",
+      "rollout_dialogue": "Garrick: \"Twenty-four silvers for the brass astrology, Sera. The crack starts at the corner of the ring and runs clear at the neck.\"\nSera: \"I've hauled in astrology for nine years and never once had a look at it. Seventeen and I take it before the bell stops.\"\nGarrick: \"Seventeen. The wax on that horn shows a proper coil carrying the same heat.\"\nSera: \"Then thirty and I'll wrap it in oilcloth so it doesn't split at the third finger. Twenty-seven.\"\nGarrick: \"Twenty-five and the oilcloth, and I'll not ask why you roll your own stall out here.\"\nSera: \"Nineteen. The bell is already ringing, so I have twenty-six and a strong coil of wolfskin.\"",
+      "rollout_ok": true,
+      "rollout_reason": "ok",
+      "oneshot_dialogue": "Sera: \"Twenty-four silvers for the astrolabe, Garrick. The ring has been wearing a crack since spring.\"\nGarrick: \"The hairline sits too steady to crack. Sixteen silvers is a half-crown for a brass ring.\"\nSera: \"The wax is cracked at the brass with a holding split. The stall will be stamping it by then.\"\nGarrick: \"Seventeen silvers, and I'll throw in a leather beast to stamp the holding.\"\nSera: \"Seventeen, and I'll say nothing of the brass on your count. That is my last word.\"\nGarrick: \"Your word is the leather beast, not mine. Seventeen it is, and you can have the ring.\"",
+      "oneshot_ok": true,
+      "oneshot_reason": "ok",
+      "oneshot_hit_eos": true
+    },
+    {
+      "id": "live_tavern_gossip",
+      "biome": "tavern_gossip",
+      "prompt": "Scene: Low-beamed taproom near the dry-dock gate, peat smoke stinging the eyes, rain on shutters.\nMood: guarded, gossipy\nTopic: Customs barge anchored since midnight with shuttered lantern ports and armed toll-clerks on the jetty.\nCast:\n- Bram (caulker, observant, wary)\n- Mirek (carter, restless, blunt)\nDialogue:\n",
+      "rollout_dialogue": "Bram: \"Three barges, all already on the rack. The steward says the port's shut and he's asking who paid for a shutter.\"\nMirek: \"Steward never clears a shutter in the rain. Man with a spare lantern still owes me a copper a barge and a good deal.\"\nBram: \"The toll-clerks' purse is the only thing that keeps the rain off. Whoever holds that lantern keeps it coming and coming.\"\nMirek: \"Then I'll have the clerks stop shoving me into the mud and have the barge standing out the gate.\"\nBram: \"Stop shoving, say what you want. I want the paper back, sealed in wax, not sealed.\"\nMirek: \"Done. Count it into the barrel, and I'll have it back by noon.\"",
+      "rollout_ok": true,
+      "rollout_reason": "ok",
+      "oneshot_dialogue": "Mirek: \"The barge's at the stone pier again. Two carters, two lanterns, no lanterns on the boat.\"\nBram: \"Set the lamps by the window. They're not the windows I'm hearing, they're the rope-walk on the jam.\"\nMirek: \"I washed the boat this morning and the pier clerks won't sell me rope for a season.\"\nBram: \"Then they can sell you to the landlord who sells you rope. Customs works in the rain, not the street.\"\nMirek: \"The lanterns are worth something, though. A lamp that burns for nothing starts a broken axle before the whole crossing.\"\nBram: \"One lantern is all I'm carrying. The other one is my own toll, and I've got water to spare before it dries.\"",
+      "oneshot_ok": true,
+      "oneshot_reason": "ok",
+      "oneshot_hit_eos": true
+    },
+    {
+      "id": "live_guard_post",
+      "biome": "guard_post",
+      "prompt": "Scene: North gatehouse archway under dripping arrow-slits, brazier crusted in grey ash, curfew horn faded.\nMood: weary, suspicious\nTopic: Two peat-carts queued outside the portcullis with forged salt-ward stamps on mismatched hides.\nCast:\n- Sergeant Hale (watch officer, blunt, cynical)\n- Otta (pikeman, nervous, dutiful)\nDialogue:\n",
+      "rollout_dialogue": "Sergeant Hale: \"Two peat-cart slips out of the portculli last night, Otta. One cart stays shut until the tally-man shows the salt-ward.\"\nOtta: \"The stamps were set to cover the hides. The trade has a patience for scandal.\"\nSergeant Hale: \nOtta: \"Then why did you set them in the dark at midnight and stamp the wards on the slips?\"\nSergeant Hale: \nOtta: ",
+      "rollout_ok": false,
+      "rollout_reason": "bad_line_format",
+      "oneshot_dialogue": "Sergeant Hale: \"Two carts outside the lamp sheds. Mine has shorted since the frost began.\"\nOtta: \"Then someone tried to portion them out. Salt-ward stamp on the left hide is wrong -- the stamp was rubbed over with a broken pike.\"\nSergeant Hale. \"The stamp is whole at the hollow, not a grain of salt smell.\"\nOtta: \"A grey stamp means a stamped cart that carried a dead man's ledger. Whoever forged that stamp was paying for a bolt.\"\nSergeant Havel: \"I paid four coppers for the hammer, not a bad one. I'll not have them hiding in my own cellar.\"",
+      "oneshot_ok": false,
+      "oneshot_reason": "bad_line_format",
+      "oneshot_hit_eos": true
+    },
+    {
+      "id": "live_mage_immaterial",
+      "biome": "mage_immaterial",
+      "prompt": "Scene: Chalk-scored cellar vault under the bell-foundry, copper condensers sweating, frost on the cistern rim.\nMood: dry, focused\nTopic: Whether a humming cold-silver ward-pin is bleeding resonance from a buried conduit or simply mis-grounded.\nCast:\n- Vesper (ward-wright, methodical, skeptical)\n- Kael (apprentice, eager, superstitious)\nDialogue:\n",
+      "rollout_dialogue": "Vesper: \"Third time this week, Kael. I've spoken of this conduit and it swallowed a whole ward this week.\"\nKael: \"The pin's been sitting still since the ford. Cold silver in a grounded conduit means the seal was broken, and the seal wants a ward-pin.\"\nVesper: \"I had a lamp burning the whole stroke and the fire was only a small copper.\"\nKael: \"You had a lamp, and you still had a lamp. I would rather not make the death of this work a reality.\"\nVesper: \"Then why is it burning when I pour it through the conduit?\"\nKael: \"Because you poured it through. Someone is holding it here and stirring the resonance like a dish.\"",
+      "rollout_ok": true,
+      "rollout_reason": "ok",
+      "oneshot_dialogue": "Vesper: \"The pin hummed from the floor to the stair. Ward-pins are buried in the burial, and I'd rather not read it twice.\"\nKael: \"The conduit was clear when I came down. I read the line and saw nothing on the floor.\"\nVesper: \"It was clear. The silver was being heated with a leather line -- the line was three touches short of the clear.\"\nKael: \"It was short of this cell. It stayed shut till I counted twice.\"\nVesper: \"Then why does the cold-silver run beneath the line? The rubble here is clear, and I have me to forget which tally it was.\"",
+      "oneshot_ok": true,
+      "oneshot_reason": "ok",
+      "oneshot_hit_eos": true
+    }
+  ],
+  "live_barks": [
+    {
+      "id": "bark_market",
+      "biome": "market_haggling",
+      "prompt": "Scene: Rain-slicked spice stall by the canal steps, awnings sagging with puddle weight.\nMood: annoyed, blunt\nTopic: Short ambient bark scolding browsers for handling dry saffron bags with wet gloves.\nCast:\n- Yorik (merchant, testy, stingy)\nDialogue:\n",
+      "generated": "Yorik: \"Move the saffron bag to the near bag, the steps still shake and I'll be writing the weight down for free.\"",
+      "ok": true,
+      "reason": "ok",
+      "hit_eos": true
+    },
+    {
+      "id": "bark_blacksmith",
+      "biome": "blacksmith",
+      "prompt": "Scene: Charcoal smithy beside the horse-pond, slack-tub hissing, bellows wheezing.\nMood: tired, grumpy\nTopic: Short overheard grumble while straightening a bent wagon-tire in bad light.\nCast:\n- Dora (farrier, blunt, weary)\nDialogue:\n",
+      "generated": "Dora: \"That tire should have set before the flame took the last of the slag. But I've been counting every cart since dusk, and the smoke came out of my wagons cold.\"",
+      "ok": true,
+      "reason": "ok",
+      "hit_eos": true
+    },
+    {
+      "id": "bark_guard",
+      "biome": "guard_post",
+      "prompt": "Scene: Timber toll-bar on the causeway before dawn, marsh fog knee-deep on the planks.\nMood: cold, suspicious\nTopic: Short spoken warning to a passerby about curfew patrols and slick bridge-timber.\nCast:\n- Rulf (toll-guard, dry, watchful)\nDialogue:\n",
+      "generated": "Rulf: \"Best prepare yourself before the fog lifts and the bridge road's sweating through my timber. If you see a patrol on the curfew planks, you'll know I'm locked until dawn.\"",
+      "ok": true,
+      "reason": "ok",
+      "hit_eos": true
+    },
+    {
+      "id": "bark_bandits",
+      "biome": "road_bandits",
+      "prompt": "Scene: Sunken cart-track beneath wind-twisted pines, bruised cloud rolling over the ridge.\nMood: tense, irritable\nTopic: Short ambient bark complaining about damp bowstrings and late scouts.\nCast:\n- Tarn (highwayman, impatient, sharp)\nDialogue:\n",
+      "generated": "Tarn: \"Short at the ford, and the damp's spread across my hands before the road even smells. I'll have the splinters driven and the thieves dragged off the ridge tonight.\"",
+      "ok": true,
+      "reason": "ok",
+      "hit_eos": true
+    }
+  ]
+}
