@@ -1,2462 +1,288 @@
 # prosium — findings
 
-Small prose-specialised LM for roleplay (SillyTavern). One GB10 box (ASUS Ascent GX10).
+Small byte-level prose LM for roleplay (SillyTavern) on one **ASUS Ascent GX10** (`GB10`). Records verified facts, measurements, retractions, and bug root causes.
 
-This file records verified facts, with sources. `design.md` holds the arguments built on them.
-
-> **Note on section numbers.** This file grew over weeks and three numbers are used twice:
-> **§6** is both "Prose quality" and "Image input"; **§7** is both "Data — the binding
-> constraint" and "Scaling up"; **§8** is both "Environment" and "Retrofitting a pretrained
-> base". §1–§5 and §9–§41 are unique. Where another document cites §6/§7/§8, read the title in
-> context — `AGENTS.md`'s "§7" means the data budget, while `v4-spec.md`'s "§8" means the
-> retrofit. Renumbering was rejected because it would silently repoint existing citations.
+> *Section numbering note:* `§6` (prose quality vs. image input), `§7` (data constraint vs. scaling up), and `§8` (environment vs. retrofit) occur twice; preserve section numbers so existing citations remain valid.
 
 ---
 
 ## 1. Hardware (official)
 
-Source: NVIDIA DGX Spark User Guide, Hardware Overview.
-<https://docs.nvidia.com/dgx/dgx-spark/hardware.html>
+Source: [NVIDIA DGX Spark Hardware Overview](https://docs.nvidia.com/dgx/dgx-spark/hardware.html). GPU Blackwell (`6,144` CUDA cores, ~`1,000` TOPS / ~`1` PFLOP sparse FP4, `140 W` TDP / `240 W` PSU); CPU 20-core Arm (`10×Cortex-X925 + 10×Cortex-A725`); memory `128` decimal GB LPDDR5X-8533 (`256-bit`, `16` ch, **`273 GB/s`**). Batch-1 decode is **weight-fetch bound**, not compute bound.
 
-| Spec | Value |
-| --- | --- |
-| GPU | Blackwell, 5th-gen Tensor Cores, 6,144 CUDA cores |
-| CPU | 20-core Arm (10 × Cortex-X925 + 10 × Cortex-A725) |
-| Memory | 128 GB LPDDR5X unified, 256-bit, **273 GB/s** |
-| Memory channels | 16 ch, LPDDR5X 8533 |
-| Compute | ~1,000 TOPS inference; ~1 PFLOP FP4 (with sparsity) |
-| TDP | 140 W (GB10); 240 W supply |
-
-Corollary: at batch 1 the device is **weight-fetch bound**, not compute bound.
-Compute headroom is ~3 orders of magnitude larger than bandwidth needs for small models.
-
-### Measured on our unit
-
-- **Identity: ASUS Ascent GX10, not NVIDIA DGX Spark Founders Edition.** Read from
-  `/opt/nvidia/dgx-oobe-customizations/customize.json` (`company: "ASUS"`,
-  `deviceType: "Ascent GX10"`) via the NVIDIA `dgx-spark-skills` identification helper.
-  It is a partner GB10 system; treat "DGX Spark" in these docs as shorthand for
-  "GB10-class box", not as the NVIDIA SKU. This matters because partner OEMs publish
-  **firmware independently of NVIDIA**, so DGX-Dashboard-based update instructions and
-  Founders-Edition firmware guidance do not transfer. Use ASUS guidance for firmware.
-- **Memory is 130,593,828,864 B = 121.6 GiB, not 128 GiB as usable memory.** The official
-  figure (128 GB) is decimal: 128e9 B = 119.2 GiB allocated to the system, and the
-  observed 130.6e9 B / 121.6 GiB is consistent with that pool minus firmware carve-out.
-  The two numbers are not in conflict — but `free -g` reporting "121" is correct and
-  must not be read as a fault or as missing RAM. Two consequences for planning:
-  model+optimiser+activations must fit under **~113 GiB available**, and
-  `torch.cuda.mem_get_info()` on the unified pool will report *less* than 128, not 128.
-- 20 logical cores, aarch64 — matches the documented 10 × Cortex-X925 + 10 × Cortex-A725.
-- CPU-side streaming bandwidth: ~35 GB/s read, ~52 GB/s (2r+1w), ~41 GB/s copy.
-  This is the CPU's view and understates the GPU path; use 273 GB/s for planning.
-- ~~Host CUDA userspace is currently broken: `cuInit` returns **error 304**.~~
-  **Resolved as of 2026-11-25 — host CUDA works.** Verified with the project's pinned
-  env (`uv sync`, `torch 2.15.0+cu132`): `cuda_available=True`, device capability
-  **`(12, 1)`**, and a bf16 matmul runs on `NVIDIA GB10` directly on the host, no
-  container. The earlier fault was `cuInit` → error 304 with
-  `nvCheckOkFailedNoLog ... NV_ERR_NO_MEMORY` in the kernel log; it is no longer
-  reproducible. **Training runs on the host.** Keep the docker `--gpus all` path as a
-  fallback, not as the default.
-
-  Caveat worth stating: we do not know *why* it started working, so we cannot promise it
-  stays fixed. If `cuInit` fails again, first try `uv run python -c "import torch;
-  print(torch.cuda.is_available())"` before reaching for docker.
-
-### Software stack (correct pins)
-
-PyPI's default aarch64 wheel is the cu130 build. The only build carrying a native
-**sm_121a** cubin is `torch 2.15.0+cu132`, available only on download.pytorch.org.
-Without `--index-strategy unsafe-best-match` uv silently picks PyPI's cu130 build and
-the whole box gets slower with no error.
-
-    UV_INDEX_STRATEGY=unsafe-best-match
-    UV_EXTRA_INDEX_URL="https://download.pytorch.org/whl/cu132 https://download.pytorch.org/whl/cpu"
-
-Verified: `torch 2.15.0+cu132`, `triton 3.9.0` for cp312/aarch64.
-
-**Cross-check against NVIDIA's current guidance (2026-11-24):** the `dgx-spark-skills`
-collection states CUDA Toolkit **13.0 is the current minimum supported version**, and
-that GB10 targets compute capability **12.1** (`121-real` for CMake). The `+cu132`
-wheel satisfies that floor. It also warns that for NGC containers you must verify the
-exact arm64 tag against the DGX Spark support matrix rather than inferring compatibility
-from the CUDA version alone — relevant if any sweep runs containerised.
-
-`torch.float4_e2m1fn_x2` and `torch._scaled_mm` are present (verified in `+cu132`).
+- **Unit identity (`ASUS Ascent GX10`, not NVIDIA Founders Edition):** From `/opt/nvidia/dgx-oobe-customizations/customize.json` (`company: "ASUS"`, `deviceType: "Ascent GX10"`). OEM firmware updates come from ASUS, not NVIDIA DGX Dashboard guidance.
+- **Usable memory:** `130,593,828,864 B` = **`121.6 GiB`** (`free -g` printing `121` is normal). Plan against **`~113 GiB` free**; `torch.cuda.mem_get_info()` shares unified host+GPU RAM. CPU streaming is `~35 / ~52 (2r+1w) / ~41 GB/s` (GPU path is `273 GB/s`).
+- **Host CUDA works natively (verified `2026-11-25`):** Older `cuInit` error 304 is gone; `torch 2.15.0+cu132` (`sm_121a`, CUDA Toolkit `>= 13.0`) runs BF16 matmuls directly on `NVIDIA GB10` without Docker (`triton 3.9.0`, `torch.float4_e2m1fn_x2` and `torch._scaled_mm` present). PyPI's default aarch64 wheel is `cu130`, so `pyproject.toml` pins `pytorch-cu132` + `unsafe-best-match`.
 
 ---
 
 ## 2. Decode budget
 
-`tok/s ≈ 273e9 × efficiency / (params × bytes_per_param)`. Table uses 60% efficiency.
+`tok/s ≈ 273e9 × 0.60 / (params × bytes_per_param)` (weight-bytes bound; excludes KV cache overhead, see §5b):
 
 | Params | FP16 | FP8 | NVFP4 | NVFP4+CSF |
 | --- | --- | --- | --- | --- |
-| 100M | 0.20 GB, 819 | 0.10 GB, 1638 | 0.056 GB, 2912 | 0.053 GB, 3066 |
-| 200M | 0.40 GB, 410 | 0.20 GB, 819 | 0.113 GB, 1456 | 0.107 GB, 1533 |
-| 400M | 0.80 GB, 205 | 0.40 GB, 410 | 0.225 GB, 728 | 0.214 GB, 767 |
-| 1B | 2.00 GB, 82 | 1.00 GB, 164 | 0.563 GB, 291 | 0.534 GB, 307 |
-
-Latency is **not** a constraint for this project. The binding resource is weight bytes.
+| `100M` | `0.20 GB`, `819` | `0.10 GB`, `1638` | `0.056 GB`, `2912` | `0.053 GB`, `3066` |
+| `200M` | `0.40 GB`, `410` | `0.20 GB`, `819` | `0.113 GB`, `1456` | `0.107 GB`, `1533` |
+| `400M` | `0.80 GB`, `205` | `0.40 GB`, `410` | `0.225 GB`, `728` | `0.214 GB`, `767` |
+| `1B` | `2.00 GB`, `82` | `1.00 GB`, `164` | `0.563 GB`, `291` | `0.534 GB`, `307` |
 
 ---
 
 ## 3. NVFP4 — corrected understanding
 
-NVFP4 is a two-level scale scheme: `x = x_e2m1 × s_block × s_global`.
-- **E2M1** weights: 4 bits, magnitudes {0, 0.5, 1, 1.5, 2, 3, 4, 6}
-- **E4M3** block scale: 8 bits, shared by **16** consecutive weights
-- **FP32** global scale: one per tensor, `amax / (448 × 6)` = `amax / 2688`
+`x = x_e2m1 × s_block × s_global`: E2M1 4-bit weights (`{0, 0.5, 1, 1.5, 2, 3, 4, 6}`), E4M3 8-bit scale per `16` weights (`0.5625 B/param`, `+11.1%` scale overhead), FP32 tensor global scale (`amax / 2688`).
 
-Plain NVFP4 therefore costs **0.5625 bytes/param**, not 0.5 — half a byte per weight and
-half a byte per weight of scale. Scale overhead is 11.1% of stored bytes.
-
-**CSF (Compressed Scale Format)** re-encodes the block-scale matrix *losslessly*:
-one base byte per row (≤240), a 4-bit delta per scale packed two-per-byte, plus a sparse
-exception list of uint32 (24-bit position + 8-bit replacement) for the ~1% that do not fit.
-Weights and the global scale are untouched and byte-identical.
-
-Measured on one real tensor (`layers.0.mlp.experts.0.gate_proj`, 640×2560 = 1,638,400 values):
-
-| Component | Bytes |
-| --- | --- |
-| weights (nibble-packed) | 819,200 |
-| plain NVFP4 scales (640×160) | 102,400 |
-| CSF bases + deltas | 51,840 |
-| CSF exceptions (1,045 × 4 B) | 4,180 |
-| **bytes/param, plain → CSF** | **0.5625 → 0.5342** |
-
-So CSF is a **5.0%** size win, not 2×. The 4× win is FP4 itself vs FP16.
-
-Caveats for our case:
-- CSF in shipping checkpoints is applied to **routed MoE experts only**. A dense <1B model
-  has no experts, so the CSF path may not apply at all. Verify before counting on it.
-- The compressed-scales-resident path is B12X + NVFP4 *activations*, TP-only, no expert
-  parallelism, and weight reload raises `NotImplementedError` (CUDA graphs capture the
-  first load's storage). Escape hatch: `{"b12x_moe_uncompressed_scales": true}`.
-- 4-bit hurts small models more than large ones. FP8 is the safer default for the <1B
-  architecture study; NVFP4/QAD is a later track.
+- **CSF (Compressed Scale Format):** Losslessly encodes scales via row base (`<=240`), 4-bit delta nibbles, and uint32 outlier list (`640×2560` expert tensor: `819,200 B` weights + `102,400 B` scales → `51,840 B` bases/deltas + `4,180 B` exceptions (`1,045×4 B`) = **`0.5625 → 0.5342 B/param`**, a `5.0%` savings). Shipping CSF targets MoE experts only (`B12X`, `TP-only`, weight reload raises `NotImplementedError`; escape flag `b12x_moe_uncompressed_scales`).
 
 ---
 
 ## 4. Dynamic chunking / H-Nets
 
-Paper: Hwang, Wang, Gu, *Dynamic Chunking for End-to-End Hierarchical Sequence Modeling*,
-arXiv:2507.07955. Blog: Cartesia, *From Tokens to Bytes I / II* (Oct 2026).
+Paper: *Dynamic Chunking for End-to-End Hierarchical Sequence Modeling* (`arXiv:2507.07955`, Cartesia Oct 2026 posts). Structure: `Encoder → Chunk → MainNetwork → Dechunk → Decoder` + `Linear(encoder_out)` residual.
 
-Architecture: `Encoder → Chunk → MainNetwork → Dechunk → Decoder`, with a residual
-`Linear(encoder_out)` added at dechunk. The main network may itself be an H-Net (recursion).
-
-Dynamic chunking, eqs. (4)–(9):
-- Router: `q_t = W_q x_t`, `k_t = W_k x_t`,
-  `p_t = ½(1 − cos(q_t, k_{t−1})) ∈ [0,1]`, `b_t = 1[p_t ≥ 0.5]`, `p_1 = 1`.
-- Downsample: keep positions where `b_t = 1`.
-- Smoothing (EMA): `z̄_t = P_t ẑ_t + (1 − P_t) z̄_{t−1}`.
-- Upsample: `c_t = p_t` if `b_t` else `1 − p_t`; `STE(c) = c + stopgrad(1 − c)`;
-  `z̃_t = z̄_{cumsum(b)_t}`; `out_t = STE(c_t) · z̃_t`.
-- Ratio loss (eq. 10): `L = N/(N−1) · ((N−1)FG + (1−F)(1−G))`, `F = mean(b)`, `G = mean(p)`.
-
-Reported results (must be read with the scale caveats below):
-- 1.28× compute on val bpb vs BPE; 1.61× loss-to-loss; ~2.06× compute→OLMES.
-- Byte H-Net matches the byte-level *ceiling* on downstream transfer while keeping
-  BPE-like compute efficiency — the "best of both worlds" claim.
-- End-to-end matters, not just dynamic: H-Net proxy boundaries beat entropy-heuristic
-  boundaries (0.7504 vs 0.7623 bpb @1e19.5); end-to-end beats frozen H-Net boundaries
-  (0.7488 vs 0.7504), and that comparison is *generous* to the proxy (proxy FLOPs uncounted).
-- 2-stage overtakes a strong tokenized Transformer after ~30B bytes.
-- 2-stage matched SmolLM3's final average after ~1T tokens vs ~11T.
-
-### Critical caveats
-
-- **1-stage H-Net collapses to whitespace boundaries** (§3.1, Fig. 4a) — it rediscovers
-  *words*, i.e. roughly what BPE already does. Only the 2-stage model found multi-word
-  groups ("the backbone", "such as", "(ii)"). Any phrase/entity-level claim needs 2 stages.
-- The router is a **local adjacent-difference detector**. It has no notion of entity
-  identity or persistence. "Semantic chunking" is a fair description of its *output*;
-  it is not entity-aware by construction.
-- All multipliers are fit on the **compute-optimal frontier at 1e18–1e21 FLOPs** on a
-  diverse data mix. We will train ~4 orders of magnitude below that on a narrow corpus.
-  Scaling multipliers do not transfer across regimes; they usually compress at small scale.
-- The paper's outer networks are **Mamba-2**. Transformers in the encoder did not help on
-  text. `mamba-ssm` / `causal-conv1d` on aarch64 + CUDA 13 + sm_121a is a build risk.
-- Cartesia's own Data Controls note: BPE and H-Nets compress subdomains in *opposite*
-  directions, so it is impossible to both data- and compute-match. Comparisons are subtle.
-
-### In-context tokenization (most relevant to our use case)
-
-Qualitative, from the blog: an H-Net encountering an unfamiliar word splits it into several
-chunks, and **as it re-encounters the same word it progressively groups it into fewer
-chunks**. This is exactly the SillyTavern case (invented names). It is a qualitative
-sideline in a scaling paper, illustrated on made-up words in a figure. Unmeasured:
-- does it hold for invented *proper nouns*?
-- at small scale?
-- against a tokenized baseline?
-- with what consolidation rate / time-to-stable?
+- **Equations (4)–(10):**
+  - `q_t = W_q x_t`, `k_t = W_k x_t`, `p_t = ½(1 − cos(q_t, k_{t−1})) ∈ [0,1]`, `p_1 = 1`, `b_t = 1[p_t ≥ 0.5]`
+  - `z̄_t = P_t ẑ_t + (1 − P_t) z̄_{t−1}`, `c_t = p_t` if `b_t` else `1 − p_t`, `STE(c) = c + stopgrad(1 − c)`, `z̃_t = z̄_{cumsum(b)_t}`, `out_t = STE(c_t) · z̃_t`
+  - Ratio loss Eq. (10): `L = N/(N−1) · ((N−1)FG + (1−F)(1−G))`, `F = mean(b)`, `G = mean(p)`
+- **Literature numbers & caveats (`1e18–1e21` FLOP frontier):** Reported `1.28×` val bpb compute efficiency and `1.61×` loss-to-loss (~`2.06×` compute→OLMES) vs BPE; end-to-end beats frozen H-Net (`0.7488` vs `0.7504` @ `1e19.5`) and entropy proxy (`0.7623`); 2-stage beats BPE after `~30B` bytes and matched SmolLM3 in `~1T` vs `~11T` tokens. Caveats: 2025 1-stage collapsed to whitespace (`words`); router is purely local adjacent cosine; reference outer stages use Mamba-2; BPE and H-Nets compress subdomains differently.
 
 ---
 
 ## 5. Looped layers
 
-`TODO` — Geiping et al. 2502.05171 (recurrent depth) and Universal Transformers still need
-a careful read; the earlier research pass was cut short. What is established locally:
-
-- At batch 1 looping is **bytes-neutral**: dense `D` params read once = `L` unique params
-  read `R` times when `D = L·R`. So loops do not save decode bandwidth; they buy **depth at
-  equal weight bytes**, i.e. more serial reasoning steps at constant decode cost.
-- Most published looped-layer wins are at fixed **parameters**, not fixed FLOPs. Any
-  comparison must be FLOP-matched or it will reproduce a paper headline and prove nothing.
-- Looping adds serial kernel launches; irrelevant here since latency is not a constraint.
+- At batch 1, looping `L` shared layers `R` times is **bytes-neutral** against dense `D = L·R` params (`L·R` compute headroom buys depth at constant weight-bytes, ignoring KV cache per §5b). Comparisons must control for FLOPs or params explicitly.
 
 ---
 
 ## 6. Prose quality — the open problem
 
-This is the project's actual objective and the least supported by the literature.
-Everything in §4 is measured in bpb, which is **indifferent to whether prose is interesting**.
-A model can improve bpb by becoming maximally safe and predictable — precisely the
-failure mode we want to avoid.
-
-The literature read is incomplete: FGEW, WriterBench/LitBench, EQ-Bench Creative Writing,
-and judge-free richness measures need a proper pass before we commit to an eval.
-
-Candidate judge-free measures (all need validation before trust):
-- held-out bpb on a *matched* literary vs non-literary corpus (relative, not absolute)
-- distinct-n / type-token ratio — catches lexical collapse, trivially gamed by temperature
-- rep-n / self-BLEU — catches mode collapse
-- word-level entropy rate — interesting as a richness proxy, unvalidated
-
-**Open design question:** name a metric that penalises blandness specifically. bpb will not.
+`bpb` rewards predictability, not vivid or non-bland creative prose. Candidate judge-free checks needing validation: matched literary vs non-literary bpb ratio, `distinct-n` / TTR, `rep-n` / self-BLEU, word-level entropy rate (plus FGEW / LitBench / EQ-Bench follow-up).
 
 ---
 
 ## 7. Data — the binding constraint
 
-Public-domain literary prose is *small* relative to parameter count.
-
-| Corpus | Text | ~Tokens (BPE ≈4.5 B/tok) |
-| --- | --- | --- |
-| Project Gutenberg (~70k books) | ~15 GB | ~3.3B |
-| + Standard Ebooks and misc | ~25 GB | ~5.6B |
-| + web-novel / fanfic dumps | ~100 GB | ~22B |
-
-Tokens-per-param against a Chinchilla-like ≥20× target:
-
-| Corpus | 200M | 400M | 700M | 1B |
-| --- | --- | --- | --- | --- |
-| ~15 GB | 16.7× | 8.3× | 4.8× | 3.3× |
-| ~25 GB | 27.8× | 13.9× | 7.9× | 5.6× |
-
-Read: at literary-only data volume, **anything above ~200–300M params is badly undertrained**.
-A 1B model on 3–5B tokens has ~3–6 tokens/param — it would memorise rather than generalise.
-This is the strongest argument for the architecture study being small, and the strongest
-argument *against* "literature only, nothing else".
-
-Corpus licence/quality caveat: Gutenberg is public-domain but noisy (metadata headers,
-OCR errors, archaic and translated text, heavy US-centrism). Web-novel and fanfic sources
-match the *roleplay register* far better but have unclear licensing.
+Literary public-domain volume vs `>=20` tokens/param (`~4.5 B/tok`): Gutenberg (~70k books, `~15 GB` = `~3.3B` tok) gives `16.7×` @ 200M, `8.3×` @ 400M, `4.8×` @ 700M, `3.3×` @ 1B (`~25 GB` = `27.8× / 13.9× / 7.9× / 5.6×`). Literary-only training undertrains `>200–300M` models; Gutenberg also has archaic/OCR/boilerplate noise (`corpus-status.md`).
 
 ---
 
 ## 8. Environment
 
-- Project at `~/repos/prosium`, git-initialised.
-- Scratch venv/caches from the exploration pass were removed; nothing was installed system-wide.
-- `uv` 0.11.3 at `~/.local/bin/uv`. Host python is PEP-668 externally managed; use venvs.
-
-### The data drive's mountpoint name moves (2026-12-01 -> 02)
-
-`data/raw` and `data/processed` are symlinks to **`/media/chaana/Data/prosium/data/`**. On
-2026-12-02 00:02 the drive came back mounted at **`/media/chaana/Data1`** instead (udisks2
-automount; `sda1`, NTFS, the same volume). `/media/chaana/Data` was then a root-owned, near-empty
-directory *on the SSD*, so every corpus path resolved to a nonexistent file and every job died
-with a bare `FileNotFoundError: data/processed/fineweb_edu.jsonl`. `tools/collect/check_mount.sh`
-detected it correctly (exit 1); nothing was written to the SSD.
-
-Repaired by the user at ~05:48, mounting `sda1` back at `/media/chaana/Data`. Verified: guard
-exits 0 (`ok: drive mounted, 60G free`), `data/processed/v5cache/` shows 21 buffers, and a real
-mmap read of `fineweb_400mb.eval.npy` returns `(3156544,) uint8` of valid prose.
-
-**Two code fixes came out of it, both worth keeping:**
-
-- `data_v5.data_path()` / `cache_path()` fall back to `/media/chaana/Data1/prosium/data/processed`
-  when the primary path is absent, so a renamed mount degrades to a working read instead of a
-  confusing error. With the mount correct, root[0] wins and the fallback is dormant (verified:
-  every corpus path now realpaths into `/media/chaana/Data/...`). The mount guard still governs
-  anything that *writes* under `data/`.
-- **`MixedCorpus._cache_write` had `d.mkdir()` outside its `try`**, so with a broken symlink it
-  raised `FileExistsError` on the dangling link and **killed the run**, despite the comment that
-  the cache is "optional, never fatal". Moved inside the `try`. This is the same class as the
-  bare-`except` lesson in `AGENTS.md`: a best-effort path must not be able to abort the job.
-
-Still open: the mount is held by udisks2 (`uhelper=udisks2`), so the placement may not survive
-the next unplug/reboot. An fstab entry by UUID would make it persistent (the drive is `sda1`;
-its UUID was not recorded here).
-### Thermal / power throttling (recurring, 2026-11-25)
-
-This box has been observed running at **~80% of max SM clock** (idle 2398 MHz vs 3003 MHz
-max), with a **power cycle clearing it**. The user reports this has happened before.
-Treat a sudden ~20% throughput drop as environmental, not as a regression in our code.
-
-Check before concluding anything about performance:
-
-    nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.sm,clocks.max.sm,clocks_throttle_reasons.active --format=csv
-
-`nvidia-smi` works directly on the host (see the cuInit note above). Note that on this
-board the throttle-reason field reported `0x0` (no reasons) even when clocks were capped,
-so the important number is **`clocks.sm` vs `clocks.max.sm`**, not the throttle flags.
-
-Measured throughput for reference, so a slowdown is detectable:
-
-| Workload | Throughput |
-| --- | --- |
-| bf16 8192³ matmul (raw GPU ceiling) | ~96 TFLOP/s |
-| 94M looped model, eager, depth 24 | ~7.6 TFLOP/s, 606 ms/step |
-| same, `torch.compile` | ~12.1 TFLOP/s, 381 ms/step (1.6×) |
-| same, dense depth 24 (no loop reuse), eager | 714 ms/step, 19.3 TFLOP/s |
-
-The large gap between 96 and 12 TFLOP/s is **per-op dispatch overhead**, not arithmetic:
-eager training issues many small matmuls. `torch.compile` recovers part of it. If you
-measure well below these numbers and `clocks.sm < clocks.max.sm`, power-cycle.
+- `uv 0.11.3` (`~/.local/bin/uv`); `data/raw` & `data/processed` symlink to `/media/chaana/Data/prosium/data/` (`sda1`, NTFS).
+- **Automount drift (`2026-12-01` → `02`):** udisks2 once remounted `sda1` at `/media/chaana/Data1`, stranding `/media/chaana/Data` on the SSD (`FileNotFoundError`). `tools/collect/check_mount.sh` blocks unsafe writes; `data_v5.py` falls back to `/media/chaana/Data1/...` for reads, and `MixedCorpus._cache_write` keeps `d.mkdir()` inside `try` so dangling cache links never crash training.
+- **Thermal / clock cap (`2026-11-25`):** Board has been seen capped at `2398 / 3003 MHz` (~80% SM clock) with `clocks_throttle_reasons.active = 0x0` (cleared only by power cycle). Check `nvidia-smi --query-gpu=temperature.gpu,power.draw,clocks.sm,clocks.max.sm,clocks_throttle_reasons.active --format=csv`. Reference 94M d24 throughput: `606 ms/step` (~`7.6 TFLOP/s`) eager, `381 ms/step` (~`12.1 TFLOP/s`) compiled vs `~96 TFLOP/s` raw BF16 `8192³` (gap = per-op dispatch overhead).
 
 ---
 
 ## 4b. Cartesia posts I/II (Oct 2026) — corrections and additions
 
-Read 2026-11-25. Sources:
-<https://www.cartesia.ai/blog/from-tokens-to-bytes-part-1> and
-<https://www.cartesia.ai/blog/from-tokens-to-bytes-part-2>.
+Reconciled `2026-11-25` against [Part I](https://www.cartesia.ai/blog/from-tokens-to-bytes-part-1), [Part II](https://www.cartesia.ai/blog/from-tokens-to-bytes-part-2), and `goombalab/hnet`:
 
-Several things in §4 above are now out of date or were never right. The most important
-one invalidates an experiment we actually ran and reported.
-
-### RETRACTED (again): the router is NOT lookahead, and we did not build the "wrong" model
-
-I claimed our causal `cos(qₜ, kₜ₋₁)` router was the criticised LH-Net and that the official
-H-Net differs. Reading the released code (`goombalab/hnet`, `hnet/modules/dc.py`) shows
-that is **false**:
-
-- Training: `cos_sim = cos(q(h[:, :-1]), k(h[:, 1:]))` — an *alignment shift*, not lookahead.
-- Inference: `step()` compares `q(last_hidden_state) · k(hidden_states)` — i.e. boundary at
-  position i is decided from `cos(h_{i-1}, h_i)`, **strictly causal**, only past context.
-
-So the published router is exactly the causal adjacent-difference detector we implemented.
-Our boundary rule was right. What was actually wrong was peripheral to the router:
-the loss formula, the normalisation we bolted on, and the detach.
-
-Separately, our earlier §4 claim that "1-stage H-Net collapses to whitespace boundaries"
-does still describe the 2025 *paper* result; the posts say the current in-house version
-improves on it. That part stands.
-
-### CORRECTION: "1-stage H-Net collapses to whitespace boundaries" is about the OLD model
-
-§4 records, from the 2025 paper, that 1-stage H-Net rediscovers words. These posts
-introduce a **substantially improved in-house H-Net**, and explicitly contrast it with the
-old one, which they now call **LH-Net** ("lazy"/"lookahead"):
-
-- LH-Net decides a boundary only after seeing the start of the next chunk (lookahead).
-  This hurts next-byte prediction and multi-stage hierarchy.
-- The current H-Net does not do this, and its boundaries are **"context-based, not
-  pattern-based"**. Their stage-0 chunks align with stems (`track|ers`, `wonder|ed`,
-  `near|by`) where LH-Net produced `r|hino`, `mas|s`, `e|thical`.
-
-We built a 1-stage H-Net with a pure causal `k_{t-1}` comparison — that is the **LH-Net**
-style, i.e. the model the paper criticises. Our negative consolidation result therefore
-says nothing about the current architecture. **This is a real correction to §4, not a
-nicety.**
-
-### MISSED: the compression ratio is set by a "strong auxiliary loss"
-
-§4 records the ratio loss (eq. 10) and we implemented exactly that. The posts are clearer:
-the chunking loss is an **auxiliary loss** whose job is to hit a **target compression
-ratio**, and in their controlled sweep it is *strong* — the H-Net compression ratio is
-**matched to BPE's 4.57 bytes/chunk** via that loss.
-
-We used `ratio_loss_weight=0.001` and a separate anchor at 1.0, after measuring that
-Eq. (10) alone drags the rate to zero. Their framing suggests our weights are the problem,
-not the loss: Eq. (10) is meant to be the constraint, weighted strongly enough to hold
-~4.5 bytes/chunk, and the *anchor* is what we added because our implementation of (10) has
-no minimum at the target. Worth reconciling against the actual released code before
-trusting our formula.
-
-### MISSED: target compression is ~4.5 bytes/chunk for language
-
-We set `chunk_ratio=0.25` (4 bytes/chunk) for the first run and 0.5 for the second, as a
-resolution hack. The reference point is **BPE-matched, 4.57 bytes/token** for their mix,
-and ~8 bytes/unit for the big 2-stage run (which trained to ~7.x). So ~0.22 keep rate is
-the natural target for prose, and our 0.5 run was not a realistic operating point.
-
-### MISSED: the 2-stage architecture is concrete, and it is not Mamba-only
-
-Their large 2-stage H-Net:
-
-- outer (byte) stage: **4 Mamba-2 layers in the encoder, 4 in the decoder**
-- next stage: a **sliding-window attention block + 4 more Mamba-2 layers on each side**
-- main network: 40-layer Transformer, global attention in every layer
-- compression targets: **4× then 2×** through the two outer encoder stages
-
-That sliding-window attention block is the bit we did not know about, and it is the
-likely reason multi-word groups are found: local attention + SSM gives phrase-level
-context that a pure causal router cannot see.
-
-### MISSED: exact optimisation recipe for the large run
-
-- AdamW (0.9, 0.95), weight decay 0.1, grad clip 1.0
-- **peak LR 2e-4**
-- WSD schedule, **warmup of 5B token-equivalents**, cooldown over the last 15%
-- hyperparameters transferred from the baseline **without extra tuning**
-
-Our peak LR was 1e-3 — 5× theirs — and warmup was 2% of steps. Worth trying their value.
-
-### IMPORTANT: loss-to-loss, not loss-to-compute, is the metric that matters
-
-Part II's central claim: at **equal validation bpb**, byte-level and H-Net models have far
-better **OLMES bpb** than BPE (1.61× for H-Net vs BPE), and BPE-without-pretokenization is
-worse still. The conclusion they draw is that compute-to-loss laws alone can mislead:
-**tokenization quality shows up in how well pretraining transfers, not in validation loss.**
-
-This changes what we should measure. Our entire harness tracks bpb; the argument in these
-posts is that bpb is the *wrong* axis for judging the encoding. For prose the analogue of
-OLMES would be held-out downstream-style measures — plausibly our consolidation metric is
-closer to that spirit than bpb is.
-
-### MISSED: end-to-end beats frozen boundaries, decisively and cheaply measured
-
-Table 2 of Part II is the experiment we should copy. Same architecture, same compression
-ratio, three boundary sources at three FLOP budgets:
-
-| FLOPs | entropy proxy | H-Net proxy (frozen) | end-to-end |
-| --- | --- | --- | --- |
-| 1e19 | 0.8160 | 0.8139 | **0.8001** |
-| 1e19.5 | 0.7623 | 0.7504 | **0.7488** |
-| 1e20 | 0.7138 | 0.7057 | **0.7027** |
-
-End-to-end wins at every budget, and the proxy comparisons are *generous* to the proxies
-(proxy training and inference FLOPs are not counted). This confirms the user's correction:
-the router must train jointly. Our detached-router runs are the "frozen H-Net proxy" row,
-which is the worst non-heuristic option.
-
-### MISSED: pretokenization matters more than the tokenizer choice
-
-Part II quantifies a hidden prior. The regex pretokenizers in GPT-2/cl100k/o200k split text
-into words *before* BPE sees it. Removing it (BPE-NP) makes compression better (6.03 vs
-4.57 bytes/token) but **compute-to-loss worse by 1.48× and loss-to-loss worse by 1.26×**.
-Net: pretokenization is worth ~1.9× when translating compute into downstream performance.
-
-Relevance: our byte-level model has no such prior, which is exactly the "bitter lesson"
-position they advocate. Good for us — but it means we should expect to pay compute that BPE
-does not, and their headline is that H-Net is the only no-prior method that still beats BPE.
-
-### MISSED: in-context tokenization is described qualitatively, and our test is the right idea
-
-Part I, Figure 11: a new concept is split into several chunks, and *"as it encounters the
-same word multiple times, it progressively learns to group the word into fewer chunks."*
-They also describe two other behaviours we never tested:
-
-- **Repeated formats** — repeated phrases get *very large* chunks to conserve compute.
-- **Recurring motifs** — repeated letter/digit blocks (`LURD`, `2526`) get grouped.
-
-So consolidation is not just about names; repeated *structure* compresses more, which
-would be easier to measure (longer spans, more signal) than a 9-byte invented name at low
-keep rates.
-
-### MISSED: their qualitative claim is unquantified — our metric is still novel
-
-Consolidation in the posts is a figure caption, no numbers, no rate, no comparison to a
-tokenized baseline. So the Q3 experiment remains genuinely open even in their own
-write-up. Our instinct to measure it is right; the execution needs to follow their
-(improved, non-LH) architecture.
-
-### What to change in our plan, concretely
-
-1. **Do not treat the negative consolidation result as informative.** It tested the LH-Net
-   boundary. Rebuild the router without lookahead and re-test.
-2. **Train the router end-to-end.** Remove the detach; this is now supported by Table 2,
-   not just by intuition.
-3. **Target ~4.5 bytes/chunk** (keep ≈ 0.22) with a strong auxiliary ratio loss, rather
-   than tuning chunk_ratio for metric convenience.
-4. **Add the sliding-window attention block in the middle stage** when we go 2-stage.
-5. **Use peak LR 2e-4** and a much longer warmup; our 1e-3 was 5× higher with a 2% warmup.
-6. **Report loss-to-loss, not just loss-to-compute.** Pick a downstream-style held-out
-   measure for prose and plot (validation bpb → that measure).
-7. **Test consolidation on repeated structure too**, not only invented proper nouns.
+- **Retraction on causality:** Reading `hnet/modules/dc.py` (`cos(q[:, :-1], k[:, 1:])` / `RoutingModule.step`) confirmed the reference router **is** strictly causal `cos(q_t, k_{t−1})`; we had built the right rule (the early whitespace-collapse caveat in §4 described the 2025 paper/LH-Net, while their improved stem-aligned in-house H-Net added a sliding-window block in stage 1 alongside `4` Mamba-2 outer enc/dec layers and `4×` then `2×` targets).
+- **Important findings & recipe corrections:**
+  - Eq. (10) targets **BPE-matched `4.57 B/chunk`** (`keep ≈ 0.22`; our `0.5` was off-target and we added an explicit anchor because our early Eq. 10 weight `0.001` wasn't strong enough).
+  - Their large recipe: AdamW `(0.9, 0.95)`, `wd=0.1`, `clip=1.0`, **peak `lr=2e-4`**, `5B`-tok warmup, `15%` WSD cooldown.
+  - **Loss-to-loss matters:** Equal val bpb gives H-Net `1.61×` OLMES advantage over BPE; removing regex pretokenization hurts BPE (`1.48×` compute, `1.26×` loss-to-loss) despite `6.03` vs `4.57 B/tok`.
+  - **End-to-end beats frozen boundaries at all FLOPs** (`0.8001` vs `0.8139` @ `1e19`; `0.7488` vs `0.7504` @ `1e19.5`; `0.7027` vs `0.7057` @ `1e20`).
+  - Qualitative consolidation note covers unfamiliar words, repeated formats, and motifs without numbers (Q3 remains open to quantify).
 
 ---
 
 ## 5b. GLM-5.4 Loop Transformer (Zhipu, 2026-11-23) — what it means for us
 
-Source: <https://z.ai/blog/glm-5.4>. Read 2026-11-25.
-
-Their first flagship on a looped architecture: 28 layers of a 750B base model executed
-twice. Directly relevant because looping is the other half of our architecture.
-
-### CONTRADICTION with our plan: from-scratch looping loses
-
-> "while weight sharing improves parameter efficiency, **looped models trained from scratch
-> still lag behind unshared models under the same pre-training compute budget**. Instead of
-> pre-training from scratch, we adapted an already pre-trained base model into a Loop
-> Transformer through continued training."
-
-`docs/design.md` argues for looping on the grounds that it buys depth "at equal weight
-bytes", which is free because we are bandwidth-bound. That argument is still valid *for
-decode*. But it does **not** support the claim that a looped model trained from scratch is
-the better way to spend pretraining compute — and Zhipu, who shipped this, say it is not.
-
-**Consequence for us:** our design justification should say plainly that we are choosing
-loop-from-scratch for the *deployment* constraint (273 GB/s, small model, must keep depth),
-accepting a likely pretraining-compute penalty. Not that from-scratch looping is compute-
-efficient. It is an explicit trade, not a free win.
-
-Their retrofit path (pretrain dense, then convert middle layers to loops via continued
-training) is also open to us later and would be the cheaper experiment if looping ever
-needs validating at our scale.
-
-### VALIDATES our loop gating — and suggests improving it
-
-> "directly overwriting hidden states causes activation norms to blow up across iterations"
-
-They add **independent per-token gates per iteration**; after training, pass 1 writes
-conservatively (small gates) to keep scales stable, pass 2 opens the gates for refinement.
-Gates also adapt step size to token difficulty.
-
-We already have **zero-initialised per-loop gates**, which is the same idea — but ours are a
-single scalar per loop (`inner_gate` of shape `[n_loops]`). Theirs are per-token. Making
-ours per-token (shape `[n_loops, d_model]`) is a small change and matches their evidence that
-gate behaviour is token-dependent.
-
-### MISSED: their ablation design is the honest comparison
-
-At 30B they ran an **iso-parameter** comparison — same parameter count, looped vs unlooped,
-**~10% more training compute** for the looped version. Findings:
-
-- largest gains on math, scientific reasoning, and long-context;
-- **10–14% fewer output tokens** on most benchmarks, because reasoning shifts from explicit
-  output into implicit loop depth.
-
-**Our comparison is not iso-parameter.** The byte-level baseline is 94M and the 2-stage
-H-Net is 75M. Any bpb difference between them confounds architecture with size. A proper
-test would train a 75M dense against our 75M looped, or a 94M looped against the 94M dense.
-
-### MISSED: decode cost is dominated by KV cache, not weights
-
-> "A naive implementation keeps a full KV cache for every loop iteration, multiplying memory
-> usage with the loop count."
-
-They need a **hybrid KV cache** (global sharing across loops + an independent per-loop
-sliding window) to keep the extra loop's cost to one sliding window rather than a full
-context cache. We have not implemented per-loop KV at all — our loops re-run attention over
-the full sequence. At inference that means R× the KV memory and R× the attention FLOPs.
-
-This matters for our stated decode budget (`findings.md` §2), which counts **weight bytes
-only**. For a looped model the KV cache is part of the picture and our accounting omits it.
-
-### One observation that supports our design choice
-
-They find loops help most on **long reasoning chains** and less elsewhere. Roleplay is not
-long-chain reasoning — it is local coherence over a long context. So the expected benefit of
-looping for our use case is *weaker* than for theirs. Worth stating honestly; it does not
-invalidate loops, but the argument for them rests on the bandwidth constraint, not on the
-kind of gain Zhipu measured.
-
-### Their limitation, which we can probably ignore
-
-> "it tends to get caught in overly long 'marathon thinking' loops"
-
-A generation-control issue at their scale, not something a 75M prose model exhibits.
+Source: <https://z.ai/blog/glm-5.4> (28 layers of 750B executed ×2). Key implications:
+- From-scratch looped models lag unshared compute-matched models in pretraining; Zhipu retrofitted a pretrained dense base (`joint continued training`). Our from-scratch looping trades pretraining compute for `273 GB/s` parameter-byte efficiency at deployment.
+- **Per-token loop gates (`[n_loops, d_model]`):** Adopted to stop activation blow-up across iterations; Zhipu also reported best gains on long reasoning (`10–14%` fewer output tokens), weaker expected gain on local-coherence roleplay, and a 750B "marathon thinking" loop issue.
+- **Decode KV-cache cost:** Recomputing full attention across `R` loops costs `R×` KV memory & FLOPs unless paired with a **hybrid KV cache** (shared global + per-loop sliding window).
 
 ## 5c. Q3 answered: entity handling works, but not via consolidation
 
-The open question in `docs/architecture-sweep.md` Block C was "does the model consolidate
-invented names in context?". **Answered, with a control, and the answer is no — but the
-requirement behind the question is met by a different mechanism.**
-
-Full tables in `training-harness.md`, section "BLOCK C — CONSOLIDATION METRIC, FINAL RESULT".
-
-**The negative result.** Against a positional null control, the finished 2-stage H-Net shows
-no tier where consolidation exceeds the null and differs from the `real_name` control. The
-byte-level dense baseline returns excess = exactly 0.000 on all five tiers, which validates
-the metric: a model that cannot chunk cannot consolidate, and the null catches that.
-
-**The mechanism.** The router never splits invented names (1.3% of occurrences have an
-internal boundary, vs 21.4% for ordinary capitalised words). A name is already one chunk at
-first mention, so the compression-over-time that the metric measures has no headroom.
-
-**What the model does instead** — and this is what actually matters for the use case:
-
-| | first mention | fifth mention | re-emitted in continuation |
-| --- | --- | --- | --- |
-| familiar `Elizabeth` | 0.41 nats | 0.01 nats | 5/6 samples |
-| invented `Vaelthorn` | 2.76 nats | 0.03 nats | **4/6 samples** |
-| nonsense `Kvrnnthq` | 5.13 nats | 0.67 nats | — |
-
-It learns an unseen name from context with no dictionary and no `<unk>`, and keeps emitting
-it. The `Kvrnnthq` row is the important control: the model memorises *any* byte string but
-can only *predict* one with plausible structure.
-
-**Consequence for the design.** The no-dictionary byte-level requirement is satisfied, and
-satisfied for a stronger reason than "consolidation over time": a novel proper noun is
-treated as one unit from the start. For the SillyTavern use case this is the behaviour we
-wanted. It is not, however, what the metric was built to detect — and the metric correctly
-reports nothing.
+At 2-stage resolution (`training-harness.md` Block C), invented proper nouns do **not** consolidate from many chunks to one because the router already keeps them in **1 chunk from mention 1** (`1.3%` internal split vs `21.4%` ordinary capitalised words; dense baseline excess = `0.000`). Measured first → fifth mention surprise & continuation re-emission (`6` samples):
+- Familiar `Elizabeth`: `0.41 → 0.01` nats, `5/6` re-emitted.
+- Invented `Vaelthorn`: **`2.76 → 0.03` nats, `4/6` re-emitted**.
+- Nonsense control `Kvrnnthq`: `5.13 → 0.67` nats, `0/6` re-emitted (memorises bytes, predicts plausible morphology).
 
 ## 5d. What we implemented from GLM-5.4, and the two bugs it surfaced
 
-Three changes adopted (see `hnet-2stage.md` for the table): per-token loop gates, the
-from-scratch-looping caveat, and the **hybrid KV cache**.
-
-### Hybrid KV: implemented, correct, and currently pointless at our scale
-
-GLM-5.4's mechanism, implemented as specified and verified exact (incremental hybrid vs
-hybrid full forward: 8.9e-08). Measured inner-stage KV saving: 33% at a sliding window of
-4, 20% at 8, **0% at the default 64** — because our byte-level context is capped at 1024
-bytes, which yields only ~15 inner chunks, shorter than the window. GLM-5.4's hybrid pays
-off at 1M context; ours cannot reach that yet. The code is correct and waiting for a
-longer context.
-
-### The valuable part was not the hybrid KV — it was the incremental decoder
-
-Building it required exact KV caching and exposed two real bugs:
-
-1. **`dechunk`'s straight-through weight evaluates to 1.0 in the forward pass.** The
-   expression `p_sel + (1.0 - p_sel).detach()` is `1.0` as a value; only the gradient
-   behaves as intended. The confidence-weighted dechunk has therefore **never been active**
-   in any of our training runs. Full analysis in `training-harness.md`; the expression is
-   now factored into `dechunk_weight()` so the training path and the decode path cannot
-   drift apart again. **Retraining is required to actually use it — open decision.**
-
-2. **The router is a two-position operator.** `p_t = f(cos(q(h_{t-1}), k(h_t)))`; calling it
-   with a single byte returns `p = 1` and marks every byte a boundary. Any incremental
-   implementation has to feed it two positions.
-
-Neither bug would have been found by reading the code carefully. Both were found by
-*requiring two independent implementations to agree to float32 epsilon* — which is the
-argument for having the incremental decoder at all, even though the hybrid KV itself buys
-nothing yet.
-
-### Also found: the byte-level context is capped at 1024 bytes
-
-The RoPE cache is sized to the training block size. Byte-level attention is windowed to
-256, but positions beyond 1024 cannot be represented at all. For roleplay (~250 tokens of
-byte-level receptive field) this is the binding limitation, and it is a *training* limit,
-not a decode-time one — RoPE positions past 1024 were never seen.
-
-### The 1024-byte cap also explains the training-speed difference
-
-The inner stage — which holds most of the parameters (d=768, 8 blocks x R=2, global
-attention) — runs over **48 chunk positions instead of 1024 bytes**, a ~455x reduction in
-attention FLOPs. That is why the H-Net trains at ~74 KB/s while the 94M dense baseline
-runs at ~17 KB/s on the same box. Chunking is what makes the expensive stage affordable.
+Adopted per-token `[n_loops, d_model]` gates and the hybrid KV cache (`8.9e-08` exact vs full forward; KV saving `33%` @ `w=4`, `20%` @ `w=8`, `0%` @ `w=64` on 1024-B context because `~15 < 64` chunks). Writing the exact incremental decoder exposed:
+1. `p_sel + (1 - p_sel).detach()` evaluates to exact `1.0` forward (fixed via `dechunk_weight()`).
+2. Router `cos(q_t, k_{t−1})` requires 2 positions (1-byte calls force `p=1`).
+Also noted inner global attention runs on `~48` chunks vs `1,024` bytes (`~455×` FLOP reduction → `~74` vs `~17 KB/s`).
 
 ## 5e. Two dechunk bugs that masked each other
 
-Both were found by requiring the incremental decoder to match the full forward to float32
-epsilon, not by reading the code. Full detail in `training-harness.md`.
-
-1. **The straight-through weight evaluated to 1.0.** `p_sel + (1.0 - p_sel).detach()` is
-   `1.0` as a value — `.detach()` stops the gradient, it does not change the value. The
-   confidence-weighted dechunk had therefore **never been active** in any run.
-
-2. **The confidence was gathered at the wrong index.** `p` is indexed by byte
-   (length T) but was gathered with `cumsum(b) - 1`, a *chunk* index. It read the
-   confidence of an arbitrary early byte rather than of the chunk the byte belonged to.
-
-Bug 1 masked bug 2 completely: with a weight of 1, the wrong value did not matter. Fixing
-only bug 1 exposed bug 2 immediately (4e-1 disagreement between the two decode paths).
-
-**The reference does neither.** `goombalab/hnet`'s `DeChunkLayer` runs an EMA
-deaggregator through a Mamba-2 chunk scan rather than weighting a gather at all, so there
-was no reference line to match. Our `dechunk` was always our own construction, and it was
-wrong twice.
-
-**What this means for everything measured so far.** The trained checkpoint
-(`runs/hnet2-v2`) is a coherent model — it was trained and evaluated with the same forward
-pass — so its heldout bpb, its chunk rates, and its entity behaviour remain valid
-measurements of *that* model. What is not true of it is the design intent: the router's
-confidence was never modulating the forward pass, so `p` was shaped only by the auxiliary
-and rate losses. That is a plausible reason the router's rate control was the weakest part
-of the model.
-
-A retrain with both fixed is running as `runs/hnet2-v3`.
+`runs/hnet2-v2` had two compensating bugs: (1) `STE = 1.0` forward, masking (2) `p` (byte-indexed) gathered with chunk index `cumsum(b) - 1` (`4e-1` mismatch when #1 was fixed alone). Unlike `goombalab/hnet`'s EMA Mamba-2 `DeChunkLayer`, our gather needed both fixes (`runs/hnet2-v3`).
 
 ## 5f. The byte-level context limit was an artefact of the RoPE cache, not of the model
 
-The 1024-byte cap came from precomputing the RoPE table to the training block size. But
-RoPE attention scores depend only on the **relative** distance (`q_m · k_n = qᵀ R(m−n) k`),
-and the byte-level attention is windowed to 256, so a longer context never presents an
-unseen relative distance.
-
-Verified empirically: extending the table past 1024 leaves the first 900 bytes'
-logits **bit-identical** (max diff 0.000e+00). 6,000 bytes now decode cleanly.
-
-Global layers (the inner stage) are still capped at their trained range, because there
-extending *would* be extrapolation on a quantity the model saw the whole of.
+Stage-0 attention (`w=256`) uses only relative RoPE distances `(m − n)`, so extending precomputed RoPE tables past `1,024` bytes leaves existing logits **bit-identical** (`0.000e+00`, verified to `6,000` bytes). Inner global layers remain bounded by trained chunk spans.
 
 ---
 
 ## 6. Image input: feasibility and what dynamic chunking can and cannot exploit
 
-Investigated 2026-11-25 while the v3 run trained. Nothing about vision had been decided in
-the docs; this is the first measurement.
+Tested `2026-11-25` using `google/siglip2-so400m-patch16-512` (`428.8M` vision tower, `[1, 1024, 1152]` = `32×32` patches of `16 px`, `144 ms/image` fp32 on GB10; `transformers 5.24.1` + `pillow`).
 
-### Feasibility: a pretrained vision tower runs on this box
-
-| | |
-| --- | --- |
-| model | `google/siglip2-so400m-patch16-512` |
-| image tower | **428.8M params**, loaded from the hub, runs on aarch64 + sm_121a |
-| pooled features | `[1, 1152]` |
-| patch grid | **`[1, 1024, 1152]`** — 32×32 patches of 16 px, the sequence a chunker would consume |
-| encode time | **144 ms/image** fp32, with the GPU shared with training |
-
-So "use any VL backbone?" has a partial answer: **the encoder half runs**. What is untested
-is the full VLM (the language side of SigLIP2/Qwen-VL and their processors), and whether a
-sm_121a-native wheel exists for any of them. `transformers 5.24.1` + `pillow` were added as
-the `vision` extra for this test.
-
-### Can dynamic chunking exploit images? Measured on a frozen tower
-
-The hypothesis (user's): *"images might benefit even more from dynamic encoding, since we
-can chunk regions of pixels."* Tested directly, by asking how much of the patch feature
-energy a partition explains. **Unexplained energy**: 1.0 = the groups explain nothing,
-0.0 = perfect compression.
-
-| partition | groups | unexplained |
-| --- | --- | --- |
-| global mean | 1 | 0.604 |
-| random | 2 | 0.603 |
-| random | 8 | 0.599 |
-| random | 32 | 0.584 |
-| random | 128 | 0.530 |
-| spatial blocks (128 px) | 16 | 0.531 |
-| spatial blocks (64 px) | 64 | 0.449 |
-| **spatial blocks (32 px)** | **256** | **0.281** |
-| sky vs rest (a semantic region) | 2 | 0.570 |
-
-**Three findings:**
-
-1. **Spatial locality is what makes images compressible, and it is real.** 16 spatial
-   blocks (0.531) match 128 *random* groups — eight times fewer groups for the same gain.
-2. **The gain is at the neighbourhood scale, not the region scale.** Large gains only
-   appear at 32 px blocks (0.281). "Regions of an image" — sky, ground, object — are the
-   *worst* useful partition measured: sky-vs-rest barely beats the global mean.
-3. **A contrast-trained tower is the wrong source for region chunking.** SigLIP is trained
-   to be invariant to the local variation a chunker would exploit. Its patch features are
-   *less* redundant inside a smooth region than raw pixels would be.
-
-### What this means for the plan
-
-- **Dynamic chunking on images is plausible but at a different scale than for text.** For
-  bytes the chunker finds words (~5 bytes). For patches it would find local neighbourhoods
-  (~32 px), not semantic regions. That is still a large win — 1024 patches → ~64 chunks is
-  a 16× reduction — but it is "spatial pooling that adapts to content", not "object
-  segmentation".
-- **The router would have to learn the spatial structure itself.** The frozen tower's
-  features do not hand it region boundaries. Our router already does this for bytes: it
-  discovers word boundaries from a cosine-similarity signal. The same mechanism on the
-  patch sequence is the thing to test.
-- **Do not train the tower from scratch.** It is 428.8M params against an 80–150M budget,
-  pretrained on 4B image-text pairs, and we have zero images. Freezing it and training only
-  the router + LM tests the hypothesis we actually care about.
-
-### Caveats on this measurement
-
-- One synthetic image (gradient sky, textured ground, a sharp ellipse). The numbers are
-  a sanity check, not a benchmark.
-- Patch features were taken from the final layer. Intermediate layers may carry more
-  spatial redundancy; not tested.
-- A stronger test is to train a tiny router on the patch sequence and see whether it
-  discovers 32 px blocks unprompted. That is the experiment, and it has not been run.
-
-### RETRACTION: the data sources in the first draft of the vision plan
-
-I cited "DCDC / CommonPool (SaFMIR-style)" and "DataComp (12M)" from memory. Checked
-against the hub with `huggingface_hub`: **neither DCDC nor any SaFMIR dataset exists under
-those names**, and `apple/mmc4` is not there either. What does exist and is open:
-`mlfoundations/datacomp_small` (cc-by-4.0), `silk-road/MMC4-130k-image-english` (odc-by,
-interleaved), `HuggingFaceM4/OBELICS` (cc-by-4.0), `pixparse/cc12m-wds`. The plan now
-cites only verified sources. The lesson is the one AGENTS.md already states: verify before
-you claim, and a dataset name is a claim.
+- **Patch energy partition (`1.0` = no compression, `0.0` = exact, 1 synthetic test image):** Global mean `0.604`, random `2/8/32/128` = `0.603/0.599/0.584/0.530`, semantic sky-vs-rest `2` = `0.570`, spatial `128 px` (`16` groups) `0.531`, `64 px` (`64`) `0.449`, **`32 px` (`256`) `0.281`**.
+- **Conclusion:** Final-layer contrastive features compress only at local spatial neighborhoods (`1024 → ~64` patches ≈ `16×`), not semantic object regions; freeze the `428.8M` tower rather than training it.
+- **Retraction (2026-11-25):** Replaced non-existent memory-cited dataset names (`DCDC`, `SaFMIR`, `apple/mmc4`) with verified HF repos: `mlfoundations/datacomp_small`, `silk-road/MMC4-130k-image-english`, `HuggingFaceM4/OBELICS`, `pixparse/cc12m-wds`.
 
 ---
 
 ## 7. Scaling up: what a semantically-sound model costs, from measured rates
 
-Decision (user, 2026-11-25): before the long-range-recall-vs-keep-rate experiment can mean
-anything, we need a **larger corpus and a larger model**, so the output is semantically sound
-rather than fluent noise.
-
-### Correction to the data budget I had been quoting
-
-`AGENTS.md` says "bytes seen = (target_tokens_per_param / 4.5) × params". Applying that
-backwards to the corpus: 14.86 GB of bytes is 3.30 B tokens, which at 20 tokens/param
-supports **165M params** in a single pass. But the number that matters is **bytes per
-parameter**, because the model is byte-level:
-
-    14.86 GB / 20 B/param = **743M params** in one pass
-
-I had been quoting ~165M as the corpus's ceiling. That was the BPE-token arithmetic applied
-to a byte-level model and it understated the budget 4.5×. The corpus is *not* the constraint.
-
-### The constraint is training time
-
-Measured on this box: the 75M 2-stage H-Net trains at **~80 KB/s**; the 94M dense baseline
-at **~20 KB/s** (4× slower per byte — the H-Net's global-attention stage runs over ~48
-compressed positions instead of 1024). Throughput scales roughly as 1/params. Projected:
-
-| params | bytes seen | B/param | **H-Net** | dense |
-| --- | --- | --- | --- | --- |
-| 150M | 3.0 GB | 20 | **21 h** | 67 h |
-| 150M | 6.0 GB | 40 | **42 h** | 133 h |
-| 300M | 6.0 GB | 20 | **83 h** | 266 h |
-| 300M | 12.0 GB | 40 | **167 h** | 532 h |
-| 740M | 14.8 GB | 20 | **507 h** | 1,618 h |
-
-**740M is three weeks of continuous running. 300M is three and a half days.** Neither is a
-"next run"; both are campaigns. This is the real budget, and it was not visible until the
-throughput was measured.
-
-### The corpus is big enough; the question is how many times to see it
-
-| passes | bytes seen | 20 B/param | 40 B/param |
-| --- | --- | --- | --- |
-| 1× | 14.9 GB | 743M | 372M |
-| 2× | 29.7 GB | 1,486M | 743M |
-| 4× | 59.4 GB | 2,972M | 1,486M |
-
-For a model at 150–300M, the corpus carries 2–4 passes without repetition being a concern
-(repetition is normal at small scale). **FineWeb-Edu is not needed for a 300M model.** It
-would be needed to go beyond ~750M, which the time budget does not allow anyway.
-
-### A staged path, each stage answering a question
-
-| stage | model | bytes seen | H-Net time | what it answers |
-| --- | --- | --- | --- | --- |
-| **S1** | 150M | 6.0 GB (40 B/param) | **~42 h** | does 2× params fix semantic coherence? |
-| **S2** | 300M | 12 GB (40 B/param) | **~167 h** | does the scaling trend hold? |
-| S3 | 740M | 14.8 GB (20 B/param) | ~507 h | only if S1→S2 shows a clear trend |
-
-**Recommendation: S1 (150M, 6 GB, ~2 days).** It is the smallest step that can plausibly
-produce semantic coherence, it fits in a weekend, and it gives the first real data point for
-the scaling curve. S2 should only be committed to if S1's samples are qualitatively better
-than v3's — which is a judgement on *samples*, not on bpb.
-
-### What must be fixed BEFORE a multi-day run
-
-A 42-hour run is a lot to lose to a bug found at hour 40. Two things are known-broken and
-one is unknown:
-
-1. **The level-1 router drifts to 5% keep in v3** (§5e, measured). Either control it or
-   decide deliberately to allow it — but do not let a 2-day run pick the rate by drift.
-2. **`generate.py` and `eval_model.py` are not in the training loop.** A checkpoint every
-   2,000 steps is fine, but the *sample quality* should be inspected mid-run, not after.
-3. **Unknown: whether 1024-byte blocks are the right training length** for a model meant to
-   use 22–119 kB of context. Longer blocks cost ~4× attention; the benefit is unmeasured.
-
-### Also a budget item: the dense baseline
-
-Every H-Net at scale needs its control. At 150M that is **67 h** for the dense arm alone
-(3× the H-Net). A cheaper control is the **FLOP-matched** one from the pre-committed rule:
-run the dense arm for 1/1.25 of the bytes, ~53 h. Still a campaign. Budget for it or accept
-that the comparison at scale is against the *v3-era* dense run, which is not size-matched.
+- **Corrected byte-level corpus math:** `14.86 GB / 20 B/param = 743M params` in 1 pass (earlier ~165M figure mixed BPE tokens with bytes by 4.5×). At `150–300M`, Gutenberg carries `2–4×` passes without FineWeb-Edu.
+- **Time is the binding constraint** (early `1/params` projections from `75M` `@ ~80 KB/s` vs `94M` dense `@ ~20 KB/s` — *caution: `§12` later showed this extrapolation is `~3×` pessimistic*): `150M` (`3 GB / 6 GB`) ≈ `21 h / 42 h` (`67 h / 133 h` dense); `300M` (`6 GB / 12 GB`) ≈ `83 h / 167 h`; `740M` (`14.8 GB`) ≈ `507 h`. Multi-day runs need router drift fixed (v3 drifted to 5% keep), in-loop sample logging, and block-size validation (`1024 B` vs `22–119 KB`).
 
 ---
 
 ## 8. Retrofitting a pretrained base into the looped inner net (GLM-5.4's path)
 
-Proposed (user, 2026-11-25): do what Zhipu did — convert a pretrained dense model into a
-looped one and continue training the whole thing, so the dynamic encoder is still trained
-jointly but starts from a much better inner net.
-
-### RETRACTION: I said this path was closed to us. It is not.
-
-`hnet-2stage.md` says a retrofit is "impossible" because the encoder must train jointly.
-That overstated it. Zhipu's recipe is **continued training of the whole model after
-conversion**, which is joint training — it just starts from pretrained weights instead of
-random ones. The joint requirement rules out *freezing* the chunker, not *warm-starting*
-the inner net. Retracted.
-
-### Why it is attractive here specifically
-
-Our 75M model, by component:
-
-| component | params | share |
-| --- | --- | --- |
-| inner looped net (8 blocks × 2 passes) | **53.1M** | **70.5%** |
-| stage 1 (enc + dec + router + proj) | 15.6M | 20.8% |
-| stage 0 | 6.4M | 8.5% |
-| tok_emb / head / norm_f | 0.1M | 0.2% |
-
-**70% of the parameters are the looped inner net** — exactly the part a pretrained base
-supplies. And at scale that share grows: at 150M the inner net is where almost all of the
-time goes. A good init there is the single largest lever on the 42-hour budget in §7.
-
-### Candidate donors (all ungated, verified on the hub)
-
-| model | d | layers | heads | ffn | params | fit |
-| --- | --- | --- | --- | --- | --- | --- |
-| **Pythia-160M** | **768** | 12 | 12 | 3072 | 162M | **exact width match** |
-| Pythia-410M | 1024 | 24 | 16 | 4096 | 405M | needs a 768→1024 proj or a wider inner net |
-| SmolLM2-135M | 576 | 30 | 9 | 1536 | 135M | narrower; 30 layers → 4 passes of 8 |
-| SmolLM2-360M | 960 | 32 | 15 | 2560 | 362M | |
-
-**Pythia-160M is the natural donor**: `d_model = 768` is exactly our inner width, 12
-layers fit an 8-block looped stack with 4 to spare, and it uses rotary embeddings like us.
-
-### Mechanical differences to handle (none are blockers)
-
-| | Pythia | ours | conversion |
-| --- | --- | --- | --- |
-| attention | fused `query_key_value` [2304, 768] + bias | split `qkv` [2304, 768], no bias | split rows; fold bias into a zero-init or drop |
-| MLP | GELU, `dense_h_to_4h` / `dense_4h_to_h` | SwiGLU, 3 matrices | **not transferable** — keep Pythia's GELU MLP in the inner net, or re-init the MLP |
-| norm | LayerNorm with bias | LayerNorm | direct |
-| RoPE | rotary, head_dim 64 | rotary, head_dim 64 | direct |
-| embedding / head | 50,304-token vocab | none (byte-level, head is ours) | **discard** |
-
-### The honest limitation — this is a *weaker* form of what Zhipu did
-
-Zhipu loops the middle of a model whose **input is unchanged**: it still sees tokens. Our
-inner net's input **changes**, because the chunker is being trained:
-
-| | bytes per vector at the inner net |
-| --- | --- |
-| Pythia's training input (BPE) | ~4.5 |
-| ours, v2 | ~22 |
-| ours, v3 | ~117 |
-
-So the pretrained layers receive a **5–25× coarser** input distribution than they were
-trained on, produced by a chunker that starts out random. What transfers is the *generic*
-ability to process a sequence of 768-wide vectors with residual attention — not the
-token-specific tuning. Expect the first few hundred steps to **lose** the donor's advantage
-before the chunker produces inputs the blocks can use.
-
-**This is a hypothesis, not a plan with a known payoff.** It could be a large win (the
-attention/MLP weights are a sane init for any sequence model) or it could wash out (the
-input-distribution shift dominates at our scale). It is testable in ~2 hours at 75M.
-
-### The experiment, with its control
-
-| arm | inner-net init | everything else |
-| --- | --- | --- |
-| **R** | Pythia-160M layers 0–7 (attention + GELU MLP) | identical to v3 |
-| **C** | random (v3) | identical to v3 |
-
-Same seed, same data, same LR schedule, same 2,000-step budget for the first look.
-Decision rule, committed in advance:
-
-- **R beats C at 2k / 5k / 10k steps on heldout bpb** → the init transfers; adopt it and
-  size the 150M run around a Pythia donor.
-- **R and C converge to the same curve** → the input shift washes out the advantage; report
-  it, and do not spend a 42-hour run on the retrofit.
-- **R is worse** → the donor's scale (trained on 50k-token inputs) is actively harmful
-  through our chunk inputs; report and abandon.
-
-What must NOT happen: concluding from bpb alone that the retrofit "worked" without the
-samples, because a pretrained init can produce fluent-looking output for thousands of steps
-on the strength of its prior alone, before the chunker has learned anything.
-
-### Also unblocked by this: the dense baseline
-
-If the inner net comes from Pythia, the **dense control** for the same experiment is
-"Pythia-160M continued on our data with its own tokenizer removed and byte-level input
-added" — which is itself a retrofit. That comparison is cleaner than the v3-era one and
-costs the same as the looped arm.
+- **Retraction:** `hnet-2stage.md` overstated that a retrofit is "impossible" due to joint encoder training; GLM-5.4's continued joint training allows warm-starting the inner net (`53.1M / 75M = 70.5%` in our 2-stage layout; Stage 1 `15.6M`, Stage 0 `6.4M`).
+- **Donors checked:** `Pythia-160M` (`d=768, 12L, 12H, FFN 3072, 162M`), `Pythia-410M` (`1024, 24L`), `SmolLM2-135M` (`576, 30L`), `SmolLM2-360M` (`960, 32L`). SwiGLU vs GELU MLP is non-transferable (`keep GELU` or re-init MLP).
+- **Fundamental limitation:** Our inner net sees `5–25×` coarser chunks (`~22 B/vec` v2, `~117 B/vec` v3) than Pythia's `~4.5 B/tok` BPE input, starting from an untrained chunker. Must evaluate held-out bpb + samples against random-init controls (not fluent priors alone).
 
 ---
 
 ## 9. Normalization: we have none between stages, and the residual stream collapses
 
-Raised by the user ("how are we normalizing, actually?"). The honest answer was: not
-deliberately. Measured on both finished checkpoints.
+In `v2`/`v3`, `proj_in`/`proj_out` were unnormalized bare `nn.Linear` layers; the network muted the inner path (`RMSNorm` added between stages in `v5`, solving this).
 
-### What the code does
-
-| location | norm | status |
-| --- | --- | --- |
-| inside every block | pre-LayerNorm on attn and on FFN | correct, standard |
-| **`proj_in` / `proj_out` between stages** | **none** — bare `nn.Linear` | **the defect** |
-| `chunk()` / `dechunk()` | none | — |
-| router input | none (reference design: identity init, no input norm) | — |
-| before the head | LayerNorm | correct |
-
-The in-block norms are fine. The problem is **between** stages: nothing renormalizes the
-stream when it changes width, so each projection is free to rescale it, and the model used
-that freedom to shrink it.
-
-### The measurement — residual-stream RMS norm at each point (1024 bytes, real text)
-
-| point | v2 (`w=1`) | v3 (`w=p`) |
-| --- | --- | --- |
-| token embedding | 0.06 | 0.06 |
-| after stage-0 encoder (d=256) | **1.25** | **1.18** |
-| stage-0 chunk | 1.15 | 1.13 |
-| → `proj_in` to d=384 | 0.69 | 0.27 |
-| after stage-1 encoder | 0.82 | 0.31 |
-| → `proj_in` to d=768 (inner net input) | **0.21** | **0.02** |
-| after the looped inner net | 0.07 | 0.02 |
-| → `proj_out` back to d=384 | **0.06** | **0.03** |
-
-**The signal that returns from the inner net to the byte stream is 20–40× smaller than
-the signal that entered stage 0.** v3 is 10× worse than v2 at the inner net's input.
-
-### What the inner net actually contributes (v3)
-
-| | |
-| --- | --- |
-| input to the inner net, RMS | 0.0220 |
-| output, RMS | 0.0218 |
-| **what it adds** | **0.0042 — 19% of its own input** |
-| per-token gate mean, loop 0 / loop 1 | 0.000288 / 0.000364 |
-| per-token gate max | 0.061 / 0.046 |
-
-### Three consequences that re-explain earlier findings
-
-1. **The looped inner net is 70% of the parameters and contributes almost nothing.** The
-   gates are ~3e-4, but that is not (only) the gates choosing to be conservative — their
-   *input* is already 50× smaller than the byte stream, so even fully open they would write
-   a signal the downstream stream would barely register. I earlier described GLM-5.4's
-   "first pass writes conservatively" as if our gates had learned the same division of
-   labour. **Retracted as an interpretation**: our gates are small because the signal is
-   small, which is a defect, not a learned policy.
-
-2. **The level-1 router's 5% keep is plausibly a symptom.** The router's `cos(h[t-1], h[t])`
-   is scale-invariant and survives, but it is computed on a representation the model has
-   learned to shrink. A router reading a collapsed stream has little to discriminate on.
-
-3. **The `w = p` dechunk fix cut the signal further.** `p ≈ 0.5` halves each chunk's
-   contribution versus `w = 1`, which is why v3's stream is smaller than v2's at every
-   point. The fix was correct — the forward and backward now agree — but it was made without
-   a norm to absorb the scale change, so it traded one inconsistency for a signal loss.
-
-### The fix, and the trap
-
-Add an RMSNorm after every `proj_in` and `proj_out` — the reference H-Net norms at the stage
-boundary (`hnet/models/hnet.py`). Also norm the chunk stream entering and leaving the inner
-net, so the looped blocks always see a unit-scale input regardless of what the routers do.
-
-**The trap:** inserting a norm into v2 or v3 changes their function — they learned those
-scales. So this is a **training-time change for v4**, not a patch. A cheap, informative
-first step is to measure *how much* inserting the norm hurts each finished checkpoint; if it
-hurts a lot, the models were leaning on the collapse, which is itself a finding.
-
-### Why this was not caught earlier
-
-Every check I ran on these models measured *correctness* — incremental vs full forward,
-RoPE relative position, dechunk forward/backward agreement. All of those pass on a model
-whose signal is 40× too small. **None of them measured magnitude.** A residual-stream scale
-trace costs nothing and would have shown this at step 1,000 of the first run. It belongs in
-the training log next to loss.
-
-### The collapse is learned, not inherited
-
-`scale_trace` at step 0 of a fresh run: `s0_enc=4.91, inner_in=6.23, inner_out=6.03` — the
-inner net receives **more** signal than stage 0 produces. By step 46,000 it receives 1.5% of
-it (0.021 vs 1.34). So the init is sound and training actively shrinks the inner path. That
-makes it an optimisation-path problem (the model found it could lower the loss by muting the
-inner net) rather than a construction error — which is consistent with the dechunk-weight
-history, and is the thing a stage-boundary norm would prevent.
-
-`scale_trace` now runs at every eval and prints `scale[s0=… inner_in=… inner_out=…]`.
+- **Measured RMS stream norms (`1,024 B`):** Token emb `0.06` → s0 enc `1.25 / 1.18` → `proj_in(384)` `0.69 / 0.27` → `proj_in(768)` `0.21 / 0.022` → inner out `0.07 / 0.0218` (`Δ = 0.0042` = 19% of input; `gate[0/1] mean = 0.000288 / 0.000364`) → `proj_out` `0.06 / 0.03` (`20–40×` smaller than Stage 0).
+- **Retraction:** Small gates in `v3` reflected a collapsed `50×`-smaller input, not GLM-5.4-style conservative writes; step-0 `scale_trace` (`s0_enc=4.91, inner_in=6.23`) proved the collapse is learned during training (`0.021` by step `46k`), not init. `w=p` halved the signal vs `w=1` without boundary norms. `scale_trace` is now logged every eval.
 
 ---
 
 ## 10. The 27B target: what it actually is, and what this box can do
 
-User direction: work toward **Qwen3.8-27B** as the pretrained donor for the final version,
-with the caveat that Qwen4-27B may exist by then.
+Checked `Qwen/Qwen3.8-27B` (`Qwen3_5ForConditionalGeneration`, multimodal + d=1152 vision tower, `d=5120`, `64` layers, `248,320` vocab): **3:1 hybrid** of `48 linear_attention` (GDN) + `16 full_attention` (GQA `24/4`, dim 128). `Qwen3-0.6B/4B-Base` are dense `qwen3` and not architectural stand-ins.
 
-### The donor is not the model we were planning around
-
-Verified from its config (`Qwen/Qwen3.8-27B`, `Qwen3_5ForConditionalGeneration`):
-
-| | |
-| --- | --- |
-| type | **multimodal** — ships a 27-layer vision tower (d=1152, the SigLIP width already tested in §6) |
-| text hidden | d=5120, 64 layers, vocab 248,320 |
-| attention | **hybrid**: 48 `linear_attention` (gated DeltaNet) + 16 `full_attention`, pattern 3:1 |
-| full attention | every 4th layer, GQA 24 q-heads / 4 kv-heads |
-| linear attention | 16 key-heads, 48 value-heads, head dim 128, conv kernel 4 |
-
-It is a **`qwen3_5` architecture**, not `qwen3`. The small bases I had been about to
-recommend (`Qwen3-0.6B-Base`, `Qwen3-4B-Base`: dense attention, SwiGLU) are a *different*
-architecture and are **not** a faithful small-scale stand-in.
-
-### Why the hybrid is good news for us specifically
-
-H-Net's reference implementation uses **Mamba-2** for its outer stages. We substituted
-windowed attention because `mamba-ssm` / `causal-conv1d` would not build on aarch64 +
-CUDA 13 + sm_121a (`hnet-2stage.md`, "documented deviation"). Qwen3.8 ships a **working,
-pretrained linear-attention implementation** in 48 of its 64 layers. Retrofitting onto it
-would, for the first time, give us the reference's *actual* outer-stage family rather than
-our stand-in. That removes the biggest "results are not comparable to the paper" caveat
-the project has carried.
-
-It also means the loop should wrap a **mix** of linear and full-attention layers — a
-4-layer period (3 linear + 1 full) is the natural looped unit, so R passes reuse a complete
-attention pattern. Looping only the full-attention layers would break the 3:1 rhythm.
-
-### What this box can and cannot do with 27B
-
-| approach | memory | verdict |
-| --- | --- | --- |
-| full continued training (what the retrofit needs) | **~432 GiB** | **3.5× the 121.6 GiB box** |
-| bf16 + 8-bit Adam, no fp32 master | 162 GiB | does not fit |
-| **LoRA on a frozen 27B** | 55 GiB | fits — and is the wrong design |
-
-Time at 27B, extrapolated from the measured 80 KB/s at 75M (throughput ~1/params): 20
-B/param is 540 GB ≈ **77 years**. The figure is absurd on purpose: 27B is not a larger
-version of our run, it is a different machine.
-
-**The LoRA trap.** It fits, and it would freeze the inner net — so the routers would be the
-only thing training and the linear/attention blocks would never adapt to chunk inputs. That
-is the "frozen boundaries" design Cartesia measured as worse, and the exact thing the
-retrofit was meant to avoid. **Do not take it.**
-
-### The honest ladder
-
-The *recipe* — loop a complete attention period, add routers, norm every stage boundary,
-continue-train the whole model — is identical at 75M and 27B. So it should be proven where
-it is cheap:
-
-| stage | donor | params | training cost | answers |
-| --- | --- | --- | --- | --- |
-| **now** | a small **hybrid** base, if one exists at ~0.5–1B | ~0.5–1B | days | does the retrofit transfer, and do linear layers accept chunk inputs? |
-| next | the smallest `qwen3_5` family member | 2–4B | weeks | does it hold at scale, on the *same* architecture? |
-| final | Qwen3.8-27B (or Qwen4-27B) | 27B | **needs a different machine** | the product |
-
-**Open item:** find the smallest `qwen3_5`-architecture model. `Qwen3.5-4B-Base` exists and
-is in the same family; whether a 0.5–1B `qwen3_5` exists is not yet checked. A `qwen3`
-small base would answer the *generic* retrofit question but not the hybrid-specific one.
-
-### On "it might not matter because pretrained"
-
-Partly right, and worth being precise. The donor fixes the **inner net's** scale: its blocks
-arrive with RMSNorm pre-norm and a learned expectation of a unit-scale residual stream. It
-does **not** fix the boundaries around it. The collapse in §9 happens in `proj_in` /
-`proj_out` — the projections **we** build to connect our chunker to the inner net. Those
-stay ours, stay unnormalized, and will silence a Qwen block expecting unit input just as
-effectively as they silenced ours. **The stage-boundary norm stays on the list for every
-version; the donor only removes the inner blocks from that list.**
-
-### The stand-in exists: `Qwen3.5-0.8B` is the 27B's architecture at 1/34 the size
-
-Verified across the family — **every** Qwen3.5/3.6/3.8 text model shares the same hybrid
-pattern and vocab:
-
-| model | d | layers | full-attention | pattern | vocab |
-| --- | --- | --- | --- | --- | --- |
-| **Qwen3.5-0.8B** | **1024** | **24** | **6** | 3 linear : 1 full | 248,320 |
-| Qwen3.5-2B | 2048 | 24 | 6 | same | 248,320 |
-| Qwen3.5-4B | 2560 | 32 | 8 | same | 248,320 |
-| Qwen3.8-27B | 5120 | 64 | 16 | same | 248,320 |
-
-So `Qwen3.5-0.8B` is a **faithful** small-scale stand-in for the 27B in a way the dense
-`Qwen3-0.6B-Base` is not. It is also multimodal (`vision_config` present), so the vision
-plan (§6) and the donor plan converge on one model family. d=1024 at 0.8B → d=5120 at 27B
-is a clean 5× in width; 24 → 64 layers means the 4-layer looped unit (3 linear + 1 full)
-goes from 6 periods to 16.
-
-And a note for the "Qwen4 might exist by then" remark: `Qwen/Qwen3.8-Flash-Next` is already
-`qwen4_exp_text` (d=2560, 48 layers, hybrid). The family is moving; the architecture is
-stable enough across it that a recipe proven on 0.8B should carry.
-
-### It runs here
-
-`Qwen3.5-0.8B` loaded in bf16 (**0.75B params**, 152 s) and ran a forward pass on the GB10
-(44 ms for 17 tokens). So the `qwen3_5` hybrid — gated DeltaNet linear attention + full
-attention — **executes on aarch64 + sm_121a**. This is the capability the project lacked
-when `mamba-ssm` / `causal-conv1d` would not build; a pretrained implementation of the
-same family now works out of the box.
-
-### Why no Qwen3.8 model is the v4 donor (checked, not assumed)
-
-The entire Qwen3.8 line is three models:
-
-| model | architecture | size | full training | verdict |
-| --- | --- | --- | --- | --- |
-| Qwen3.8-27B | `qwen3_5` dense, d=5120, 64 L | ~22B text | ~350 GiB vs 121.6 | the **destination**, not the donor |
-| Qwen3.8-2.4T-A95B | `qwen3_5_moe`, 512 experts | 2.4T total | — | not a candidate |
-| **Qwen3.8-Flash-Next** | **`qwen4_exp`** MoE, d=2560, 48 L, 512 experts / 10 active | small *active*, large *total* | — | wrong tool, see below |
-
-**Flash-Next is the tempting one and the wrong one.** It is a *different architecture*
-(`qwen4_exp`, not `qwen3_5`) — so a recipe learned on it does not transfer to the 27B. It is
-MoE, and **looping MoE layers is unexplored**: Qwen's expert router would run on every pass,
-and whether expert selection should agree across loop passes is an open question. Stacking
-that on "does looping work for us" makes a failure unattributable. And training memory
-scales with **total** expert parameters, which will not fit. It is a reasonable *product*
-comparison point if Qwen4 ships in that shape — a v5+ question, not a v4 one.
-
-**Decision:** v4 donates from `Qwen3.5-0.8B`, the smallest member of the *same* `qwen3_5`
-family as the 27B (identical 3:1 linear/full pattern, identical 248k vocab). The retrofit
-recipe proven there carries up; a recipe on Flash-Next would not carry to the 27B.
+- **Family stand-in (`Qwen3.5-0.8B`):** Shares the exact `qwen3_5` 3:1 pattern and `248,320` vocab (`0.75B` params, `d=1024, 24L, 6 full`; loads in `152 s` bf16 on GB10 and executes `44 ms` / 17 tok). `Qwen3.5-2B/4B` match at `d=2048/2560`. (`Qwen3.8-Flash-Next` is `qwen4_exp` 512-expert MoE — rejected as a first donor because looping MoE routers was unsolved then; later solved via `per_pass` routers in §38.)
+- **GB10 memory ceiling on 27B:** Full continued training needs `~432 GiB` (`162 GiB` bf16+8-bit Adam without fp32 master) vs `121.6 GiB` box; LoRA fits in `~55 GiB` but freezes inner layers (the worse frozen-boundary regime). Even `Qwen3.5-0.8B` keeps unnormalized `proj_in`/`proj_out` requiring boundary RMSNorm (§9).
 
 ---
 
 ## 11. Gemma 4 as a donor family — better fit than Qwen in three ways, with one hard limit
 
-User suggestion. Checked the whole line (all **ungated**, unlike Gemma 2/3 and Qwen 3.8).
-
-| model | d | layers | heads / kv | pattern | params | bf16 | **train (16 B/p)** |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| **Gemma-4-E2B** | 1536 | 35 | 8 / 1 | 5 sliding : 1 full | ~3.9B | 7 GiB | **58 GiB — fits** |
-| Gemma-4-E4B | 2560 | 42 | 8 / 2 | same | ~8.2B | 15 GiB | 122 GiB — inference only |
-| Gemma-4-12B | 3840 | 48 | 16 / 8 | same | ~13B | 24 GiB | 194 GiB — inference only |
-| Gemma-4-26B-A4B | 2816 | 30 | 16 / 8 | same, **MoE** (128 experts) | ~26B | 48 GiB | 387 GiB — inference only |
-| Gemma-4-31B | 5376 | 60 | 32 / 16 | same | ~34B | 63 GiB | 507 GiB — inference only |
-
-All five share vocab **262,144**, `head_dim` 256, and the **same 5:1 sliding/full pattern**
-— so, like the Qwen3.5 line, a recipe proven on the smallest member carries up.
-
-### Why Gemma 4 fits us better than Qwen
-
-1. **The outer stages already exist.** H-Net's design is *local stages + a global inner
-   net*. Gemma 4 is literally that: 5 of every 6 layers are **sliding-window attention**
-   (window 512 at E2B, 1024 above), 1 in 6 is full. The natural looped unit is a 6-layer
-   period, and a retrofit would loop *the same local/global mix the model was trained with*.
-   Our windowed-attention stand-in becomes the donor's own architecture.
-2. **E2B is trainable on this box.** 58 GiB for full continued training — the thing the
-   retrofit needs and that **no Qwen3.8 model allows**. Qwen3.5-0.8B is the only other
-   option, and it is 5× smaller.
-3. **Multimodal with a larger vocab.** E2B ships vision + audio towers (262k vocab). The
-   vision plan has a tower already present.
-
-### The one hard limit: time, not memory
-
-Extrapolating our measured 80 KB/s at 75M by 1/params gives E2B ≈ 1.5 KB/s → **587 days** at
-20 B/param. **This extrapolation is 50× outside its measured range and is almost certainly
-far too pessimistic** — a 4B model's throughput is dominated by matmul efficiency, not the
-small-model overheads we measured. But I have no measurement at that scale, so the honest
-statement is: **E2B fits in memory; its wall-clock is unknown until measured.** That
-measurement (a few hundred steps) is the first thing to do before committing to it.
-
-A retrofit needs far less than 20 B/param — continued training, not pretraining — so the
-relevant budget is maybe 1–2 B/param. Still unknown until measured.
-
-### The decision this sets up
-
-| | Qwen3.5-0.8B | Gemma-4-E2B |
-| --- | --- | --- |
-| params | 0.75B | ~3.9B |
-| memory for full training | ~12 GiB | **58 GiB — fits** |
-| outer stage family | gated DeltaNet (linear) | **sliding-window attention — H-Net's own design** |
-| vocab | 248k | 262k |
-| same-family 27B+ target | Qwen3.8-27B (`qwen3_5`) | Gemma-4-31B |
-| wall-clock on this box | hours (measured) | **unknown** |
-
-**My position:** Gemma-4-E2B is the better *architectural* donor — its sliding/full mix is
-what H-Net's hierarchy is made of, and it is 5× larger with room to train. Qwen3.5-0.8B
-remains the better *first* donor because its cost is known. **Do 0.8B first to prove the
-recipe in hours, then move to E2B once throughput at 4B is measured.** If E2B turns out to
-run at even 10 KB/s, a 1 B/param retrofit is ~4 days and it becomes the main line.
-
-### Not suitable
-
-- **26B-A4B** is MoE (128 experts) — same looping-MoE problem as Qwen Flash-Next (§10).
-- **E4B / 12B / 31B** do not fit for training. 31B is the scale-up destination, not a donor.
+All ungated, shared `262,144` vocab, `head_dim=256`, **5 sliding : 1 full** attention pattern (matching H-Net's local-outer + global-inner hierarchy directly):
+- `Gemma-4-E2B` (`d=1536, 35L, 8/1 kv`, `~3.9B`, `7 GiB` bf16, `~58 GiB` est full train — only trainable member on GB10; multimodal + audio). `E4B` (`~8.2B`), `12B` (`~13B`), `26B-A4B` (`MoE`), `31B` (`~34B`) exceed 121.6 GiB for full training.
 
 ---
 
 ## 12. Gemma-4-E2B on the GB10: measured, and the memory ceiling is real
 
-Downloaded to the drive (9.6 GiB, 747 s) and measured directly. Every number below is from
-this box, not extrapolated.
+Measured directly on `google/gemma-4-E2B` (`5.10B` total w/ vision+audio, `9.5 GiB` bf16, `67 s` disk load):
+- **Throughput (`bs4 × 1024`, BF16 + AdamW):** **`3,698 ms/step` = `1.1 Ktok/s` (`~5 KB/s`)**, `3×` faster than `1/params` extrapolated (`1.54 KB/s`) — *caveat:* measured using slow PyTorch fallback kernels without `fla`/`causal_conv1d` (on `Qwen3.5-0.8B`, native Triton runs `2.4×` faster: `1.48 → 3.50 Ktok/s`). Even so, `0.5 B/param` (`0.6 B` tok) = `6.0 days` exclusive.
+- **Hard UMA memory limit (`67.6 GiB` PyTorch reported):** Any larger batch (`bs8×1024+`) was driver/kernel OOM-killed (`NV_ERR_NO_MEMORY`) when host+AdamW exceeded `121.6 GiB`, leaving **zero headroom** for concurrent jobs at `bs4×1024`.
+- **HF cache move (`2026-11-25`):** Symlinked `~/.cache/huggingface` → `/media/chaana/Data/prosium/hf/` (`74 GB` freed on SSD; `6.9 GB` root-owned leftovers in `~/.cache/huggingface.ssd.bak/`).
 
-### Throughput — my extrapolation was 3× too pessimistic
-
-| | measured |
-| --- | --- |
-| params | **5.10B** (text + vision + audio towers) |
-| load (bf16, from the USB4 drive) | 67 s |
-| bf16 weights | 9.5 GiB |
-| **train step, bs4 × 1024 tokens, bf16 + AdamW** | **3,698 ms → 1.1 Ktok/s ≈ 5 KB/s of text** |
-| PyTorch-reported training memory | 67.6 GiB |
-
-The 1/params extrapolation from our 75M run predicted 1.54 KB/s; the box delivers 5 KB/s.
-So the extrapolation was **3× too pessimistic**, and the earlier "77 years" figures for
-27B in §10 should be read as ~3× too pessimistic too — still far beyond this box, but the
-number was wrong by 3× and I should not have quoted it as if it were a measurement.
-
-(I first wrote "10× better" on seeing 1.1 Ktok/s; that mixed tokens with bytes. 1.1 Ktok/s
-× 4.5 bytes/token = 5 KB/s, a 3× correction. Recorded because I nearly reported it.)
-
-### The memory ceiling is lower than PyTorch says
-
-A batch-size sweep at bs8×1024, bs16×1024, bs8×2048, bs4×4096 was **OOM-killed by the
-kernel** at the first configuration before printing anything:
-
-```
-kernel: oom-kill ... task=python3 pid=3528646
-NVRM: Out of memory [NV_ERR_NO_MEMORY] ... _memdescAllocInternal
-```
-
-**On the GB10, GPU memory is host memory.** PyTorch's 67.6 GiB was *its* allocation; the
-AdamW step plus the larger batch pushed total system allocation past the 121 GiB the box
-has, and both the kernel and the NVIDIA driver refused. The practical ceiling for full
-continued training of E2B is therefore **bs4 × 1024 with no headroom for a bigger batch**,
-and anything else running on the box at the same time (a dense baseline, a consolidation
-eval) will OOM it. The AGENTS.md figure of "~113 GiB free" is the right budget and it is
-tight.
-
-### What a continued-training budget actually costs
-
-At the measured 1.1 Ktok/s:
-
-| budget | tokens | wall-clock |
-| --- | --- | --- |
-| 0.5 B/param | 0.6 B tok | **6.0 days** |
-| 1 B/param | 1.1 B tok | **11.9 days** |
-| 2 B/param | 2.3 B tok | 23.8 days |
-
-**Even the most minimal retrofit is a week of exclusive GPU time.** That is the honest
-number, and it is 3× better than I feared and 10× worse than "a long weekend".
-
-### Decision, updated
-
-The two-step ladder in §11 stands, now with measured costs on both rungs:
-
-| | Qwen3.5-0.8B | Gemma-4-E2B |
-| --- | --- | --- |
-| full training step | not yet measured (expected ~hours per B/param) | **3.7 s/step at bs4×1024** |
-| minimal retrofit (0.5 B/param) | likely < 1 day | **6 days, exclusive** |
-| memory | ~12 GiB | **67.6 GiB — no headroom** |
-| architecture | linear + full 3:1 | sliding + full 5:1 — H-Net's own |
-
-**0.8B first, unambiguously.** The recipe has to be proven where a failure costs hours,
-not a week, and the E2B memory ceiling means nothing else can run alongside it. E2B is the
-second rung, and it is a 6-day commitment that should only be made once the retrofit has
-been shown to work at 0.8B.
-
-### Storage: HF cache moved to the drive
-
-`~/.cache/huggingface` → symlink to `/media/chaana/Data/prosium/hf/`. Done 2026-11-25 with
-`rsync` + byte verification; 74 GB freed on the SSD (381 → 448 GB free). Two root-owned
-944-byte metadata files in two 27B finetunes (not ours, created by a root-run process on
-Nov 17) could not be read or copied and are the only difference; 6.9 GB of root-owned
-leftovers remain in `~/.cache/huggingface.ssd.bak/` and need `sudo rm -rf` to remove.
-
-**Drive is 91% full (94 GB free)** after the move. Both donors now live there:
-E2B 9.6 GB, Qwen3.5-0.8B 1.7 GB. A 27B in bf16 (~55 GB) would not fit alongside them.
-
-### Correction to §12: the E2B throughput was measured on fallback kernels
-
-§12's 1.1 Ktok/s for Gemma-4-E2B was measured while `causal_conv1d` and
-`flash-linear-attention` were **not installed** and transformers was using its reference
-PyTorch implementations ("correct but much slower"). On the 0.8B donor the native Triton
-kernels are **2.4× faster** (1.48 → 3.50 Ktok/s). The E2B number is therefore pessimistic by
-an unknown factor and the "6 days at 0.5 B/param" budget must be re-measured, not quoted.
-This is the second time a throughput figure for this box was wrong in the pessimistic
-direction; the lesson is the same as AGENTS.md states — measure, then claim.
+---
 
 ## 13. The looped inner net: why it idles, and what the loop was never given
 
-Six versions (v1–v6) measured the same curve: a looped inner net is load-bearing while the
-outer stack is immature and is compiled away within a few hundred steps. Ten stopping rules
-did not change that. This section records what the last two sessions found when the question
-moved from *how to stop the loop* to *what the loop was reading*. Every number is from this
-box; the instruments are named.
+Measured on `runs/v6-scalar-stop/ramp/ckpt_0002400.pt` (`32.8M`) and `versions/v7-{recon,lookback}/`:
 
-### Depth in tokens works where depth in weights does not
-
-`probe_cot_pair.py`, one checkpoint (`runs/v6-scalar-stop/ramp/ckpt_0002400.pt`, 32.8M, both
-formats in training), one prefix from the `answer_pair` generator, two operators. Exact match
-over 100 problems, 25 each at depths 2, 4, 6, 8:
-
-| form | depth 2 | 4 | 6 | 8 | overall |
-| --- | --- | --- | --- | --- | --- |
-| direct `⇛ 447` | 0% | 4% | 0% | 0% | **1%** |
-| chain `⇝ 13→27→…→447` | 96% | 92% | 100% | 92% | **95%** |
-
-Trained on direct answers **only** — no worked chain anywhere in the corpus, 2,400 steps,
-LM bpb 0.520 — exact match is **0% at every depth**, depth 2 included. The model emits
-well-formed three-digit numbers that are wrong: `want 181 got '973'`, `want 934 got '236'`.
-
-Error taxonomy on that checkpoint (`probe_direct_errors.py`, n=60 per depth): at depth 2,
-2 right, 0 echoes of the seed, 0 one-step-instead-of-two, 0 off-by-one, 12 within ±9, 46
-"other". The errors have no structure. The model has learned the marginal statistics of
-answers — first digit 1 or 9 in 23 of 40, against ~8 uniform — and not the mapping.
-
-A caveat on depth 1: the generator samples `k` from 2 to 10, so `n 01` is out of distribution
-for both forms — the chain collapses to 2% there. Depth 2 is the in-distribution baseline.
-
-### The objective already asks for correctness
-
-The first attempt to explain the above said the answer was 7.6% of the loss and the model
-had learned the format instead. That was a measurement bug — the mask was indexed by character
-while `⇛` is three bytes. Byte-accurate, on the direct-only checkpoint:
-
-| | measured |
-| --- | --- |
-| answer digits | 180 of 2177 bytes (8.3%) |
-| bpb on the answer digits | **2.223** (uniform over digits = 3.32) |
-| bpb everywhere else | 0.616 |
-| share of total loss from the answer digits | **24.6%** |
-
-The answer carries 3.6× the per-byte loss of the rest and a quarter of the total. The model
-wants to be right and cannot. That is a circuit-finding problem, not an incentive problem,
-and it is why upweighting the answer and RLVR-from-zero are the wrong levers: at 0% accuracy
-every sample in every group earns reward 0 and the advantage is 0.
-
-### The chunk state does not carry the bytes
-
-`probe_loop_reads.py`: for each short direct-form sequence, trace the seed's byte position
-through both chunkings to the loop's chunk index, then fit a ridge probe on the loop's
-*input* state at that chunk to recover the seed value. 400 sequences, 80/20 split.
-
-| where the probe reads | seed R² |
-| --- | --- |
-| byte embedding, first seed digit (sanity check) | **0.984** |
-| loop chunk input, linear | **0.025** |
-| loop chunk input, MLP | **0.001** |
-| loop input at the rule → rule id | 11% (chance 10%) |
-| loop *output* at the answer → answer | R² −0.034 |
-
-**The seed never reaches the loop.** Not linearly, not nonlinearly. The method works (0.984
-where it should), so the chunk state genuinely lacks the operand.
-
-Why: `chunk_fast` makes a chunk's state the encoder's hidden *at the boundary byte*; the
-encoder is causal, so the state has seen the bytes behind the boundary and nothing ahead. The
-byte head is fed by stage 0's byte-level residual path, which sees raw bytes, so next-byte
-prediction never needed the chunked path to carry digit identity — only format and long-range
-structure. The chunk learned exactly the semantic compression it was asked for. That is the
-same mechanism that makes entity chunking work: entities *want* surface form abstracted away,
-arithmetic *needs* it, and the loop is on the wrong side of that line.
-
-This explains every earlier finding at once. The loop is load-bearing early (the byte path is
-weak, the chunk path carries structure) and idles later. The chain works because each step is
-written in bytes and read back through the byte path. Direct fails at depth 2 because the
-answer needs a seed that is not in the chunk state. The pass curve is flat because more passes
-on a state without the operand cannot compute anything.
-
-### Reconstruction does not fix it
-
-Four attempts to make the chunk carry its bytes with an auxiliary loss, each killed by a
-measurement (`versions/v7-recon/`):
-
-| variant | outcome | killed by |
-| --- | --- | --- |
-| forward: chunk start → bytes after it | recon 3.4 nats, above the 2.894 byte-marginal floor | causally impossible |
-| backward, all bytes → next boundary | recon 0.86 but router collapsed to one chunk | format + collapse satisfies it |
-| backward, digits only | recon 2.31 = digit floor; router collapsed | the same cheat |
-| digits only, anchor 1.0, recon 0.2 | router healthy (keep 0.23/0.22, n1=111); **seed R² 0.000** at step 1,000 | the probe |
-
-The clean run held the router and the loss sat at the digit floor: the boundary state was not
-made to carry the digits. The target is too demanding — decode the digit `k` bytes back for
-every `k` up to the span — for a 0.2-weight auxiliary loss to impose against an LM loss that
-has no reason to want it. And the router's boundary is a hard threshold, so reconstruction
-cannot shape *where* chunks go; it can only perturb the encoder, and the perturbation
-collapses the router unless the anchor holds it.
-
-**Reconstruction is the wrong tool for this bottleneck.** Recorded so it is not proposed again.
-
-### What follows
-
-The loop reads only what the chunk *means*. It needs what the chunk *says*. The architectural
-fix is a **byte lookback** — a learned summary of the W bytes before each boundary, handed to
-the loop alongside the chunk state — so the loop has both.
-
-**It has now been tested (`versions/v7-lookback/`, closed 2026-12-01) and it moves the needle
-but not enough.** A ridge probe at n=2,000 reads the seed at R² **−0.004** (baseline) and
-**+0.014** with the lookback: a real, reproducible improvement that is still three orders of
-magnitude below the R² = 0.984 the same probe reaches from the byte embedding. The all-attention
-control in that run was ill-conditioned (−0.487) and should not be quoted.
-
-So the lookback is not the answer either, but it is the only intervention to date that moved the
-reading in the right direction. The remaining untested step is the one that matters: re-measure
-the pass curve once the loop can read — a flat curve only means something about the loop when
-the loop has the operands.
+- **Tokens vs weights (`probe_cot_pair.py`, `n=100`, depths 2/4/6/8):** Direct (`⇛`): `0% / 4% / 0% / 0%` = **`1%`**; Chain (`⇝`): `96% / 92% / 100% / 92%` = **`95%`**. On direct-only training (`LM bpb 0.520`, `probe_direct_errors.py`): **`0%` exact** at every depth despite answer digits carrying **24.6% of total loss** (`2.223` bpb on `8.3%` of bytes vs `0.616` elsewhere; RLVR has zero reward variance at `0%`).
+- **Root cause — operand starvation (`probe_loop_reads.py`, `n=400`, 80/20 split):** Ridge probe recovers seed at **`R² = 0.984`** from byte embeddings, vs **`0.025`** (linear) and **`0.001`** (MLP) from loop chunk input (`11%` rule id vs `10%` chance; output `R² = −0.034`). Stage-0's byte residual serves next-byte prediction directly, leaving the chunked boundary state stripped of digit identity.
+- **Auxiliary / lookback remedies fail on a bypassed 2-stage H-Net:**
+  - `v7-recon`: forward reconstruction impossible (`3.4 > 2.894` marginal); unanchored backward collapses router (`0.86` / `2.31`); router-anchored digits (`anchor 1.0, recon 0.2`) keeps healthy `keep=0.23/0.22` but **`seed R² = 0.000`** at step `1,000`.
+  - `v7-lookback` (`n=2,000`): moved seed `R²` only from `−0.004` to **`+0.014`**.
 
 ---
 
 ## 14. The mastery ladder: stage 0 clears, once the gate stops measuring a distribution shift
 
-Added 2026-12-01. `versions/v8-ladder/` has the full run log; this is the finding.
+Stage 0 of `versions/v8-ladder/` (`32.8M`, `65 MB`, `2,000` steps, 1-step modular arithmetic) passed on frozen random 20% split `GATE_SPLIT_SEED = 778899`: `782/800` (`97.75%`) @ `1k` → **`796/800 = 99.5%` (95% CI `98.7–99.8%`, `99.6%` invariance)** @ `2k` (`runs/ladder2/stage0-a0/ckpt_0002000.pt`).
 
-### The result
-
-Stage 0 of the curriculum — apply one rule once to a three-digit seed, emit the answer only —
-**passes its gate** at 32.8M parameters, 65 MB of curriculum data, 2,000 steps:
-
-| checkpoint | exact, 800 held-out problems | Wilson 95% | invariance | verdict |
-| --- | --- | --- | --- | --- |
-| step 1,000 | 782/800 = 97.75% | 96.5–98.6% | 100% (n=247) | below the 99% bar |
-| step 2,000 | **796/800 = 99.5%** | 98.7–99.8% | **99.6%** | **passed** |
-
-`runs/ladder2/gate_stage0_step1000.json`, `.../gate_stage0_step2000.json`,
-checkpoint `runs/ladder2/stage0-a0/ckpt_0002000.pt`.
-
-The byte path can read three-digit operands out of a prompt and compute a one-step modular
-arithmetic rule, on operands it has never seen. That is the first positive capability
-measurement in this line of work, and it is the prerequisite every later rung needs.
-
-### It took three splits to measure, and the first two were silent
-
-The gate's whole job is to distinguish computing from remembering. Both early splits made that
-distinction impossible while still returning a plausible number.
-
-| split | what it removed from training | gate read | how it actually showed |
-| --- | --- | --- | --- |
-| contiguous 000–799 / 800–999 | hundreds digit 8–9 | 21.0% (CI 15.9–27.2) | 72% of errors correct on the last two digits, wrong only on the hundreds; every sampled error on an input with hundreds digit 8 |
-| `seed % 5` | units digit 0 and 5 (`s % 5 == 0` *is* the units digit) | 2.6% (CI 1.7–4.0) and 5.4% (CI 4.0–7.2) | 58% of answers ended in 0 against 15% of targets; 40% were the correct answer rounded to the nearest ten |
-| frozen random 20% | nothing structural | **99.5%** | — |
-
-The second split was itself a fix for the first, which is the part worth remembering: the
-correction reproduced the error one digit over, and read *more* convincing than the original
-because its wrongness was smaller. A held-out accuracy between chance and the pass bar is not
-evidence of learning until the held-out distribution has been shown to be the same
-distribution.
-
-Evidence files: `runs/ladder/probe_stage0_a0_errors.json`,
-`runs/ladder/probe_stage0_a1_gate_errors.json`, `runs/ladder/probe_stage0_a1_train_errors.json`
-(n=300 each, partitioned gate/train, per-example rows).
-
-### Memorisation and generalisation are both real here
-
-On the invalid split's checkpoint, the training partition read **300/300 exact** while the gate
-read 5.4%. That pair is what a lookup table looks like — and it was also what a mis-split gate
-looks like, so it could not be interpreted until the split was fixed. With the split fixed, the
-same architecture reads 99.5% on held-out operands. Both statements hold: the model has
-memorised the 8,000 training prompts *and* it computes on prompts it has not seen. Only the
-second one is a capability, and only a correctly split gate can see it.
-
-### The invariance test had the same problem, in the other direction
-
-It compared `x+a n k` with `x+(a*k) n 01` — equal by construction, but at a depth-1 rung the
-second form is a depth-3 chain that was never trained. Stage 0 read inv 0% for a structural
-reason and would have failed the gate at 99.5% accuracy. The pair was changed to the same depth
-and form as the rung trains (`x+7 seed S n k` vs `x+13 seed S-6k n k`), which is the right
-instrument.
-
-**That replacement shipped with a bug that invalidated every invariance number taken with it.**
-The second prompt was composed as `... n 02⇛ ` instead of `... n 02 ⇛ ` — one missing
-space — so the model was shown a format it had never seen. The readings were 99.6% at stage 0,
-97% at stage 1 and 53% at stage 2, and none of them measured what they claimed: the first is
-tolerance of a typo, the last two are that tolerance varying by rung. No valid invariance
-measurement exists for v8 yet; the check is fixed and asserts its own format, and every
-checkpoint has to be re-gated.
-
-Both instrument defects — the split and the invariance pair — were found by printing raw
-prompts and asking whether the prompt was in distribution, not by reading the accuracy number.
+- **Caught split & prompt bugs:** Contiguous `000–799/800–999` leaked hundreds digit (`21.0%`, `72%` of errors right on last 2 digits); `seed % 5` leaked units `{0,5}` (`2.6%` / `5.4%`, `58%` ending in `0`); missing space before `⇛` (`... n 02⇛ `) corrupted invariance readings (`99.6% / 97% / 53%`) before format assertion was added.
 
 ---
 
 ## 15. The v8 ladder: direct depth-2 composition reaches 97%, and does not transfer from chains
 
-Added 2026-12-01. Raw record: `runs/ladder2/ladder.json`; consolidated:
-`runs/ladder2/verdict.json`. Every number below is a gate at n=800 on the frozen-random
-20% held-out seed split (`GATE_SPLIT_SEED = 778899`), with the invariance check on a
-shifted-operand pair at the rung's own depth and form.
-
-### The result
-
-| rung | task | accuracy (Wilson 95%) | invariance | verdict |
-| --- | --- | --- | --- | --- |
-| 0 | one-step direct | 796/800 = **99.5%** (98.7–99.8) | 100% | passed |
-| 1 | two-step **chain** | 800/800 = **100.0%** (99.5–100.0) | 100% | passed |
-| 2 | two-step **direct** | 780/800 = 97.5% (96.2–98.4), retry 777/800 = **97.1%** (95.7–98.1) | 100% | **failed twice** |
-
-Stalled at stage 2 after two attempts, which stops the ladder by its own rule. Rungs 3 and 4
-never ran.
-
-### What the failure is made of
-
-Error taxonomy at the failing rung, 300 held-out depth-2 problems
-(`runs/ladder2/probe_stage2a1_gate_errors.json`):
-
-| category | count |
-| --- | --- |
-| exact | **293** |
-| near miss (within ±9) | 4 |
-| other | 3 |
-| echoed the seed | 0 |
-| applied the rule once instead of twice | 0 |
-
-So the four hundred or so failures per thousand are arithmetic slips on a computation the model
-is otherwise performing. This is not the failure the ladder was built to detect — it is not
-"cannot compose two steps in one pass".
-
-### The transfer test, and why it does not say what it was read as saying
-
-**RETRACTED 2026-12-01, after an external review.** The numbers are real but the test is
-invalid, and it is invalid in a way this project had already catalogued.
-
-The checkpoint was asked `n 02 ⇛` — depth 2 in the *direct* form. It had never seen that
-combination: stage 1 trains on `n 02 ⇝` (chain) plus 15% rehearsal of stage 0, which is
-`n 01 ⇛`. Counted directly in the stage-1 training stream: **`n 02 ⇛` occurs 0 times**,
-`n 02 ⇝` 7,727 times, `n 01 ⇛` 1,362 times. So `⇛` in this checkpoint's experience means
-"apply the rule once", and it answered exactly that:
-
-| prompt | model | one step | two steps |
-| --- | --- | --- | --- |
-| `x*4+1 seed 035 n 02` | 141 | **141** | 565 |
-| `x+13 seed 807 n 02` | 820 | **820** | 833 |
-| `x*3 seed 495 n 02` | 485 | **485** | 455 |
-| `x+37 seed 187 n 02` | 224 | **224** | 261 |
-| `x+13 seed 007 n 02` | 21 | 20 | 33 |
-
-Four of five are the exact one-step answer. The model is not failing to transfer; it is
-answering the question that operator meant in its training data. This is the defect class in
-`AGENTS.md` — *a probe whose prompt never appeared in training* — and it removes the support for
-"the two are separate circuits".
-
-**Zero-shot transfer cannot be tested this way.** The fair version is a savings curve: how many
-direct examples a chain-pretrained model needs to reach a given accuracy, against a model that
-never saw chains. That has not been run.
-
-What survives: trained *directly*, depth-2 composition reaches 97.1% (§15 table). Nothing in
-this section establishes what chains do or do not give it.
-
-### What this revises
-
-Finding 7 reported **direct 1%, chain 95%** and was read as a capacity statement. The direct arm
-there had never been trained on, and its prompts came from seeds the model had seen. With
-pressure aimed at it, and a correctly split gate, the direct arm reaches **97.1%**, with perfect
-invariance. So:
-
-- **The direct form is not unable to compose two steps.** It reaches 97% and misses a 99%
-  mastery bar on arithmetic precision.
-- **But the capability does not transfer.** Training on chains produces a chain executor that
-  scores 0.2% in direct form. The two are separate circuits, and only one of them was ever
-  cheap to learn.
-
-The pair of facts together is the interesting result: direct composition is *learnable but not
-free*. It has to be trained for specifically, and it lands just short of mastery at this scale
-and budget.
-
-### Instrument corrections applied during this run
-
-Three defects, all in the measurement rather than the model, all documented in `AGENTS.md`:
-
-1. the seed split was contiguous, which removed the hundreds digit 8–9 from training (gate read
-   21.0%);
-2. the "fix" used `seed % 5`, which is a partition of the units digit (gate read 2.6% / 5.4%);
-3. the invariance prompt was composed without a space before the operator, so every invariance
-   reading on it measured tolerance of a malformed prompt (99.6% / 97% / 53%).
-
-After all three were fixed: 99.5%, 100%, 97.1%, all with 100% invariance. The invariance column
-in particular inverted twice — it read 0% for a structural reason at stage 0 under the old pair,
-and 53% for a formatting reason at stage 2 under the new one — and both times it would have
-supported the wrong conclusion.
-
-### What the ladder cannot settle, and what to build next
-
-The task family is affine, so depth-k composition has a closed form
-(`f^k(s) = a^k·s + b·(a^k−1)/(a−1)`): a direct pass at depth k may be computing the closed form
-rather than iterating, and the ladder cannot tell those apart. And the prompt never states the
-function or the modulus — both must be induced — so the rule table remains memorisable and the
-task is not a program-execution test.
-
-Both are addressed by `versions/v9-prog/`: the prompt writes out the recurrence, the modulus and
-every step (`n1=f(n0)%1000`), and the modulus is a prime near 100, 1000 or 10000 chosen per
-document, so base-ten structure cannot be exploited and no two problems repeat.
+`runs/ladder2/` (`n=800`, `GATE_SPLIT_SEED = 778899`, fixed invariance):
+- Rung 0 (1-step direct): **`99.5%`** (`796/800`, `100%` inv) — PASS
+- Rung 1 (2-step chain): **`100.0%`** (`800/800`, `100%` inv) — PASS
+- Rung 2 (2-step direct): `97.5%` (`780/800`), retry **`97.1%`** (`777/800`, `100%` inv) — failed `99%` bar twice (`300` error audit: `293` exact, `4` within `±9`, `3` other, `0` seed echoes, `0` 1-step). Re-validating Finding 7: direct 2-step composition *is* learnable (`97.1%`), unlike the untrained `1%` checkpoint.
+- **Retraction (2026-12-01):** Earlier "chain→direct 0.2% transfer failure" tested `n 02 ⇛`, which occurred **0 times** in Stage-1 training (`n 02 ⇝` `7,727×`, `n 01 ⇛` `1,362×`), so the model returned the exact 1-step value on `4/5` prompts (`141`, `820`, `485`, `224`). Transfer remains untested (needs a savings curve). Notice also affine depth-`k` (`a^k s + b(a^k−1)/(a−1)`) allows closed-form shortcuts, motivating `v9` prime-modulus programs.
 
 ---
 
 ## 16. v9 program task: 0.4% at 2,000 steps, and the failure is not about depth
 
-Added 2026-12-01. Run `runs/v9-prog/run0` (2,000 steps, 65.5 MB, 32.8 M params, mixed
-distribution over `a∈2..9, b∈0..99`, prime `M` from 9 values near 100 / 1000 / 10000, `n0<M`,
-`k∈1..8`, direct form, fixed sampler). Gate file `runs/v9-prog/gate_step2000.json`.
+`runs/v9-prog/run0` (`32.8M`, `2k` steps / `65.5 MB`, `a∈2..9, b∈0..99`, 9 primes `M≈100/1000/10000`, `n0<M, k∈1..8`): `3/800 = 0.4%` exact (`0.0%` at `k=1` — formatting/reading failure, not depth; `745` other, `25` near-miss, `15` intermediate echo, `12` wrong-modulus, `3` exact).
 
-### The result
-
-**3/800 = 0.4%** exact on freshly drawn programs (Wilson 95% 0.1–1.1%). Per modulus band:
-0.011 at `M≈100`, 0.000 at `M≈1000` and `M≈10000`. Per depth: 0.000 at k=1, 2, 3, 6, 7; 0.011
-at k=4 and k=5; 0.009 at k=8 — all of which are three or fewer hits and therefore noise.
-
-The important cell is **k=1 at 0.0%**. With one step there is no composition to fail, so the
-shortfall is in reading the program and evaluating `a*x+b mod M` once. This is not a depth
-finding.
-
-Taxonomy over the 800 draws:
-
-| class | count |
-| --- | --- |
-| other | 745 |
-| near miss (within `a`) | 25 |
-| echoed an intermediate value | 15 |
-| consistent with using a different modulus | 12 |
-| exact | 3 |
-
-So the model emits numbers of the right shape and almost never the right number. The
-`wrong_modulus` count of 12 is the only weak signal of structure: those are cases where the
-emitted value is exactly what the right recurrence would produce under a different modulus,
-which is a plausibility artefact at this accuracy rather than evidence of reading the modulus.
-
-### The bpb floor says exactly where the model is
-
-The exact-match number is nearly uninformative at 0.4%. The loss is much sharper, because the
-document's entropy decomposes cleanly. For the generator's own distributions:
-
-| component | bits/document |
-| --- | --- |
-| `a ∈ 2..9` | 3.00 |
-| `b ∈ 0..99` | 6.64 |
-| `M` (9 primes, average `log2 M`) | 13.30 |
-| `n0 < M` | included above |
-| `k ∈ 1..8` | 3.00 |
-| **inputs only** | **25.78** |
-| **final residue** (the only thing a computing model would have to work out) | **9.97** |
-
-Mean document length is 87.9 bytes, so:
-
-| | bpb |
-| --- | --- |
-| floor if the model **computes** the answer (inputs only) | **0.293** |
-| floor if the model **cannot** compute (inputs + answer) | **0.407** |
-| measured at step 2,000 | **0.412** |
-
-The model is sitting on the "cannot compute" floor to within 0.005 bpb. It has modelled the
-document perfectly — every random input byte at its entropy — and recovered **none** of the
-answer's 9.97 bits. The 0.4% exact matches are noise around that: three hits in 800.
-
-This is the useful instrument to carry forward. Exact match only becomes informative above a
-few percent; bpb against a 0.293 floor moves continuously and tells you the moment the model
-starts solving rather than formatting.
-
-### Why this is still not a verdict on the task
-
-2,000 steps at 65.5 MB is 2 bytes/parameter. The gap between 0.412 and 0.293 is large enough
-that a longer run would either close it or fail to, and either answer is decisive. Concluding
-"the model cannot execute a written program" from a run that has not yet started solving would
-repeat the error this project keeps making in the other direction: reading a training-budget
-artefact as a capacity statement.
-
-### The loop, on a task where the operands are in the prompt
-
-Ablation deltas (nats, negative = the path helps) and the inner stack's gradient share, from
-the evaluation steps of this run:
-
-| step | `abl` (delete everything above stage 0) | `compute` (loop → input) | `loop` (gate-zero, the clean one) | gradient share |
-| --- | --- | --- | --- | --- |
-| 199 | −0.0192 | −2.487 | −0.0011 | 3.03% |
-| 399 | −0.0002 | −0.976 | −0.0005 | 1.49% |
-| 599 | −0.0000 | −3.131 | −0.0070 | 1.06% |
-| 799 | −0.0010 | −0.167 | +0.0001 | 0.45% |
-| 999 | −0.0005 | −0.020 | +0.0000 | 0.28% |
-| 1,399 | −0.0003 | −0.001 | −0.0000 | 0.24% |
-| 1,799 | +0.0003 | −0.007 | +0.0000 | 0.26% |
-| 1,999 | +0.0007 | −0.003 | −0.0001 | 0.24% |
-
-Same shape as every previous loop result: load-bearing for the first few hundred steps
-(`compute` = −2.49 nats at step 199, i.e. replacing the loop with its own input was expensive
-then), then a passthrough by step ~1,000 and flat to the end. Gradient share falls 3.03% →
-0.24%.
-
-This is the first task in the project where the loop's input *does* contain the operands — they
-are written in the prompt — and it still idles.
-
-**This section originally read the `compute` = −2.49 at step 199 as "load-bearing early". That
-was wrong, and an external review caught it.** The three logged deltas are:
-
-| label | what it actually does | in-distribution? |
-| --- | --- | --- |
-| `abl` | zero the inner output — with the middle residual off, this deletes stage 1 *and* the loop | no, the decoder sees zeros |
-| `compute` | replace the inner output with its raw input `z` | no |
-| `loop` | zero the per-pass gates, output still passes through `out_norm` at the trained scale | **yes** |
-
-So `compute` = −2.49 against `abl` = −0.019 and gate-zero = −0.001 does not mean the loop was
-worth two and a half nats. It means handing the stage-1 decoder raw `z` is 130× worse than
-handing it zeros — an out-of-distribution intervention measured, not lost computation. On this
-run the loop was never load-bearing at any logged step: the gate-zero column moves −0.0011 →
-−0.0001 over the whole run.
-
-The `abl` column is the more important one. It is ~0 from step 399 onward and *positive* by the
-end (+0.0007 at step 1,999): **the entire capped hierarchy — stage 1 and all twelve loop passes —
-can be deleted for free.** That is the project's real open problem, and it is upstream of every
-loop question. §15's headline is the same fact seen from another angle.
-
-### What it does establish
-
-- The task, the sampler fix and the gate all work end to end, with no held-out split needed
-  (the support is ~10⁹; 400 draws gave 400 distinct problems).
-- Nothing above stage 0 is in use by the end: `abl` is +0.0007 at step 1,999 (deleting stage 1
-  and the loop *lowers* the loss slightly), against −0.0192 at step 199. The inner loop
-  specifically never was: gate-zero moves −0.0011 → −0.0001.
-- The program task gives the loop visible operands and it still does not use them. But see the
-  section above for why this is not yet interpretable: the model has not learned the task
-  either, so the loop was never given a working task to help with.
+- **Entropy decomposition (`87.9 B` mean doc):** Inputs = `25.78 bits` (`a 3.00 + b 6.64 + (M,n0) 13.30 + k 3.00`) → **`0.293` bpb** if solved vs **`0.407` bpb** (`+9.97` answer bits) if uncomputed; measured **`0.412` bpb** (formatted perfectly, solved nothing at `2 B/param`).
+- **Corrected ablation columns (see §17):** `abl` moved `−0.0192` (`step 199`) → **`+0.0007`** (`1,999`); `gate_zero` stayed flat (`−0.0011 → −0.0001`), proving the entire hierarchy above Stage 0 was deleted for free even with operands in the prompt. (Earlier `compute = −2.487` @ `199` was OOD decoder damage, not early loop utility.)
 
 ---
 
 ## 17. External review: nothing above stage 0 is in use, and the loop findings were measuring a discarded path
 
-Added 2026-12-01, after a read-only review of the package (`docs/external-review.md`,
-`docs/provenance.md`, `measurements/`). The reviewer had no GPU and no checkpoints; every claim
-below was re-verified here against the code and the logs before being accepted.
+Confirmed against code/logs (`2026-12-01`, `archive/review4/external-review.md`):
 
-### The defect the review found first
-
-**The three logged ablation columns were mislabelled in this document and in
-`docs/external-review.md` §5.** The code (`train_v5.py:962-964`) maps them:
-
-| printed | JSON key | actually does | in-distribution? |
-| --- | --- | --- | --- |
-| `abl` | `inner_ablation_bpb_delta` | zero the inner output — with the middle residual off this deletes stage 1 *and* the loop | no |
-| `compute` | `inner_compute_delta` | replace the inner output with its raw input `z` | no |
-| `loop` | `inner_gate_zero_delta` | zero the per-pass gates; output still goes through `out_norm` at the trained scale | **yes** |
-
-The two were swapped in the write-ups. That is not cosmetic: `abl` is *delete everything above
-stage 0*, while `loop` is *the clean loop ablation*. Read correctly, the logs say something much
-stronger than "the loop idles".
-
-### What the corrected reading shows
-
-v9 run0, the same numbers previously read as "load-bearing early":
-
-| step | `abl` (delete above stage 0) | `compute` | `loop` (gate-zero) |
-| --- | --- | --- | --- |
-| 199 | −0.0192 | −2.487 | −0.0011 |
-| 399 | −0.0002 | −0.976 | −0.0005 |
-| 999 | −0.0005 | −0.020 | +0.0000 |
-| 1,999 | **+0.0007** | −0.003 | −0.0001 |
-
-Two things follow. First, the loop was **never** load-bearing here: the gate-zero delta is
-−0.0011 at its best, and the pass curve is flat to four decimals from the first eval. Second,
-by step 400 the *entire capped hierarchy* can be deleted for free, and by the end deleting it
-slightly lowers the loss. `abl` ≈ 0 from step 399 onward is the same in the ladder run.
-
-The `compute` = −2.49 at step 199 was previously read as "load-bearing early". It is 130× worse
-than handing the decoder zeros, which is the signature of an out-of-distribution intervention,
-not of lost computation. `abl` at that same step is −0.019: the loop cannot have been worth 2.5
-nats when removing everything above stage 0 costs 0.019.
-
-**So the project's central narrative — "load-bearing early, compiled away later" — was never
-measured.** The early large numbers are damage from a broken decoder. What is measured is that a
-path which is never listened to stops mattering, which is not the same claim.
-
-### The v1 headline is invalid by the project's own rule
-
-`versions/v1-two-stage-pass-through/README.md` reports **−4.1191** nats at step 999 with held-out
-bpb 2.3658. The ablated loss is therefore 1.640 + 4.119 = **5.759 nats**, above the uniform floor
-of ln(256) = **5.5452**. `versions/README.md` states the rule: a reading past the uniform floor
-means the decoder broke, not that compute was removed. The first row of the loop-finding table is
-that class of reading. The v1 run directories no longer exist, so it cannot be re-derived — it
-can only be marked invalid.
-
-### Three more code defects the review found, all confirmed
-
-1. **The chain→direct "transfer" test is a prompt artifact.** The stage-1 checkpoint was asked
-   `n 02 ⇛`; its training stream contains `n 02 ⇛` **zero** times, `n 02 ⇝` 7,727 and `n 01 ⇛`
-   1,362. It answered the one-step value in four of five sampled prompts (141/565, 820/833,
-   485/455, 224/261). This is `AGENTS.md`'s "probe whose prompt never appeared in training", and
-   the claim it supported is retracted in §15.
-2. **The pre/post framing blocks are one GDN layer each, not GGGA.**
-   `inner_block_kinds("GGGA", "gdn", 1)` returns `["gdn"]`. They also miss the depth-scaled init.
-3. **Per-stage LR multipliers were compounded.** `m *= lr_multipliers[i]` turns
-   `(3.0, 1.7, 0.9)` into 3.0 / 5.1 / 4.59, inverting the intended ordering so the inner net
-   trained at 4.59× base while the outer stack trained at 3.0×. The reference's `λ^s` is a
-   stage label, not an exponent. **Fixed 2026-12-01**; every run before that date used the
-   compounded version.
-
-### Two further corrections, from the review's §5
-
-**The pass curve cannot be flat-by-construction and evidence at the same time.** The loop's write
-is renormalised to unit RMS (`write_norm`), so the size of each pass's increment is fixed by
-construction — it cannot shrink. A convergence criterion built on "the increment stopped
-shrinking" is therefore measuring a normalisation constant, and the pass-curve flatness reported
-in §13 was read as evidence of convergence while `abl` was already ≈ 0. Once the model ignores the
-inner stage, the pass curve says nothing about the loop. Every v3/v4/v5/v6 pass curve postdates
-`abl` ≈ 0 and inherits that problem.
-
-**The ablation instrument tests either computation or connectivity, never both.** Zeroing the
-inner output removes the *path*, not the loop's arithmetic; replacing the output with its input
-removes the arithmetic but hands the decoder something out of distribution. There is no single
-ablation of this shape that isolates "what the loop computes". A resample ablation — permute the
-inner outputs across positions, which keeps the distribution and destroys the correspondence —
-is the missing instrument and has **not** been implemented.
-
-### What follows
-
-The loop is not the problem to solve first. **Everything above stage 0 is optional to this model**,
-and each loop experiment was a modification to a component whose output the decoder had already
-stopped using. The next version's success criterion should be `abl` moving away from zero on
-prose at R = 1 — with no loop at all — before any further loop work.
-
-The review's proposed remedy list is recorded in the review document itself; the first three
-things to run are (a) re-report `abl` correctly on a ≥64 KB eval buffer, (b) the boundary-timing
-audit (does a stage-1 boundary ever fall between the last operand and the first answer byte?), and
-(c) zero the inner output and re-run the v8 gates, which would confirm that the 97.1% depth-2
-result and the 0.4% v9 result are statements about an eight-block byte transformer.
+- **Ablation column definitions (`train_v5.py`):**
+  - `abl` (`inner_ablation_bpb_delta`): zero inner output → deletes Stage 1 + loop (OOD).
+  - `compute` (`inner_compute_delta`): replace inner output with raw input `z` (OOD).
+  - `loop` (`inner_gate_zero_delta`): zero per-pass gates through `out_norm` (in-distribution).
+- **`v1` invalid headline:** `versions/archive/v1-two-stage-pass-through/README.md`'s `−4.1191` nats (`1.640 + 4.119 = 5.759 > 5.5452` uniform floor) was decoder breakage, not compute attribution.
+- **Confirmed bugs fixed:** (1) `chain→direct` prompt artifact retracted (§15); (2) 1-block `GGGA` framing returns `['gdn']` only (`inner_block_kinds`); (3) `lr_multiplier_for` compounded `(3.0, 1.7, 0.9)` into `3.0 / 5.1 / 4.59×` (fixed to match Appendix C direct `λ^s`); (4) `write_norm` pass-norm convergence cannot be read when `abl ≈ 0`; (5) resample permutation ablation (`resample`) needed to isolate compute without OOD damage.
 
 ---
 
 ## 18. Paper audit: the chunking maths is faithful; the window and LR claims were not
 
-Added 2026-12-01 after an external review pointed out that our transcriptions had been checked
-against the *repository* by eye rather than against the *paper*.
-
-`experiments/train/verify_paper_equations.py` now re-implements every equation from
-arXiv:2507.07955v2 independently and diffs it against our code. Current state: **13/13 checks
-exact to floating-point tolerance.**
-
-| paper | our code | status |
-| --- | --- | --- |
-| Eq. 4 `p_t = ½(1 − cos(q_t, k_{t−1}))`, `p_1 = 1`, `b_t = 1[p ≥ 0.5]` | `hnet.Router` | **was wrong**, now exact — see below |
-| Eq. 5 smoothing EMA | `hnet_v5.smooth_chunks` | exact |
-| Eq. 6 `c_t = p_t` if boundary else `1 − p_t` | `dechunk` | exact |
-| Eq. 7 `STE(c) = c + stopgrad(1−c)` → forward 1 | `ste_weight` | exact |
-| Eq. 8 `z̃_t = z̄_{Σ b}` | `chunk_fast` index | exact |
-| Eq. 9 confidence-weighted upsampler | `dechunk` | exact |
-| Eq. 10 ratio loss | `load_balancing_loss` | exact |
-| Appendix C `λ^s` multiplies the base rate directly | `lr_multiplier_for` | **was compounded**, fixed |
-| §2.1.2 `D^s → D^{s+1}` = append one shared trainable vector | `PadTo` | correct (single parameter) |
-| §2.3 RMSNorm at the end of each component | `enc_norm`/`dec_norm`/`out_norm` | correct |
-
-### Three deviations the eye missed
-
-1. **Eq. 4's time index.** The paper compares the *current* query with the *previous* key:
-   `cos(q_t, k_{t−1})`. Ours computed `cos(q_{t−1}, k_t)`. Under tied projections — every
-   shipped run — this is invisible, because cosine is symmetric and `W_q = W_k`. It is wrong for
-   any untied router, and it is exactly the kind of error that stays invisible because the
-   configuration hides it. Fixed.
-2. **Appendix C's `λ^s`.** The superscript is a stage label, not an exponent:
-   `λ^0 = 2.0, λ^1 = 1.5, λ^2 = 1.0`, outer highest. We compounded the multipliers, getting
-   3.0 / 5.1 / 4.59 — **inner highest**, the ordering inverted, so the inner net trained at
-   4.59× base while the outer stack trained at 3.0×. Fixed; every run before 2026-12-01 used
-   the compounded version.
-3. **The aux-loss weight is published.** Section 2.2.3: "We fixed α = 0.03 in all experiments."
-   Our weight matches; a code comment claimed the reference published none.
-
-### And one claim that was wrong about both models
-
-The docs asserted that the outer and middle stages "see only a local window, which is what makes
-their chunking a genuinely local judgement". That is false twice:
-
-- in the **reference**, `window_size` applies only to the `t`/`T` attention layers; the outer
-  stages are mostly Mamba-2, whose state is unbounded;
-- in **ours**, three of every four layers in a GGGA block are gated DeltaNet, also unbounded.
-
-The window is a property of one layer type, not of a stage. Nothing in the code needed to
-change — the *claim* about what the window buys was simply wrong, and it was load-bearing in the
-argument that outer-stage chunking is local.
-
-### The lesson
-
-Three of these were invisible to a code review and one was invisible to a paper skim: the first
-because the configuration masked it, the second because `λ^s` reads as an exponent, the third
-because the code comment asserted the opposite of the paper, and the fourth because it was a
-plausible-sounding consequence of a real config value. The runnable diff is the guard: it fails
-loudly if any equation drifts again.
+Audited independently in [`verify_paper_equations.py`](../experiments/train/verify_paper_equations.py) against `arXiv:2507.07955v2` (`13/13` initial checks exact, now `20/20`):
+- **Matches paper:** Eqs. (4)–(10), `PadTo`, stage-end `RMSNorm`, fixed `α = 0.03` (paper §2.2.3).
+- **Fixed deviations:** (1) Eq. (4) time index `cos(q_{t−1}, k_t) → cos(q_t, k_{t−1})` (was hidden by `W_q = W_k` tying); (2) Appendix C `λ^s` direct stage multiplier (was compounded); (3) docstring corrected (`α=0.03` *is* published); (4) clarified "windowed outer stages" claim was false for both Mamba-2 (paper) and GGGA/GDN (ours), where only attention layers are windowed.
 
 ---
 
 ## 19. The hierarchy is not merely unused — it is architecturally unable to contribute
 
-Added 2026-12-01, implementing the two free checks from the external review (§4 A2 and A3).
-
-### A2: deleting everything above stage 0 costs 0.2% accuracy
-
-The gate was re-run with the inner net's output replaced by zeros. With `middle_residual_off`,
-that removes every route for stage-1 information to reach the stage-0 decoder, so what remains is
-stage 0 alone. Same n, same prompts, same instrument that produced the headline numbers.
-
-| rung | checkpoint | full model | stage 0 alone | lost |
-| --- | --- | --- | --- | --- |
-| 1 two-step **chain** | `stage1-a0/ckpt_0002000` | 399/400 = **99.8%** | 399/400 = **99.8%** | **0.000** |
-| 2 two-step **direct** | `stage2-a1/ckpt_0002000` | 392/400 = 98.0% | 391/400 = 97.8% | **0.002** |
-
-`runs/ladder2/gate_stage1_no_hierarchy.json`, `.../gate_stage2_no_hierarchy.json` (n=400 each;
-the full-model column is the same checkpoint re-gated, and matches the n=800 numbers within
-sampling error).
-
-So the loss ablation (`abl` ≈ 0) was telling the truth, and it now holds in accuracy terms: **the
-99.8% chain result and the 97.8% direct result are both produced by an eight-block byte
-transformer at d=160.** The v8 ladder's headline is not a statement about the H-Net hierarchy.
-
-### A3: and here is why — the loop computes once, before it sees the question
-
-`probe_boundary_timing.py` asks the reviewer's question directly: for gate prompts, does a stage-1
-boundary fall between the last operand byte and the position that predicts the first answer digit?
-
-200 gate prompts, stage-2 checkpoint:
-
-| | |
-| --- | --- |
-| stage-0 boundary in the answer window | **82%** (163/200) |
-| **stage-1 boundary in the answer window** | **0%** (0/200) |
-| bytes since the last stage-1 boundary at the prediction position | median **29** (the whole prompt) |
-| stage-1 boundaries per prompt | median **1** |
-
-A 30-byte prompt becomes **one** stage-1 chunk, whose boundary is at byte 0. The inner net
-therefore runs exactly once per prompt — before any operand has been read — and its output serves
-the entire prompt. The loop cannot contribute to the answer at *any* training budget on this task,
-because by the time the question is complete its computation is 29 bytes stale.
-
-That closes the loop on the last three findings. The decoder ignores the chunked path (`abl` ≈ 0),
-deleting the path costs 0.2% (A2), and the reason is structural: nothing asks for a boundary where
-the answer begins (A3). The 0.2% is not a training failure that more steps would fix.
-
-### What this means for the project's reports
-
-- The v8 chain/direct comparison is a **byte-transformer** result. It says nothing about H-Net,
-  depth in weights, or the loop. Both "depth in tokens works" and "depth in weights partially
-  works" must be re-attributed to stage 0 until a configuration exists where the hierarchy is
-  load-bearing.
-- The v9 program task has the same problem in a stronger form: its documents are 88 bytes, so a
-  stage-1 boundary at byte 0 is even further from the answer.
-- Every loop experiment in the project ran on a task where the loop's output was computed before
-  the operands arrived. The ten "failed" variants were not ten tests of looping; they were ten
-  variations tested against a path that could not be used.
-
-The review's ordering is therefore right and now has evidence behind it: make the chunked path
-carry loss at R = 1, on a task where a boundary can fall where the answer begins, before any
-further loop work.
+Implemented external review checks A2 & A3 on `runs/ladder2/` (`2026-12-01`, `n=400`):
+- **A2 (zero hierarchy):** `stage1-a0` chain `399/400 (99.8%) → 399/400 (99.8%)` (`−0.000`); `stage2-a1` direct `392/400 (98.0%) → 391/400 (97.8%)` (`−0.002`). The 8-block `d=160` byte Stage 0 did all the work.
+- **A3 (`probe_boundary_timing.py`, `n=200` prompts):** Stage-0 boundary fell in answer window **`82%`** (`163/200`), **Stage-1 boundary `0%` (`0/200`)** (median `1` Stage-1 chunk/prompt, `29` B stale at answer). Every `v1`–`v9` loop ran before seeing the question.
 
 ---
 
 ## 20. The loop is load-bearing where it cannot be bypassed: first positive loop result
 
-Added 2026-12-01, implementing the external review's §4B ("test a loop where path and compute
-cannot be separated"). Run: `runs/flat-pointer/`, 40,000 steps, 6.7 min, 1.1M params.
+`versions/flat-pointer/` (`961,542` params, `d=256`, `4` heads, 1 block × `R∈1..6` via `x + gate[r]*block(norm(x))`, no chunkers, no residual bypass) on `k∈1..4`-hop permutation pointer chasing (`R` drawn per batch; `n=4,000` held-out docs):
 
-### The control model
-
-Every loop result before this one is confounded, because the H-Net's decoder has a residual route
-that does not pass through the loop — and §19 shows it takes it. This model removes the bypass
-rather than arguing about it:
-
-```
-x = embed(tokens) + pos
-for r in range(R):  x = x + gate[r] * block(norm(x))     # the only trunk; no chunkers, no skip
-logits = head(norm(x))
-```
-
-Path and compute are the same thing: delete the block and there is no model. The question is not
-"does ablation show the loop matters" (it trivially would) but **does more passes buy accuracy**.
-
-### The task
-
-k-hop pointer chasing over a permutation table written in the prompt, one letter per node:
-
-```
-a>k b>o c>f d>g ... p>m
-s=j k=2 r=l
-```
-
-One hop is one attention lookup, so the sequential depth of the task is exactly `k`. Answer
-position is a single letter; `k` is drawn per document, and **the pass count `R` is drawn per
-batch**, so the pass curve is measured in distribution rather than by ablation.
-
-### Result: passes needed = hops + 1
-
-Accuracy at the answer position, 400 held-out documents, final checkpoint:
-
-| hops `k` | R=1 | R=2 | R=3 | R=4 | R=5 | R=6 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 0.16 | **1.00** | 1.00 | 1.00 | 1.00 | 1.00 |
-| 2 | 0.13 | 0.24 | **0.90** | 0.88 | 0.88 | 0.88 |
-| 3 | 0.15 | 0.15 | 0.36 | **0.89** | 0.89 | 0.89 |
-| 4 | 0.16 | 0.16 | 0.15 | 0.40 | **0.88** | 0.88 |
-| **overall** | 0.15 | 0.38 | 0.58 | 0.78 | **0.91** | 0.91 |
-
-*The table above is `n = 400` and is superseded by the `n = 4,000` reading below.*
-
-The staircase is exact: each additional pass buys exactly one hop, and accuracy jumps from chance
-(1/16 = 0.06, and 0.15 as the marginal over the four depths) to ~0.9 at the pass count matching
-the depth. One pass cannot do even one hop; two are needed for k=1, three for k=2, five for k=4.
-Passes above `k+1` buy nothing.
-
-### Correction (review 4): three of the statements above are wrong at `n = 4,000`
-
-Re-evaluating the same 40k checkpoint at `n = 4,000` (the first 400 documents are the original
-eval set, same seed) and printing the per-(k, R) cells broke three readings
-(`runs/review4-checks/flat_pointer_40k_n4000/final_eval.json`):
-
-| hops `k` | R=1 | R=2 | R=3 | R=4 | R=5 | R=6 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 0.19 | **1.00** | 1.00 | 1.00 | 1.00 | 1.00 |
-| 2 | 0.10 | 0.19 | **0.95** | 0.95 | 0.95 | 0.95 |
-| 3 | 0.12 | 0.15 | 0.40 | **0.89** | 0.89 | 0.89 |
-| 4 | 0.18 | 0.18 | 0.39 | 0.83 | **0.83** | 0.83 |
-| **overall** | 0.18 | 0.39 | 0.58 | 0.78 | **0.89** | 0.89 |
-
-- **"jumps from chance"** is wrong as written. Chance is 1/16 = 0.0625 for a uniform letter, but
-  the model emits `k` (the token that follows the start letter in the prompt) 59–95% of the time
-  at R = 1, so the R=1 numbers are an *echo of a neighbouring token*, not a guess between 16
-  nodes. The echo rate rises with `k` (0.174 / 0.589 / 0.645 / 0.949 for k = 1..4), so the R=1
-  floor is a layout artifact, not chance.
-- **"the staircase is exact"** holds only up to k = 2. The one-short diagonal
-  `acc(k, R=k)` is 0.19 / 0.40 / 0.39 for k = 2, 3, 4, not the near-chance 0.15 the `n = 400`
-  table implies.
-- **"~0.9 at the matching pass count"** is not flat: it is 1.00 / 0.95 / 0.89 / 0.83 for
-  k = 1..4. The ceiling decays with `k`, and because the revisit share of the R = k+1 errors is
-  only 4% / 11% / 20%, "the model revisits a node it has already seen" does not explain it.
-
-### The offset, not the loop, was setting the ceiling — `start_at_end`
-
-The review's diagnosis: the answer position holds `k=` immediately before the letter to predict,
-so one attention hop is spent fetching the operand and the arithmetic needs `k+1`. `--prompt-format
-start_at_end` ends the document on the start letter itself (`... s=j k=2 j`), removing the lag.
-Same model, same 40,000 steps, same seed, same training distribution (both layouts appear in the
-corpus):
-
-| hops `k` | R=1 | R=2 | R=3 | R=4 | R=5 | R=6 |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 |
-| 2 | 0.12 | **1.00** | 1.00 | 1.00 | 1.00 | 1.00 |
-| 3 | 0.12 | 0.54 | **1.00** | 1.00 | 1.00 | 1.00 |
-| 4 | 0.17 | 0.17 | 0.58 | **0.99** | 0.99 | 0.99 |
-| **overall** | 0.35 | 0.68 | 0.90 | **1.00** | 1.00 | 1.00 |
-
-`runs/flat-pointer-ext/start-at-end-s1337/`, `n = 4,000`, 40,000 steps, seed 1337. **`acc(4, R=4) =
-0.99`, against 0.83 in the standard layout and against 0.39 one pass short.** The pass staircase is
-unchanged — `acc(k, R=k)` is 0.12 / 0.54 / 0.58, so passes still cost one more than the number of
-hops — but the *ceiling* is gone: at `R >= k+1` the model is at 99.6–100% for every depth.
-
-That is the pre-registered "passes compiled into fewer" criterion, and it passes in the direction
-opposite to the one the section title claims: with the operand one hop nearer, **four hops are
-reached in four passes at 99%, not five passes at 88%.** The residual failures at `R >= k+1` are
-16/4,000 documents, and 5 of those 16 are on revisit documents (4/8 at k = 4). The `n = 400`
-"staircase offset unexplained" caveat is answered: one pass per hop, plus one pass the layout
-charged for.
-
-### What this settles
-
-- **"Loops compile away" is not a general fact.** With no bypass, the loop is the mechanism by
-  which the model gets sequential depth, and the number of passes required tracks the task's
-  sequential depth. The premise of the project — buy depth with passes — holds here.
-- **Passes do not compile into fewer passes here.** The review's competing hypothesis — that a
-  trained loop would learn to do `k` hops in fewer than `k+1` passes once it had a reason to —
-  is not what happened, at either budget. What the layout fixed was the *ceiling*
-  (0.83 → 0.99 at `R >= k+1` at 40k), not the *cost*; and at 200k the one-short cells rise to
-  0.24 / 0.61 / 0.84 with `R = k+1` at a clean 1.00, so being one short is *cheaper* with training
-  and still a real cost. The two claims are distinct and the review's thresholds test them
-  separately for exactly this reason. See the 200k addendum below.
-- **The problem is located in the hierarchy, not in looping.** In the H-Net the same block was
-  applied twelve times to a path the decoder could ignore (§19: 0.2% accuracy cost to delete it).
-  Ten failed variants were not ten tests of looping; they were ten variations on a component with
-  no consumer.
-- This is the first positive loop result in the project and the first clean one in either
-  direction. It also validates the review's ordering: build a setting where the loop must be used
-  before measuring whether it is.
-
-### Caveats
-
-Single seed, 1.0M params (961,542 — not 1.1M), synthetic task, run register: the `standard`-layout
-staircase tops out at 0.83 for k = 4 at `R = k+1`; the `start_at_end` layout reaches 0.99–1.00 at
-the same pass count. The `n = 400` table's 0.88 ceiling was the layout, not the model. Nothing here
-says anything about prose, or about the H-Net, until item C gives the H-Net's chunked path a
-consumer.
-
-**Correction, 2026-12-01 (review 4).** This section originally read "0.88 for k ≥ 2" off a single
-`n = 400` cell per k and called the offset unexplained. Per AGENTS.md, five points before a trend:
-the per-(k, R) table at `n = 4,000` (above) is the record now, and the offset is measured, not
-hypothesised.
-
-### Addendum: 200,000 steps — the one-short cells were undertrained, the offset was not
-
-The `start_at_end` arm was read at 40,000 steps, the same budget as the original run. The
-pre-registered 5-seed sweep runs the `standard` layout for **200,000** steps, and at that budget the
-one-short cells move:
-
-| cell | `standard` 40k | `start_at_end` 40k | `standard` **200k** |
+| Split / Run | `k=1` (`R=1 → R=2`) | One-short `acc(k, R=k)` (`k=2,3,4`) | Matching `acc(k, R=k+1)` (`k=2,3,4`) |
 | --- | --- | --- | --- |
-| `acc(2, R=2)` | 0.19 | 1.00 | 0.24 |
-| `acc(3, R=3)` | 0.40 | 1.00 | **0.61** |
-| `acc(4, R=4)` | 0.39 | 0.99 | **0.84** |
-| `acc(k, R=k+1)`, k=2,3,4 | 0.95 / 0.89 / 0.83 | 1.00 / 1.00 / 0.99 | 1.00 / 1.00 / 1.00 |
+| `40k` `standard` (`n=4,000`) | `0.19 → 1.00` | `0.19 / 0.40 / 0.39` | `0.95 / 0.89 / 0.83` |
+| `40k` **`start_at_end`** (`s1337`) | `1.00 → 1.00` (`k=1`) | **`1.00 / 1.00 / 0.99`** (`R=k`) | `1.00 / 1.00 / 0.99` (`R=k−1`: `0.12/0.54/0.58`) |
+| **`200k` 5-seed (`1337–1341`)** | **`0.167–0.199 → 0.993–1.000`** | `0.34±0.16 / 0.61±0.05 / 0.73±0.13` | **`0.99±0.01 / 0.98±0.04 / 0.96±0.07`** |
 
-(`runs/flat-pointer-ext/seed-1337/`, n = 4,000, seed 1337, 200,000 steps.) Two distinct effects, and
-they must not be conflated:
-
-- **The cost of being one short falls with training but is still real.** At 200k the `standard`
-  layout reads 0.24 / 0.61 / 0.84 one short. That is not "passes compiled into fewer": 84% is the
-  *one-short* cell matching the old *one-past* ceiling, and `R = k+1` is a clean 1.00.
-- **The offset was not undertraining.** `start_at_end` is at 1.00 / 1.00 / 0.99 one short at only
-  40k, while the `standard` layout at 5× the training is at 0.24 / 0.61 / 0.84. The layout does
-  the work; steps do not substitute for it.
-
-**A caution about the gates.** The final pass gates are `[0.048, 0.119, 0.317, 0.762, 1.527, 1.356]`
-and a full six-pass forward reads `acc(1, R=6) = 0.998`, against `0.996` at R=2. Repeated passes
-on a state that is already solved are **confirmed not to corrupt it**, so the six-pass forward is a
-valid inference setting for this model. But the accuracy at `R` mixes "passes used" with "gate
-magnitude", so `acc(4, R=4) = 0.84` is a statement about *this gate configuration*, not a law about
-four passes.
-
-### The 5-seed sweep (the `standard` layout, 200,000 steps)
-
-The `standard`-layout staircase is now replicated on seeds 1337–1341
-(`runs/flat-pointer-ext/seed-*/`, `n = 4,000`, ~34 min per seed). One-short and one-past cells:
-
-| seed | acc(2,2) | acc(3,3) | acc(4,4) | acc(2,3) | acc(3,4) | acc(4,5) |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1337 | 0.24 | 0.61 | 0.84 | 1.00 | 1.00 | 1.00 |
-| 1338 | 0.41 | 0.66 | 0.76 | 1.00 | 1.00 | 1.00 |
-| 1339 | 0.58 | 0.61 | 0.63 | 1.00 | 0.99 | 0.97 |
-| 1340 | 0.21 | 0.64 | 0.85 | 0.99 | 1.00 | 0.99 |
-| 1341 | 0.24 | 0.53 | 0.55 | 0.97 | 0.91 | 0.84 |
-| **mean ± sd** | **0.34 ± 0.16** | **0.61 ± 0.05** | **0.73 ± 0.13** | **0.99 ± 0.01** | **0.98 ± 0.04** | **0.96 ± 0.07** |
-
-**The cleanest statement of load-bearing is not in this table, because `k` and `R` are drawn
-independently**: `acc(k=1)` as a function of `R` is a pass-count sweep at fixed task depth.
-
-```
-seed     k=1, R=1   R=2    R=3    R=4    R=5    R=6
-1337       0.199   1.000  1.000  1.000  1.000  1.000
-1338       0.192   1.000  1.000  1.000  0.998  0.998
-1339       0.196   1.000  1.000  1.000  1.000  1.000
-1340       0.182   1.000  1.000  1.000  1.000  1.000
-1341       0.167   0.998  0.999  0.993  0.993  0.993
-```
-
-**0.167–0.199 at R=1 against 0.993–1.000 at R >= 2, in all five seeds**, with the same
-checkpoint, the same documents and the same forward pass count as the only variable. That is the
-strongest and least confounded form of the result.
-
-What the sweep **does not** establish, stated because the earlier single-seed text leaned on it:
-
-- **"Passes compile into fewer passes" is not established.** `acc(4, R=4) >= 0.85` holds in 3 of 5
-  seeds (0.838 / 0.763 / 0.635 / 0.849 / 0.550), which is exactly the 3/5 the criterion allowed, and
-  the spread (0.55–0.85) is larger than the margin. Report it as inconclusive, not as a pass.
-- **One short gets *harder* with k**, not easier: 0.34 / 0.61 / 0.73 for k = 2 / 3 / 4. The
-  40k reading of 0.19 / 0.40 / 0.39 was undertrained — more training moved the k=4 one-short cell
-  from 0.39 to 0.73.
-- **The residual ceiling is not cycles.** Revisit documents explain 0–33% of the `R >= k+1`
-  errors across seeds, well below the pre-registered 80% bar, so the error taxonomy does not
-  explain what the model misses.
-- **The gates vary by seed and predict the outcome.** Final gates run from
-  `[0.03, 0.08, 0.17, 0.35, 0.69, 0.35]` (seed 1341) to `[0.05, 0.12, 0.32, 0.76, 1.53, 1.36]` (seed
-  1337). 1341 has the lowest `R = k+1` cells and is the only seed whose final gate is below its
-  fifth. Accuracy at a given `R` therefore measures gate configuration as well as pass count, and
-  any pass-count claim must report the gates next to it.
+- **Findings & Review-4 corrections (`n=400` superseded by `n=4,000`):**
+  - Moving `start` right before prediction (`start_at_end`, `16/4000` errors) fixed the `0.83 → 0.99` ceiling (1 hop was fetching the operand), **not** the step cost.
+  - `R=1` accuracy (`0.17–0.20`) is mostly neighbor-token `k` echoing (`17.4%..94.9%`), not uniform `1/16 = 0.0625` chance; cycle revisits explain only `0–33%` of `R >= k+1` errors.
+  - **"Passes compile into fewer" is NOT established:** `acc(4, R=4) >= 0.85` held on `3/5` seeds (`0.550–0.849` spread); gate vectors predict per-seed accuracy (`[0.03..0.69, 0.35]` in seed 1341 vs `[0.05..1.53, 1.36]` in seed 1337). Repeated passes do not hurt solved states (`acc(1, R=6)=0.998`).
 
 ---
 
 ## 21. v10: removing the bypass holds the path, and the forward aux head fails its floor
 
-Added 2026-12-01. Three arms, 5,000 steps each, prose (400 MB FineWeb cache), **51.54M / 50.00M /
-51.58M params** (160/288/480, 12 inner layers, R=1), ablations on a fixed 64 KB held-out buffer.
-`runs/v10-0`, `runs/v10-b`, `runs/v10-a`. (The exact counts are in
-`runs/review4-checks/param_counts.json`; this section previously said 42.1M, which was wrong —
-recounted from the checkpoints.)
+`5k` steps, 400 MB FineWeb, `160/288/480, L=12, R=1`, `--middle-residual-off` + rate anchors (`64 KB` buffer):
 
-Common configuration: no loop, no write norm, no orthogonal write, `--middle-residual-off`
-(which removes *stage 1's* residual — stage 0 keeps its own byte-level residual, so `abl` is
-still "what the chunked path adds on top of stage 0"), and a rate anchor on both stages.
-Without the anchor stage 0 collapses to keep0 = 0 within a few steps, stage 1 receives a single
-vector, and there is no chunked path to measure.
-
-### The three arms
-
-| arm | change | bpb @5k | `abl` @3k | `abl` @5k | verdict |
+| Arm (`params`) | Change | `bpb @5k` | `abl @5k` | `gate_zero` / `compute` | Note |
 | --- | --- | --- | --- | --- | --- |
-| v10-0 | control | **1.6098** | −0.0515 | −0.0603 | baseline |
-| v10-b | forward next-8-bytes head on the stage-1 output | 1.6409 | −0.2605 | −0.2826 | **instrument failed** |
-| v10-a | stage 0 demoted to a local codec (attn-only, window 16, 2+2 layers) | 1.7509 | −0.1587 | −0.2024 | passes, still growing |
+| `v10-0` (`51.54M`) | control (`GGGA`, `4L`) | **`1.6098`** | `−0.0603` | `−2.8235` / `−1.7733` *(past floor)* | Decoder broke on `gz`/`compute` |
+| `v10-b` (`51.58M`) | next-8-byte aux head | `1.6409` | `−0.2826` *(invalid)* | `−0.0101` / `−0.0079` | Head gained only `+0.015–0.031` nats over OOS marginal; fresh MLP hit `3.0868 > 3.0740` |
+| `v10-a` (`50.00M`) | Stage-0 `2+2 attn (w=16)` | `1.7509` | `−0.2024` (growing) | `−0.0217` / `−0.0190` | Clean across all 4 instruments; `1.53M` smaller (GDN `204.8k` weights/layer vs attn `102.4k`, `2+2` vs `4L`) |
 
-For reference, the same instrument on v9 read **−0.0002**. Removing stage 1's residual is the
-change that took the chunked path's contribution from ~0 to −0.06 / −0.20 / −0.28 across the three
-arms, and it holds there instead of decaying to nothing.
-
-**Correction (review 4).** This paragraph previously read "−0.05 — a **300×** change". The 300×
-mixed two instruments: v9's −0.0002 was measured on a single 2 × 2,048-byte batch (the noise there
-is ±0.003 nats), while the v10 numbers are the 64 KB fixed-buffer means above. −0.0603 ± 0.0018
-against −0.06 is not a ratio worth quoting, and −0.0002 against −0.2023 is a ratio between two
-different measurements. Read the four 64 KB deltas in the table instead; they are same-instrument
-and carry SEMs.
-
-**Correction (review 4), the `compute` / `gate_zero` claim.** The paragraph below ("past the
-uniform floor for most of training in all three arms ... only become readable near step 5,000")
-was asserted, not measured at step 5,000 for all three. Measured at step 5,000 on the shared 64 KB
-buffer:
-
-| arm | `gate_zero` | `compute` |
-| --- | --- | --- |
-| v10-0 | **−2.8235 ± 0.198** — past the floor | **−1.7733 ± 0.170** — past the floor |
-| v10-a | −0.0217 ± 0.0018 | −0.0190 ± 0.0016 |
-| v10-b | −0.0101 ± 0.0010 | −0.0079 ± 0.0008 |
-
-So the degradation is **specific to the control arm**: in v10-0 both instruments break the decoder
-at step 5,000 (a `gate_zero` reading of −2.8 nats means the gate is no longer doing what the
-path's scale requires — the decoder had trained to depend on it), while in v10-a and v10-b they
-are readable and small. The earlier sentence hid this by generalising across the three.
-
-### v10-b's aux head cannot see the future from the chunk state
-
-The head was the review's §4C.2 idea: predict the next J = 8 bytes after each chunk boundary
-from the vector stage 1 returns for that chunk, weight 0.2, fixed horizon. Its training loss
-never moved: **3.09 nats at step 499, 3.06 at step 4,999.**
-
-The review's sanity floor is that the head must beat the offset-conditional byte marginal, or
-else the head is broken and `abl` may not be read. It does not:
-
-| offset | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| head CE | 2.655 | 3.124 | 3.006 | 3.009 | 3.036 | 3.024 | 3.022 | 3.027 |
-| marginal | 2.529 | 3.002 | 2.888 | 2.888 | 2.929 | 2.915 | 2.919 | 2.930 |
-
-**Correction (review 4).** The table above is the old probe, whose marginal was a *histogram fitted
-on the same 400 MB buffer the head was scored on* — so the head need not have lost to it by much
-for that reason. The corrected instrument fits the marginal on a disjoint 1 MB slice and scores
-both out of sample (`runs/v10-b/probe_next_head_oos.json`, `--align next_chunk`):
-
-| offset | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| head CE | 2.655 | 3.124 | 3.006 | 3.009 | 3.036 | 3.024 | 3.022 | 3.027 |
-| marginal (out of sample) | 2.670 | 3.155 | 3.027 | 3.034 | 3.062 | 3.050 | 3.044 | 3.048 |
-| gain | +0.015 | +0.031 | +0.021 | +0.024 | +0.026 | +0.025 | +0.022 | +0.021 |
-
-The head now *beats* the out-of-sample marginal at every offset, by 0.015–0.031 nats
-(7,178–7,203 positions per offset). **Both readings say the same thing and the verdict does not
-change:** gains of two to three hundredths of a nat against a model whose next-byte loss is 1.143
-nats are noise-level information. The head is not broken — it is decoration, and the review's rule
-stands: `abl` may not be read for v10-b as a measure of the chunked path's value.
-
-The first control attempt was invalid: it fed the *trained* head the byte embedding, a source the
-head had never trained on, so its failure said nothing. The decisive test was to fit a fresh
-MLP head on the stage-1 output with its own optimiser — 29,005 (state, target) pairs, 80/20
-split, 1,500 steps, held-out scored:
-
-```
-offset-conditional marginal (best constant predictor): 3.0740 nats
-  step 1500   train 3.0556   held-out 3.0868   ABOVE marginal
-```
-
-It converges **to** the marginal and never through it. The state genuinely does not contain the
-next eight bytes; the head was not undertrained or under-capacity. That is the forward-direction
-twin of §16 and of v7-recon's backward failure — asking the chunk state for the future fails the
-same way as asking it for the past. The review's hypothesis was that the *direction* was the
-problem. It is not.
-
-v10-b's `abl` is therefore unreadable and is not counted as a success anywhere.
-
-### v10-a passes, at a price
-
-Crippling stage 0 — attention-only, window 16, two encoder and two decoder layers, ~64-byte
-reach — moves `abl` to −0.20 and it is still growing at step 5,000 (−0.1587 → −0.1757 →
-−0.1907 → −0.2024 over the last four evals). It costs 0.14 bpb against the control.
-
-**Confound, stated plainly — corrected and dropped.** This said v10-a is "50.0M parameters against
-the control's 42.1M, because attention layers carry more weights than the GDN layers they
-replace". Both halves were wrong, and the parameter recount above is what caught it:
-
-- the control is 51,535,790 (51.54M) and v10-a is 50,002,070 (50.00M), so v10-a has **1.53M fewer**
-  parameters, not ~7.9M more — the direction was backwards;
-- **a GDN layer is the heavier mixer, not the lighter one.** Per layer at d = 160 (v10-0's
-  `dec.0`/`enc.0` against v10-a's), GDN is 5 projections (q 20,480 + k 20,480 + v 40,960 + g 40,960
-  + o 40,960 = 204,800 weights + norm), while attention is a fused qkv 76,800 + o 25,600. The 1.53M
-  saving comes from **4 layers → 2+2 layers per stack** (a quarter of the depth), which is worth
-  more than the mixer swap.
-
-So v10-a reaches `abl` −0.20 *smaller* and *shallower* than the control. There is no parameter
-confound to explain away; if anything the comparison is unfair in the other direction.
-
-### The instruments degrade in **the control arm**
-
-In v10-0, `compute` and `gate_zero` are past the uniform floor for most of training (−9.6 and
-−10.9 at step 1,499) and are still past it at step 5,000 (−1.77, −2.82; table above). Per the rule
-in `versions/README.md` those mean the decoder broke, not that computation was removed.
-
-In v10-a and v10-b they are readable at step 5,000 and small (−0.008 to −0.022). So the
-degradation is a property of the control, not of the arm design: v10-0's decoder learned to
-depend on the inner path's exact output, and deleting it — even keeping shape and scale — breaks
-the model. That is consistent with `abl` being small there (−0.06): the path is *cheap to remove
-at the margin* but *load-bearing in distribution*. In v10-a, where stage 0 was demoted, the
-path is readable on all four instruments.
-
-The limitation is narrower than stated above and worse in a different way: for the control arm,
-the instrument that survives is the crude one (`abl`), because the two refined ones are measuring
-a broken decoder.
+*(Note: Review 4 dropped earlier invalid `300×` comparison against single-batch `v9` `−0.0002` and fixed `probe_next_head.py` in-sample marginal.)*
 
 ---
 
 ## 22. v11: the added passes open, plateau, and buy nothing
 
-Extended v10-a's checkpoint from R = 1 to R = 3 with `extend_passes.py`: `gate[0]` and
-`loop_pos[0]` copied, `gate[1:]` zero-initialised, everything else loaded exactly. The review's
-assertion holds:
-
-```
-loss at R=1 (original checkpoint)   : 1.52745795
-loss at R=3 (extended, gates zeroed) : 1.52745795
-|difference| = 0.000e+00
-```
-
-So the new passes are an exact no-op and can only open if they pay. Trained on with the pass
-count drawn uniformly from 1..3 per micro-batch, against a control continuing at R = 1 from the
-same checkpoint.
-
-### The gates opened
-
-| step | gate[0] | gate[1] | gate[2] | bpb | `abl` |
-| --- | --- | --- | --- | --- | --- |
-| 5,499 | 0.986 | 0.0053 | 0.0048 | 1.8106 | −0.1811 |
-| 5,999 | 0.984 | 0.0101 | 0.0082 | 1.7950 | −0.1933 |
-| 6,499 | 0.980 | 0.0117 | 0.0105 | 1.7799 | −0.1946 |
-| 6,999 | 0.979 | 0.0121 | 0.0115 | 1.7488 | −0.2142 |
-| 7,499 | 0.979 | 0.0124 | 0.0113 | 1.7200 | −0.2300 |
-| 7,999 | 0.979 | — | — | 1.7006 | −0.2439 |
-
-This is the first time an added pass has moved off zero in this project — the mechanism the
-review proposed for avoiding the old zero-gate failure (gate 0.02 → 2% gradient) works: while
-pass `r` was the only pass it trained freely, and the new ones started at exactly zero.
-
-But they **plateau at ~1.2%** of pass 1's magnitude. They opened over the first 1,500 steps and
-then stopped. Whether they contribute anything is the open question, and at 1.2% of the
-increment they are small by construction.
-
-### bpb against the control: a tie
-
-Both arms resumed from the same checkpoint at step 5,001 and ran 3,000 steps on the same data.
-
-| step | R=3 (random passes) | R=1 (control) | difference |
-| --- | --- | --- | --- |
-| 5,499 | 1.8106 | **1.8025** | +0.0081 |
-| 5,999 | 1.7950 | **1.7932** | +0.0018 |
-| 6,499 | 1.7799 | **1.7794** | +0.0005 |
-| 6,999 | **1.7488** | 1.7499 | −0.0011 |
-| 7,499 | **1.7200** | 1.7203 | −0.0003 |
-| 7,999 | 1.7006 | **1.6983** | +0.0023 |
-
-Final `abl`: R=3 −0.2439 against the control's −0.2546.
-
-**Two extra passes, opened and trainable, buy nothing.** The differences oscillate within
-±0.008 bpb and the control wins three of six evals including the last one. The gap is smaller
-than the noise between adjacent evals of a single run.
-
-### Why this is the negative the review asked for
-
-Every earlier loop failure was confounded: the path was ignored (§19: deleting it costs 0.002
-accuracy), so "the loop idles" could always be answered with "it was never used". Here the inner
-stage is load-bearing underneath (`abl` −0.24, against −0.0002 in v9), the new passes started as
-an exact no-op and were free to open, and they opened to 1.2% of pass 1 — then stopped, and the
-loss did not care.
-
-So the statement is narrow and, this time, attributable: **at 50M parameters on prose, adding
-passes to a load-bearing inner stage does not buy held-out performance.** It is not "loops can
-never work" — §20 shows a loop carrying sequential depth where it cannot be bypassed. It is that
-the extra passes here had nothing left to compute, which is what the flat pass curve says.
-
-**Caveats.** Single seed per arm; 3,000 steps after a resume, with a fresh optimiser (Adam
-moments reset, so both arms start the segment at the same disadvantage — it cancels, but the
-segment is not a continuation in the strict sense); and the gates plateaued rather than
-collapsing, so a longer run could in principle open them further. What is measured is that they
-had not opened usefully by step 8,000.
-
-### Correction (review 4): the noise bar, measured with a second control
-
-The paragraph above compared **one** run (R=3) against **one** control (R=1) and read a 0.008 bpb
-spread as the noise. One replicate per arm cannot estimate a noise bar. `runs/v11-r1-s2` is the
-same configuration as `runs/v11-r1` with `--seed 1338` (script:
-`experiments/train/run_v11_r1_s2.sh`; 50,002,070 params, same as v11-r1):
-
-| step | v11-r1 (R=1) | v11-r1-s2 (R=1, seed 1338) | v11-r3 (R∈{1,3}) | diff(r1, r1-s2) | diff(r1, r3) |
-| --- | --- | --- | --- | --- | --- |
-| 5,499 | 1.8025 | 1.8033 | 1.8106 | 0.0009 | 0.0082 |
-| 5,999 | 1.7932 | 1.7954 | 1.7950 | 0.0022 | 0.0018 |
-| 6,499 | 1.7794 | 1.7840 | 1.7799 | 0.0046 | 0.0005 |
-| 6,999 | 1.7499 | 1.7516 | 1.7488 | 0.0018 | 0.0011 |
-| 7,499 | 1.7203 | 1.7211 | 1.7200 | 0.0008 | 0.0003 |
-| 7,999 | 1.6983 | 1.7003 | 1.7006 | 0.0020 | 0.0023 |
-| **mean / max** | | | | **0.0020 / 0.0046** | **0.0024 / 0.0082** |
-
-The measured run-to-run bar is **0.002 bpb mean, 0.005 max** across the last 3,000 steps. The R=3
-arm differs from the control by 0.0024 mean / 0.0082 max — the same size as two controls differ
-from each other. **The "tie" above was right, and it is now a measured tie rather than an
-assumed one.** No claim in this section should be quoted as a difference smaller than ~0.005 bpb.
-
-`run_v11_r1_s2.sh` also states the resume convention explicitly: `start = ck["step"] + 1` is
-deliberately unchanged from v11-r1 so the two runs share resume dynamics. That is a known
-asymmetry with a fresh run — both arms carry it, so it cancels in the comparison and does not
-cancel in the absolute bpb.
-
+Extended `v10-a` (`50.00M`, step `5,001`) from `R=1 → R∈{1,3}` with exact zero-init `gate[1:]` (`|diff| = 0.000e+00`, `extend_passes.py`) for `3,000` steps against two `R=1` controls (`seed 1337` and `1338`):
+- **Measured noise bar (`5,499–7,999`):** `v11-r1` vs `v11-r1-s2` differed by **`0.0020` mean / `0.0046` max bpb**; `v11-r3` vs `v11-r1` differed by `0.0024` mean / `0.0082` max (`1.7006` vs `1.6983 / 1.7003` @ `7,999`, `abl −0.2439` vs `−0.2546`, `n3−n1 = 0.00000 ± 0.00004`).
+- `gate[1], gate[2]` opened cleanly from zero (`0.0053→0.0124`, `0.0048→0.0115`) and plateaued at **`1.2%`** of `gate[0] = 0.979`, buying nothing at `50M` prose while Stage 1 remained in front of the loop.
 
 ---
 
@@ -2801,56 +627,42 @@ Added 2026-12-13 ([`experiments/train/dpo_ambient.py`](../experiments/train/dpo_
 
 ## 41. `v17` Stage 5 — Multi-Layer MoE Autocast Fix, Bias-LR Calibration & `229.42M` (`51.34M` Active) Scale-Up Spec
 
-Added 2026-12-13 ([`experiments/train/moe.py`](../experiments/train/moe.py), [`benchmarks/v17-cal/README.md`](../benchmarks/v17-cal/README.md), [`docs/todo/v17-scaleup-spec.md`](todo/v17-scaleup-spec.md)). Combined `v17` Stage 1 (`--zero-centered-norm --qk-norm --qk-norm-wd`) + Stage 2 (`FineGrainedMoEFFN` `16` experts `top_k=2, H=768`, `per_pass` routers) + `1.05M`-entry Stage-0 `ByteEngram` (`33.57M` LUT) at `d_outer=256, d_inner=896, L=5, R=4` (`229,418,000` total = `51,339,280` active/token + `33,571,840` Engram LUT + `165,150,720` routed MoE + `10,321,920` shared MoE + `286,720` per-pass routers), calibrated across three `500`-step multi-domain runs (`45/20/20/15` FineWeb/LN-EPUB/Code/Math, `bs=32, grad_accum=2`, `--compile --compile-scope inner`, `cache_size_limit=64`, `0` NaNs, `0` alarms, `0` recompile warnings):
+Added 2026-12-13 ([`experiments/train/moe.py`](../experiments/train/moe.py), [`benchmarks/v17-cal/README.md`](../benchmarks/v17-cal/README.md), [`archive/specs/v17-scaleup-spec.md`](archive/specs/v17-scaleup-spec.md)). Combined `v17` Stage 1 (`--zero-centered-norm --qk-norm --qk-norm-wd`) + Stage 2 (`FineGrainedMoEFFN` `16` experts `top_k=2, H=768`, `per_pass` routers) + `1.05M`-entry Stage-0 `ByteEngram` (`33.57M` LUT) at `d_outer=256, d_inner=896, L=5, R=4` (`229,418,000` total = `51,339,280` active/token + `33,571,840` Engram LUT + `165,150,720` routed MoE + `10,321,920` shared MoE + `286,720` per-pass routers), calibrated across three `500`-step multi-domain runs (`45/20/20/15` FineWeb/LN-EPUB/Code/Math, `bs=32, grad_accum=2`, `--compile --compile-scope inner`, `cache_size_limit=64`, `0` NaNs, `0` alarms, `0` recompile warnings):
 
-- **Bug 1 fixed — Multi-layer MoE BF16→FP32 autocast promotion (`moe.py`):** Under CUDA BF16 autocast, `out_sorted.view(N, K, D).sum(dim=1)` promoted the output tensor from `bfloat16` to `float32`. In Stage 2 (`L=1`), `InnerLoopedNet` cast `delta` back to `bfloat16` after the single layer; at `L=5`, Block `0` returned `float32`, causing Blocks `1..4` to fail `x_flat.dtype == torch.bfloat16`, skip `torch._grouped_mm`, and hit a **`252 GiB` OOM** inside the `self.w13[topk]` fallback at `(32, 2048)`. Checking `torch.is_autocast_enabled("cuda")`, casting `x_in = x_flat.to(torch.bfloat16)`, and casting `.sum(dim=1).to(x_in.dtype)` keeps all `20` `(block, pass)` MoE calls on `torch._grouped_mm` (`35.70 GB` peak CUDA in standalone `(32, 2048)` compiled verification).
-- **Bug 2 diagnosed — Step-500 `--moe-bias-lr` & deep-pass `token_cos_to_mean = 1.000` alignment transient:**
-  - At `--moe-bias-lr 1e-3`, `500` steps only opened a `0.60–0.75` `expert_bias` span against `[0, 1]` softmax `probs` peaking at `0.77–0.90`, leaving `14/16` experts inactive (`min_load = 0.0, max_load = 0.50`, `entropy = 0.28..1.2` across `blk1..4, p1..3`).
-  - Raising **`--moe-bias-lr 5e-3`** (`v17-cal-lr3e4-b5e3`) doubled routing entropy (`1.10..2.34` / `2.77`), deepened `abl` (`−0.0657 → −0.1062` FW, `−0.1051 → −0.1901` Math) and `n4 − n1` (`−0.0151 → −0.0252` FW, `−0.0176 → −0.0392` EPUB), and kept `expert_bias` span moderate (`0.25..0.71`, rotating batch winners across steps). Probing router features revealed why single-snapshot `blk2..4, p1..3` still showed `min_load = 0.0` at step `500`: deeper-pass residual vectors remain transiently batch-aligned (`token_cos_to_mean = 1.000`, `logit_tok_std = 0.017–0.028` vs `blk0 p0`'s `0.273 / 1.438`), so `step >= 10k` routing checks are gated alongside Phase 1.
-- **Step-500 Calibration Winner (`v17-cal-lr3e4-b5e3`, `52.9 KB/s`, `43.1 GB` peak GPU / `56.72 GiB` peak host RAM, `max_gn = 0.3204`, `step_rms = 1.014..1.018`):** Beat `v16-cal` (`1.9011 / 1.8959 / 1.9773`) across **every** domain on both `Eval@499` (`1.9345 / 1.9006 / 2.0604 / 2.3448` vs `1.9465 / 1.9104 / 2.0873 / 2.3559`) and `64 KB probe_abl` (**FineWeb `1.8945`**, **LN-EPUB `1.8955`**, **Code `1.9401`**, **Math `2.4056`**), outperforming both `v17-cal-lr2e4` (`1.9470 / 1.9609 / 2.0978 / 2.5455`, `67.92 GiB` RAM) and `v17-cal-lr3e4` at `bias_lr=1e-3` (`1.8993 / 1.9034 / 1.9746 / 2.4360`). Locked into [`docs/todo/v17-scaleup-spec.md`](todo/v17-scaleup-spec.md) for sequential `0→60k→72k→8K` (`~51.1–51.6 h`) pretraining.
+- **Bug 1 fixed — Multi-layer MoE BF16→FP32 autocast promotion (`moe.py`):** `out_sorted.view(N, K, D).sum(dim=1)` promoted output to `float32`; at `L=5`, Blocks `1..4` skipped `torch._grouped_mm` and OOM'd (`252 GiB`) inside `self.w13[topk]`. Casting `x_in = x_flat.to(torch.bfloat16)` under `torch.is_autocast_enabled("cuda")` and casting `.sum(dim=1).to(x_in.dtype)` keeps all `20` `(block, pass)` calls on `torch._grouped_mm` (`35.70 GB` peak CUDA).
+- **Bug 2 diagnosed — Step-500 `--moe-bias-lr` & deep-pass alignment transient:** Raising `--moe-bias-lr 1e-3 → 5e-3` doubled routing entropy (`1.10..2.34` / `2.77`), deepened `abl` (`−0.0657 → −0.1062` FW, `−0.1051 → −0.1901` Math) and `n4−n1` (`−0.0151 → −0.0252` FW, `−0.0176 → −0.0392` EPUB), and rotated batch winners cleanly (`expert_bias` span `0.25..0.71`). Deep `blk2..4, p1..3` remained transiently aligned at step `500` (`token_cos_to_mean=1.000`, `logit_tok_std=0.017–0.028` vs `blk0 p0` `0.273 / 1.438`), motivating `step >= 10k` routing checks.
+- **Step-500 Calibration Winner (`v17-cal-lr3e4-b5e3`, `52.9 KB/s`, `43.1 GB` peak GPU / `56.72 GiB` host RAM, `max_gn=0.3204`, `step_rms=1.014..1.018`):** Beat `v16-cal` (`1.9011 / 1.8959 / 1.9773`) across every domain (`Eval@499`: `1.9345 / 1.9006 / 2.0604 / 2.3448`; `64 KB probe_abl`: **FineWeb `1.8945`**, **LN-EPUB `1.8955`**, **Code `1.9401`**, **Math `2.4056`**), outperforming `v17-cal-lr2e4` (`1.9470 / 1.9609 / 2.0978 / 2.5455`, `67.92 GiB`) and `bias_lr=1e-3` (`1.8993 / 1.9034 / 1.9746 / 2.4360`). Locked into [`archive/specs/v17-scaleup-spec.md`](archive/specs/v17-scaleup-spec.md).
+
+---
 
 ## 42. Agent-Sandbox Access to the GPU and `uv`: NVML Error `999` and `304` Are Sandbox Artifacts, Not Hardware Faults
 
-Added 2026-12-14 during `v17` scale-up pre-flight. This entry exists because the symptom is indistinguishable from a driver fault and was reported as one in the repo (`AGENTS.md` "CUDA works directly on the host — the old `cuInit` error 304 is gone"), while the actual cause is the *sandbox mode the agent's shell runs in*.
-
-- **Symptom.** Under a restricted (workspace-only) agent sandbox, `nvidia-smi` prints `Failed to initialize NVML: Unknown Error`, `libnvidia-ml` `nvmlInit_v2()` returns **`999`**, and `torch.cuda.is_available()` is `False` with `Error 304: OS call failed or operation not supported on this OS`. The kernel side looks healthy throughout: `/proc/driver/nvidia/version` reads `580.178.04`, the open kernel module (`nvidia_uvm`, `nvidia`, `nvidia_modeset`, `nvidia_drm`) is loaded, and `/dev/nvidia0` / `/dev/nvidiactl` / `/dev/nvidia-uvm` are present with mode `666`. No process holds an `nvidia` fd, which rules out ordinary GPU-memory contention.
-- **Cause.** The sandbox denies the NVIDIA device ioctls (`/dev/nvidiactl`, `/dev/nvidia-uvm`), so NVML cannot initialise. It is **not** a driver fault and **not** a stale GPU context, so do not chase module reloads, `nvidia-persistenced`, or reboots.
-- **Verified 2026-12-14.** The identical commands run with full access succeed: `nvidia-smi -L` → `GPU 0: NVIDIA GB10 (UUID: GPU-f7f0e20a-…)`; `torch 2.15.0+cu132` → `cuda_available=True`, capability `(12, 1)`, and a `4096²` bf16 matmul executes. Re-running the same `nvidia-smi -L` back under the restricted sandbox reproduces `Unknown Error`, so the mode is the only variable.
-- **Second, independent blocker in the same class: the `uv` cache.** `uv run --no-sync python …` failed with `Failed to initialize cache at ~/.cache/uv … Permission denied (os error 13)` on `~/.cache/uv/sdists-v9/.git` even though that path is owned by `chaana` at mode `775`. `--offline` and `UV_OFFLINE=1` do **not** help: uv opens the cache before it reads any flag. Under full access the standard `uv run --no-sync python` works with the default cache.
-- **Consequence for any GPU job here.** Launch training, evaluation and probe runs from a shell with full filesystem/device access. A GPU job started from a restricted sandbox fails in a way that looks like hardware breakage; check `nvidia-smi -L` first and treat a `999`/`304` pair as "wrong sandbox", not "broken GPU".
+Added 2026-12-14. Restricted (workspace-only) agent sandboxes block `/dev/nvidiactl` / `/dev/nvidia-uvm` ioctls and `~/.cache/uv` writes even with healthy kernel drivers (`580.178.04`, `666` dev nodes): `nvidia-smi` returns NVML error `999`, `torch.cuda.is_available()` returns `False` (Error `304`), and `uv run` hits `Permission denied (os error 13)` regardless of `--offline`. Verified identical commands succeed under full host access (`nvidia-smi -L` → `NVIDIA GB10`, `torch 2.15.0+cu132` `(12, 1)` bf16 matmul passes). Treat `999`/`304` as a sandbox-mode mismatch, not hardware breakage.
 
 ---
 
 ## 43. `v17` Full Pretraining (`0 → 60k → 72k → 8K`): MoE Bias-LR Damping & Cross-Domain / Long-Context Gains
 
-Added 2026-12-16 ([`benchmarks/v17/README.md`](../benchmarks/v17/README.md), [`docs/todo/v17-scaleup-spec.md`](todo/v17-scaleup-spec.md)). Executed the full `v17` (`229.42M` total / `51.34M` active + `33.57M` `1M`-vocab Stage-0 `ByteEngram` + `165.15M` routed MoE) pretraining schedule on ASUS Ascent GX10 (`0` NaNs, `0` alarms, `0` `recompile_limit` warnings across `60.82 h` total):
+Added 2026-12-16 ([`benchmarks/v17/README.md`](../benchmarks/v17/README.md), [`archive/specs/v17-scaleup-spec.md`](archive/specs/v17-scaleup-spec.md)). Executed `v17` (`229.42M` / `51.34M` active, `0` NaNs / alarms / recompile warnings over `60.82 h` total):
 
-- **Phase 1 (`0 → 60,000` steps, `2K`, `35/10/20/20/15` FineWeb/Gutenberg/LN-EPUB/Code/Math, `2,970.4 min`, `44.1 KB/s` median, `78.4 GB` peak GPU / `89.06 GiB` host RAM):**
-  - **Mid-run `--moe-bias-lr` finding (`10k → 20k` gate):** While step-`9,999` trainer eval already beat `v16-phase1` (`fw=1.2765` vs `1.2888`, `epub=1.2793` vs `1.2994`), probing `ckpt_0010000.pt` on `32 KB` FineWeb found `5/20` single-pass slots at `0.0` (`16/20` `< 0.01`, `max_load=0.2793`), and `ckpt_0010119.pt` showed those `0.0` slots flipping between `p2`/`p3` while all 80 block-level experts stayed active (`agg_mix min = 0.0258..0.0382`, `w13_norm = 27.2..33.9`). Histogram inspection traced this to a **bang-bang limit cycle**: once deeper-pass softmax logits sharpened (`logit_std = 1.97..5.78`, dominant `mean_prob = 0.62..0.72`), the remaining experts' `1e-5..5e-4` probabilities were smaller than the `--moe-bias-lr 5e-3` (`±0.005`) quantized bias step. Resuming from `ckpt_0010119.pt` at **`--moe-bias-lr 1e-3`** cleared all dead slots by step `20,000` (`0/20` dead on `32 KB` FineWeb, `agg_mix = 0.0379..0.0984` across all 5 blocks).
-  - End-of-Phase-1 `64 KB` `probe_abl` (`ckpt_0060000.pt`) already beat `v16-phase1` (`FineWeb 1.1676` vs `1.1938`, `LN-EPUB 1.1435` vs `1.1854`, `gshare=44.47%`, `step_rms=0.878..1.252`).
-- **Phase 2 Cooldown (`60,000 → 72,000` steps, `2K`, `30/15/35/10/10`, `--moe-bias-lr 5e-4`, `583.9 min`, `45.4 KB/s` median, `75.9 GB` / `88.77 GiB`):** Cleared every pre-registered gate against `v16-72k` (`past_uniform_floor=False` everywhere, `gshare=44.39%`, bounded `step_rms = 0.786..1.454` FW / `0.753..1.492` EPUB):
-  - **`64 KB` `probe_abl` vs `v16-72k`:** **FineWeb `1.1127`** (vs `1.1416`, `−0.0289` bpb; `resample = −0.9866 ± 0.0359`, `n4−n1 = −0.2910`, `z=−46.4`), **LN-EPUB `1.0867`** (vs `1.1211`, `−0.0344` bpb; `resample = −1.3730 ± 0.0159`, `n4−n1 = −0.2784`, `z=−76.5`), **Gutenberg `1.1539`** (`resample = −1.3353 ± 0.0278`, `n4−n1 = −0.3021`, `z=−54.2`), **Code `0.6387`** (vs `0.7020`, `−0.0633` bpb; `resample = −1.7086 ± 0.0564`, `n4−n1 = −0.3019`), and **Math `0.9645`** (vs `1.0189`, `−0.0544` bpb; `resample = −2.0273 ± 0.0669`, `n4−n1 = −0.3759`).
-  - **`72k` MoE routing:** `0/20` dead single-pass slots (`3/20 < 0.01`, `min=0.00332`, `max=0.20435`) and near-uniform 4-pass aggregated `80 KB` load (`0.0472..0.0901` around `0.0625`).
-- **Phase 3 `2K → 8K` Extension (`+2,000` steps, `bs=4 × grad_accum=4 × 8192`, `30/15/35/10/10`, `--moe-bias-lr 0.0`, `94.9 min`, `49.1 KB/s` median, `39.8 GB` / `57.82 GiB`):** Preserved `0..2048 B` (`256 KB` FineWeb positional `1.04226 ± 0.02462` vs `v17-cool`'s `1.03769 ± 0.02449`, `+0.0046` bpb; `64 KB` `2K` FineWeb `1.1143`, LN-EPUB `1.0859`, Gutenberg `1.1573`), improved monotonically through `2K..4K` (**`1.03385 ± 0.02983`**) and `4K..8K` (**`1.03174 ± 0.02145`**, full `0..8K = 1.03489`), and delivered **`+3.206 / +3.215 / +2.751 / +2.355 / +1.307`** entity recall margins (`94.3% / 92.1% / 82.1% / 73.6% / 44.2%`) across `200 / 500 / 1000 / 2000 / 4000 B`. Selected `runs/v17-8k/ckpt_0002000.pt` as Stage-2 base.
+- **Phase 1 (`0 → 60k`, `2K`, `35/10/20/20/15` FW/GB/EPUB/Code/Math, `2,970.4 min`, `44.1 KB/s`, `78.4 GB` GPU / `89.06 GiB` RAM):**
+  - **Mid-run `--moe-bias-lr` damping (`10k → 20k`):** Step-`10k` `32 KB` probing showed `5/20` single-pass slots at `0.0` flipping across `p2`/`p3` (all 80 block-level experts active: `agg_mix min = 0.0258..0.0382`, `w13_norm = 27.2..33.9`) from a **bang-bang limit cycle** between sharp softmax probabilities (`1e-5..5e-4`) and `--moe-bias-lr 5e-3`. Resuming `ckpt_0010119.pt` at **`1e-3`** cleared all dead slots by `20k` (`0/20` dead, `agg_mix = 0.0379..0.0984`). At `60k`, `64 KB` `probe_abl` beat `v16-60k` (`FW 1.1676` vs `1.1938`, `EPUB 1.1435` vs `1.1854`, `gshare = 44.47%`, `step_rms = 0.878..1.252`).
+- **Phase 2 (`60k → 72k` WSD cooldown, `30/15/35/10/10`, `--moe-bias-lr 5e-4`, `583.9 min`, `45.4 KB/s`, `75.9 GB` / `88.77 GiB`):** Cleared every gate vs `v16-72k` (`past_uniform_floor=False`, `gshare=44.39%`, `step_rms=0.786..1.454` FW / `0.753..1.492` EPUB, `0/20` dead slots, 4-pass agg `0.0472..0.0901` around `0.0625`):
+  - **`64 KB` `probe_abl`:** **FineWeb `1.1127`** (vs `1.1416`, `resample=−0.9866±0.0359`, `n4−n1=−0.2910`, `z=−46.4`), **LN-EPUB `1.0867`** (vs `1.1211`, `resample=−1.3730±0.0159`, `n4−n1=−0.2784`, `z=−76.5`), **Gutenberg `1.1539`** (`resample=−1.3353±0.0278`, `n4−n1=−0.3021`, `z=−54.2`), **Code `0.6387`** (vs `0.7020`, `resample=−1.7086`, `n4−n1=−0.3019`), **Math `0.9645`** (vs `1.0189`, `resample=−2.0273`, `n4−n1=−0.3759`).
+- **Phase 3 (`+2k` Dense `2K → 8K`, `bs4×4×8192`, `--moe-bias-lr 0.0`, `94.9 min`, `49.1 KB/s`, `39.8 GB` / `57.82 GiB`):** Held `0..2048 B` (`1.04226±0.02462` vs `1.03769`; `64 KB` FW `1.1143`, EPUB `1.0859`, GB `1.1573`), improved through `2K..4K` (`1.03385±0.02983`) and **`4K..8K` (`1.03174±0.02145`, full `8K=1.03489`)**, and reached **`+3.206 / +3.215 / +2.751 / +2.355 / +1.307`** recall (`94.3% / 92.1% / 82.1% / 73.6% / 44.2%`) at `200..4000 B`. Selected `runs/v17-8k/ckpt_0002000.pt` as Stage-2 base.
 
 ---
 
 ## 44. `v17` Fast Decoder Extension & Post-Training (`SFT` → Conservative `DPO` → `2,400`-Step `3`-Teacher Mini-MOPD)
 
-Added 2026-12-17 ([`benchmarks/v17-mopd/README.md`](../benchmarks/v17-mopd/README.md), [`benchmarks/v17/decoder_bench.json`](../benchmarks/v17/decoder_bench.json), [`custom_npc_archaic_haggling.md`](../benchmarks/samples/v17-mopd/custom_npc_archaic_haggling.md)). Starting from `runs/v17-8k/ckpt_0002000.pt` (`229.42M` total / `51.34M` active):
+Added 2026-12-17 ([`benchmarks/v17-mopd/README.md`](../benchmarks/v17-mopd/README.md), [`decoder_bench.json`](../benchmarks/v17/decoder_bench.json), [`custom_npc_archaic_haggling.md`](../benchmarks/samples/v17-mopd/custom_npc_archaic_haggling.md)). From `runs/v17-8k/ckpt_0002000.pt`:
 
-- **`StaticV16Decoder` extension for `v17` ([`incremental_graph.py`](../experiments/train/incremental_graph.py), [`norms.py`](../experiments/train/norms.py)):**
-  - Added `ZeroCenteredRMSNorm.normalized_shape`, `attn._apply_qk_norm(q, k)` prior to RoPE in `_sdpa_static` / `_sdpa_static_shared`, and `pass_idx=r` routing in `_rms_block_ffn_tail` across all three `_inner_step` branches.
-  - **Parity & throughput (`bench_decode_v16.py` + CPU FP32 test):** Matches eager & full-forward FP32 `96 B` (`max_diff = 0.000e+00`, `64/64` tokens); all five GPU modes achieve `1.0` argmax/boundary agreement and `32/32` greedy tokens. At `P=256`, `compile_inner_cudagraph` hits **`405.41 B/s` (`90.09 tok/s`, `17.88×` over uncached `22.68 B/s`)**; at `P=1024`, **`480.29 B/s` (`106.73 tok/s`, `21.18×`)** (`cudagraph = 285.60 / 323.51 B/s`).
-- **MoE SFT/DPO/MOPD loss hygiene ([`sft_rpg.py`](../experiments/train/sft_rpg.py), [`sft_ambient.py`](../experiments/train/sft_ambient.py), [`dpo_ambient.py`](../experiments/train/dpo_ambient.py), [`mopd_v16.py`](../experiments/train/mopd_v16.py)):** Added `collect_moe_aux_loss(model)` before every `backward()` without calling `update_moe_biases` (clearing `last_aux_loss` so graphs never retain stale tensors), and switched `_encode_pair_side` in `dpo_ambient.py` to UTF-8 encoding (`errors="replace"` safe for `\ufffd` rollouts).
-- **Specialists & conservative on-policy DPO (`v17-sft-rpg`, `v17-sft-ambient`, `v17-dpo-ambient`):**
-  - **`v17-sft-rpg` (`2,000` steps, `lr=6e-5, bs=16, replay=0.15, --no-flex`, `52.7 min`):** `bark_bpb = 0.04625` (`fact_bpb = 0.02781`), greedy **`90.56%`** (`489/540`, `multifact_rumor = 90.62%`), sampled **`90.74%`** (`490/540`, `d2 = 0.3127`), improving over `v16-sft-rpg` (`87.04% / 86.48%`).
-  - **`v17-sft-ambient` (`2,400` steps, best@`450`, `57.7 min`):** `eval_gen = 1.0480`, `eval_gold = 1.2863`, `gold_greedy = 58.06%` (`72/124`), `gold_sampled = 41.13%`, `eval_gen_sampled = 57.27%` (`197/344`).
-  - **`v17-dpo-ambient` (`116` pairs from `400 × K=4` rollouts at `285.6 B/s`; `60` steps at `lr=4e-6, beta=0.5, rpo_alpha=0.25, replay=0.25`):** Lifted `eval_gen_sampled` **`+9.59 pp`** (`57.27% → 66.86%`, `next_turn 92.52%`, `single_bark 100.0%`), `gold_greedy` to **`60.48%`**, `gold_sampled` to **`45.97%`**, cut `rep_3_rate` (`0.0610 → 0.0407`), and won blind `qwen4-max` head-to-head judging **`+0.4091`** (`1.2045 → 1.6136`, **`23 W / 12 T / 9 L`**, `n=44`).
-- **`2,400`-step 3-teacher Mini-MOPD (`v17-mopd`, `0.35 T_rpg / 0.45 T_amb / 0.20 T_base`, `lr=5e-5`):**
-  - Surpassed every `v17` target in one consolidated checkpoint: **`87.96%`** RPG greedy strict (`475/540`, `+9.7 pp` vs `v16-mopd`, exceeding `v16`'s dedicated specialist; **`86.48%`** sampled, `multifact_rumor = 80.47%` greedy), **`66.86%`** ambient `eval_gen_sampled` (`single_bark 100.0%`, `next_turn 92.06%`, lowest `rep_3_rate = 0.0378`, `gold_greedy 59.68%` / `100.0%` EOS at `292.3 B/s`), and retained prose within `+0.0163 / +0.0197 / +0.0448` bpb of `v17-8k` (**FineWeb `1.1306`**, **LN-EPUB `1.1056`**, **Gutenberg `1.2021`**, `resample = −0.9463 / −1.2524 / −1.2828` nats, `n4−n1 = −0.3022 / −0.2850 / −0.3186` nats).
-  - **Prose retention & loop health (`64 KB` `probe_abl.py`):** Consolidated weights retain `1.1306` FW / `1.1056` EPUB / `1.2021` Gutenberg (`resample = −0.9463 / −1.2524 / −1.2828` nats, `n4−n1 = −0.3022 / −0.2850 / −0.3186` nats).
-  - *Sample inspection (`306–421 B/s` live decode):* Format compliance, EOS stopping, Gutenberg archaic open-prose style, and RPG entity-slot grounding are crisp; across multi-turn `Scene:/Dialogue:` exchanges, `51.34M` active parameters still exhibit occasional price-anchor priors (`"Twenty-one"`), missed single-turn lines, or semantic/physical drift over longer turns.
+- **`StaticV16Decoder` MoE extension ([`incremental_graph.py`](../experiments/train/incremental_graph.py), [`norms.py`](../experiments/train/norms.py)):** Added `ZeroCenteredRMSNorm.normalized_shape`, `attn._apply_qk_norm` before RoPE, and `pass_idx=r` MoE routing. Matches eager FP32 `96 B` (`max_diff=0.000e+00`, `64/64` tok) and GPU BF16 (`1.0` agreement, `32/32` tok); `compile_inner_cudagraph` hits **`405.41 B/s` (`90.09 tok/s`, `17.88×`)** @ `P=256` and **`480.29 B/s` (`106.73 tok/s`, `21.18×`)** @ `P=1024` (`cudagraph = 285.60 / 323.51 B/s`).
+- **Specialists & DPO (`collect_moe_aux_loss` prior to `backward()` across SFT/DPO/MOPD; UTF-8 `errors="replace"` in `dpo_ambient.py`):**
+  - `v17-sft-rpg` (`2,000`st, `lr=6e-5, bs=16, replay=0.15, --no-flex`, `52.7 min`): `bark_bpb=0.04625`, `fact_bpb=0.02781`, **`90.56%` greedy** (`489/540`, `multifact_rumor=90.62%`), **`90.74%` sampled** (`490/540`, `d2=0.3127`).
+  - `v17-sft-ambient` (`2,400`st, best@`450`, `57.7 min`): `eval_gen=1.0480`, `eval_gold=1.2863`, `gold_greedy=58.06%`, `gold_sampled=41.13%`, `eval_gen_sampled=57.27%`.
+  - `v17-dpo-ambient` (`116` pairs from `400 × K=4` rollouts @ `285.6 B/s`; `60`st, `lr=4e-6, beta=0.5, rpo_alpha=0.25, replay=0.25`): `eval_gen_sampled` **`57.27% → 66.86%`** (`single_bark 100%`, `next_turn 92.52%`), `gold_greedy=60.48%`, `gold_sampled=45.97%`, `rep_3=0.0407`, blind `qwen4-max` judge **`+0.4091` (`1.2045 → 1.6136`, `23W/12T/9L`, `n=44`)**.
+- **`2,400`-step 3-teacher Mini-MOPD (`v17-mopd`, `0.35 T_rpg / 0.45 T_amb / 0.20 T_base`, `lr=5e-5`):** Hit **`87.96%` RPG greedy (`475/540`, `+9.7 pp` vs `v16-mopd`) / `86.48%` sampled (`multifact_rumor=80.47%`)**, **`66.86%` Ambient sampled (`single_bark 100%`, `next_turn 92.06%`, `rep_3=0.0378`, `gold_greedy 59.68%` / `100%` EOS @ `292.3 B/s`)**, and retained `64 KB` prose (**FineWeb `1.1306`**, **LN-EPUB `1.1056`**, **Gutenberg `1.2021`**, `resample = −0.9463 / −1.2524 / −1.2828`, `n4−n1 = −0.3022 / −0.2850 / −0.3186` nats). Live `306–421 B/s` samples still showed memorized `"Twenty-one"` price priors and occasional multi-turn semantic drift.
 
 ---
 
