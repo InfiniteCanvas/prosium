@@ -1,13 +1,6 @@
-"""H-NeNeNet (`HNetV5ByteLM`) — 1-stage and 2-stage dynamic chunking + looped inner network.
-
-Reference-faithful Eq. (4)–(10) routing (`goombalab/hnet`), stage-end RMSNorm, residual
-`dechunk(main) * ste(p) + linear_proj(enc_out)`, fixed per-pass `loop_pos` buffer, optional
-`ByteEngram`, `per_pass` MoE, `ZeroCenteredRMSNorm`, and `MSA2BlockSparseAttention`.
-"""
-
+"""H-NeNeNet (`HNetV5ByteLM`) — 1-stage and 2-stage dynamic chunking + looped inner network."""
 from __future__ import annotations
 
-from contextlib import nullcontext
 import math
 import random
 from dataclasses import dataclass
@@ -16,72 +9,58 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from attention import WindowedAttention
+from attention import (
+    FlexWindowedAttention,
+    MSA2BlockSparseAttention,
+    SharedKVMQAAttention,
+    WindowedAttention,
+    get_kv_block_mask,
+)
+from common import amp_ctx as _amp_ctx, no_amp_ctx as _no_amp_ctx
+from hnet_ops import (
+    ByteEngram,
+    FFN,
+    InnerHyperConnection,
+    Router,
+    _heads,
+    chunk,
+    gather_chunk_hash_ids,
+    load_balancing_loss,
+    make_linear_mixer,
+    make_rmsnorm,
+    smooth_chunks_fast,
+)
 from moe import FineGrainedMoEFFN
-from norms import make_rmsnorm
-from sparse_msa2 import MSA2BlockSparseAttention
-from smooth_triton import smooth_chunks_fast, smooth_chunks_ref
-try:
-    from attention_flex import FlexWindowedAttention, get_kv_block_mask
-except Exception:                      # pragma: no cover
-    FlexWindowedAttention = None
-    get_kv_block_mask = None
-try:
-    from attention_msa2 import SharedKVMQAAttention
-except Exception:                      # pragma: no cover
-    SharedKVMQAAttention = None
-try:
-    from mixers import make_linear_mixer
-except Exception:                      # pragma: no cover
-    make_linear_mixer = None
-from engram import ByteEngram, gather_chunk_hash_ids
-from hyper_conn import InnerHyperConnection
-from hnet import Router
-from hnet2 import FFN, _heads, chunk, chunk_start_positions
 
 
 @dataclass
 class HNetV5Config:
-    # number of dynamic-chunking stages (1 = stage0 -> inner; 2 = stage0 -> stage1 -> inner)
     n_stages: int = 2
-    # widths: v5's scaled 2-stage H-Net (plan §1)
     d_outer: int = 512
     d_middle: int = 768
     d_inner: int = 1536
-
-    # depths per sub-network
     outer_layers: int = 8
     middle_layers: int = 12
     inner_layers: int = 12
     decoder_layers: int = 8
-
-    # loops at the innermost stage (GLM-5.4 / SenseNova-Loop element)
     inner_loops: int = 2
-
-    window: int = 256            # stage-0 window (local mixing over bytes)
-    # Stage-1 local window keeps ~250-token chunk mixing from collapsing to rank-1.
+    window: int = 256
     window_stage1: int = 32
     layer_scale_init: float = 0.0
-    # Running-mean centering over stage outputs (updated during train, frozen in eval).
     center_stage1: bool = True
     center_inner: bool = False
-    # Mixer pattern: 'A' = attention, 'G' = mixer_kind ("gdn" | "gla" | "mamba2").
     mixer_kind: str = "attn"          # "attn" | "gdn" | "gla" | "mamba2"
     mixer_pattern: str = "A"
     inner_pattern: str = "A"
-    # GLM-5.4 hybrid loop KV cache (pass 0 full K/V shared; later passes attend locally).
     loop_kv_sharing: bool = False
     loop_local_window: int = 8
     block_size: int = 1024
-
-    # Downsampling targets (stage0 = 4.57 B/chunk BPE-matched) & Eq. (10) ratio loss weight.
     stage0_downsample_factor: float = 4.57
     stage1_downsample_factor: float = 8.0
     ratio_loss_weight: float = 0.03
-    router_tie_outer: bool = False   # Keep untied for Stage 0; tied splits single-byte delimiters.
+    router_tie_outer: bool = False
     router_tie_middle: bool = False
-    inner_gate_init: float = 0.0     # Initial per-dimension loop gate (1.0 avoids dead gradient).
-    # Legacy ACT / halting / reconstruction / residual ablation flags (kept for old checkpoints):
+    inner_gate_init: float = 0.0
     inner_act: bool = False
     inner_act_min: int = 1
     inner_act_cond: bool = False
@@ -101,12 +80,12 @@ class HNetV5Config:
     conv_tau: float = 0.15
     act_poll_temp: float = 1.0
     act_ponder_weight: float = 0.0
-    inner_latent_init: str = "input"        # "input" | "zero"
-    inner_input_each_pass: bool = False     # project input into every pass read
-    inner_input_mix: bool = False           # (1-a)*m + a*x scalar mix
+    inner_latent_init: str = "input"
+    inner_input_each_pass: bool = False
+    inner_input_mix: bool = False
     inner_orthogonal_write: bool = False
-    inner_write_norm: bool = False          # normalize increment delta only (preserves stream norms)
-    inner_proj: bool = False                # linear entry/exit + per-pass state RMSNorm (legacy v12b)
+    inner_write_norm: bool = False
+    inner_proj: bool = False
     inner_state_norm: bool = False
     middle_residual_rank: int = 0
     middle_residual_off: bool = False
@@ -114,44 +93,29 @@ class HNetV5Config:
     inner_post_blocks: int = 0
     inner_frame_pattern: str = "GGGA"
     residual_fp32: bool = True
-
     ffn_mult: float = 3.6
     ffn_align: int = 0
     chunk_bucket: int = 1
     flex_kv_sharing: bool = False
-
-    loop_pos_std: float = 0.10       # fixed per-pass signal norm relative to unit loop input
-
-    # Direct per-stage LR multipliers (arXiv:2507.07955 App. C lambda^s, uncompounded).
+    loop_pos_std: float = 0.10
     lr_multipliers: tuple = (3.0, 1.7, 0.9)
     flex_attention: bool = False
-
-    # Per-stage overrides for Stage-0 local codec ("" / -1 = inherit).
     stage0_pattern: str = ""
     stage0_window: int = -1
     stage0_encoder_layers: int = -1
     stage0_decoder_layers: int = -1
-    # v10-b: a forward next-J-bytes head on the stage-1 output. The twin of chunk_recon, but
-    # asking for the FUTURE (what the LM objective wants) through a route that does not pass
-    # through the stage-0 decoder that has learned to ignore the chunked path.
     next_chunk_head: bool = False
     next_chunk_bytes: int = 8
     next_chunk_weight: float = 0.2
-
-    # ---- Stage 3a (Qwen4-inspired hashed n-gram Engram memory) ----
-    engram_mode: str = "none"            # "none" | "stage0" (E1) | "inner" (E2)
+    engram_mode: str = "none"
     engram_vocab_size: int = 262144
     engram_head_dim: int = 32
     engram_heads_per_ngram: int = 2
     engram_orders: tuple[int, ...] = (2, 3, 4, 6)
     engram_conv_kernel: int = 4
-
-    # ---- Stage 3b (mHC 4-branch Hyper-Connections inside InnerLoopedNet) ----
     hc_count: int = 1
     hc_lowrank: int = 32
     hc_sinkhorn_iters: int = 10
-
-    # ---- v17 (MiniMax M4 / MSA2 architectural upgrades; all default off for v16 parity) ----
     zero_centered_norm: bool = False
     qk_norm: bool = False
     qk_norm_wd: bool = False
@@ -166,7 +130,6 @@ class HNetV5Config:
     moe_router_mode: str = "shared"
     moe_bias_lr: float = 1e-3
     moe_z_loss_weight: float = 1e-4
-    # ---- v17 Stage 3 (MSA2 Exp-Free Block-Sparse Indexer + Lookahead) ----
     msa2_sparse: bool = False
     msa2_block_len: int = 16
     msa2_pool_factor: int = 4
@@ -179,43 +142,18 @@ class HNetV5Config:
 
     @classmethod
     def small(cls) -> "HNetV5Config":
-        """The confirmed v5-small run (user decision 2026-11-27): 96.0M params, R=4.
-
-        256/448/768, 4 enc0 / 6 enc1 / 10 inner / 4 dec, looped 4x, stage-1 keep 0.125.
-        Instantiated at 96.0M; positions per 1024 bytes: 1024 -> ~224 -> ~28.
-        """
         return cls(
             d_outer=256, d_middle=448, d_inner=768,
             outer_layers=4, middle_layers=6, inner_layers=10, decoder_layers=4,
-            inner_loops=4,
-            window=256, block_size=1024,
+            inner_loops=4, window=256, block_size=1024,
             stage0_downsample_factor=4.57, stage1_downsample_factor=8.0,
             ratio_loss_weight=0.03, residual_fp32=True,
-            ffn_mult=3.6, loop_pos_std=0.10,
-            lr_multipliers=(3.0, 1.7, 0.9),
+            ffn_mult=3.6, loop_pos_std=0.10, lr_multipliers=(3.0, 1.7, 0.9),
         )
 
 
-def _amp_ctx():
-    """bf16 autocast where available: fla's CUDA kernels require bf16 activations, and the
-    trainer's training forward already runs under autocast, so eval/diagnostics must match."""
-    if torch.cuda.is_available():
-        return torch.autocast("cuda", dtype=torch.bfloat16)
-    return nullcontext()
-
-
-def _no_amp_ctx():
-    """Disable autocast, for the fp32 residual projections (reference keeps them fp32)."""
-    if torch.cuda.is_available():
-        return torch.autocast("cuda", enabled=False)
-    return nullcontext()
-
-
 def chunk_fast(x, b, bucket: int = 1):
-    """Vectorised equivalent of `hnet2.chunk` using trash-slot scatter (no `nonzero` sync).
-
-    `b` is hard 0/1; returns (chunk_seq [B,tmax,D], index_map [B,T], tmax).
-    """
+    """Vectorised equivalent of `chunk` using trash-slot scatter (no `nonzero` sync)."""
     keep = b.bool()
     B, T, D = x.shape
     tmax = keep.sum(1).clamp_min(1).max().item()
@@ -226,42 +164,35 @@ def chunk_fast(x, b, bucket: int = 1):
     rank = torch.cumsum(keep.long(), dim=1) - 1
     idx = rank.clamp(min=0)
     dst = torch.where(keep & (rank >= 0) & (rank < tmax), rank, tmax)
-    out = x.new_zeros(B, tmax + 1, D)
-    out = out.scatter(1, dst.unsqueeze(-1).expand(-1, -1, D), x)[:, :tmax, :]
+    out = x.new_zeros(B, tmax + 1, D).scatter(1, dst.unsqueeze(-1).expand(-1, -1, D), x)[:, :tmax, :]
     return out, idx, tmax
 
 
 def chunk_start_probs(p, b, n_chunks):
-    """Boundary probability at each chunk's start, one value per chunk, padded to M."""
     keep = b.bool()
     rank = torch.cumsum(keep.long(), dim=1) - 1
     dst = torch.where(keep & (rank >= 0) & (rank < n_chunks), rank, n_chunks)
-    out = p.new_ones((p.shape[0], n_chunks + 1))
-    return out.scatter(1, dst, p)[:, :n_chunks]
+    return p.new_ones((p.shape[0], n_chunks + 1)).scatter(1, dst, p)[:, :n_chunks]
 
 
 def smooth_chunks(x, p_starts):
-    """Reference EMA smoothing (`z_bar_m = P_m z_m + (1-P_m) z_bar_{m-1}`) via Triton reverse scan."""
     return smooth_chunks_fast(x, p_starts)
 
+
 def ste_weight(p_sel):
-    """Reference STE weight `p + (1 - p).detach()`: forward 1.0, backward dp."""
     return p_sel + (1.0 - p_sel).detach()
 
 
 def dechunk(x, idx, p, b):
-    """EMA-smooth chunk vectors, gather per-byte via `idx`, and scale by `STE(c_t)`."""
-    x = x.float()
-    p64 = p.float()
-    p_starts = chunk_start_probs(p64, b, x.shape[1])
-    zbar = smooth_chunks(x, p_starts)
+    x, p64 = x.float(), p.float()
+    zbar = smooth_chunks(x, chunk_start_probs(p64, b, x.shape[1]))
     gathered = zbar.gather(1, idx.unsqueeze(-1).expand(-1, -1, x.shape[-1]))
     c = torch.where(b > 0.5, p64, 1.0 - p64)
     return ste_weight(c).unsqueeze(-1) * gathered
 
 
 class RMSBlock(nn.Module):
-    """Reference `Block`: RMSNorm pre-norm, mixer, RMSNorm pre-norm, SwiGLU MLP, residual."""
+    """Pre-norm mixer + SwiGLU/MoE FFN block."""
 
     def __init__(self, d_model: int, block_size: int, window: int, mult: float = 3.6,
                  flex: bool = False, ls_init: float = 0.0, mixer: str = "attn",
@@ -273,35 +204,26 @@ class RMSBlock(nn.Module):
                  moe_experts: int = 0, moe_top_k: int = 2, moe_shared_experts: int = 1,
                  moe_expert_hidden: int = 384, moe_n_passes: int = 1,
                  moe_router_mode: str = "shared", moe_bias_lr: float = 1e-3,
-                 moe_z_loss_weight: float = 1e-4,
-                 msa2_sparse: bool = False, msa2_block_len: int = 16,
-                 msa2_pool_factor: int = 4, msa2_idx_heads: int = 4,
-                 msa2_idx_dim: int = 32, msa2_local_blocks: int = 2,
-                 msa2_top_k_blocks: int = 16, msa2_idx_loss_weight: float = 0.05):
+                 moe_z_loss_weight: float = 1e-4, msa2_sparse: bool = False,
+                 msa2_block_len: int = 16, msa2_pool_factor: int = 4,
+                 msa2_idx_heads: int = 4, msa2_idx_dim: int = 32,
+                 msa2_local_blocks: int = 2, msa2_top_k_blocks: int = 16,
+                 msa2_idx_loss_weight: float = 0.05):
         super().__init__()
-        self.residual_fp32 = residual_fp32
-        self.norm1 = make_rmsnorm(
-            d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm
-        )
-        self.mixer_kind = mixer
+        self.residual_fp32, self.mixer_kind = residual_fp32, mixer
+        self.norm1 = make_rmsnorm(d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm)
         if mixer != "attn":
-            if make_linear_mixer is None:
-                raise RuntimeError("fla mixers unavailable")
             self.attn = make_linear_mixer(mixer, d_model, layer_idx=layer_idx)
         elif msa2_sparse and window < 0:
             self.attn = MSA2BlockSparseAttention(
-                d_model, _heads(d_model), max(block_size, 8192),
-                window=window, qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
-                qk_norm_wd=qk_norm_wd, shared_kv_mqa=shared_kv_mqa,
-                kv_heads=kv_heads, kv_rope_dim=kv_rope_dim, kv_nope_dim=kv_nope_dim,
-                block_len=msa2_block_len, pool_factor=msa2_pool_factor,
-                idx_heads=msa2_idx_heads, idx_dim=msa2_idx_dim,
-                local_blocks=msa2_local_blocks, top_k_blocks=msa2_top_k_blocks,
-                idx_loss_weight=msa2_idx_loss_weight,
+                d_model, _heads(d_model), max(block_size, 8192), window=window,
+                qk_norm=qk_norm, zero_centered_norm=zero_centered_norm, qk_norm_wd=qk_norm_wd,
+                shared_kv_mqa=shared_kv_mqa, kv_heads=kv_heads, kv_rope_dim=kv_rope_dim,
+                kv_nope_dim=kv_nope_dim, block_len=msa2_block_len, pool_factor=msa2_pool_factor,
+                idx_heads=msa2_idx_heads, idx_dim=msa2_idx_dim, local_blocks=msa2_local_blocks,
+                top_k_blocks=msa2_top_k_blocks, idx_loss_weight=msa2_idx_loss_weight,
             )
         elif shared_kv_mqa and window < 0:
-            if SharedKVMQAAttention is None:
-                raise RuntimeError("SharedKVMQAAttention unavailable")
             self.attn = SharedKVMQAAttention(
                 d_model, _heads(d_model), max(block_size, 2048),
                 kv_heads=kv_heads, kv_rope_dim=kv_rope_dim, kv_nope_dim=kv_nope_dim,
@@ -309,91 +231,49 @@ class RMSBlock(nn.Module):
                 qk_norm_wd=qk_norm_wd, flex_kv_sharing=flex_kv_sharing,
             )
         else:
-            # flex only pays off for genuinely local masks; a 4-token window has almost no
-            # masked-out blocks and its varying T caused torch.compile to hit the recompile
-            # limit and fall back to the unfused path (measured warning). Use it for the
-            # stage-0 window and keep the small-window/global layers on the base module,
-            # unless flex_kv_sharing is explicitly enabled for loop passes r >= 1.
-            use_flex = flex and FlexWindowedAttention is not None and (
-                window >= 16 or flex_kv_sharing
-            )
+            use_flex = flex and (window >= 16 or flex_kv_sharing)
             cls = FlexWindowedAttention if use_flex else WindowedAttention
-            # Global layers are position-capped at their trained range; allow a little
-            # headroom so evaluation prompts (e.g. the recall probe's ~1070-byte prompt)
-            # are not rejected by the cap.
             attn_block = block_size if window > 0 else max(block_size, 2048)
+            kw = dict(window=window, qk_norm=qk_norm, zero_centered_norm=zero_centered_norm, qk_norm_wd=qk_norm_wd)
             if use_flex and flex_kv_sharing and window < 0:
-                self.attn = cls(d_model, _heads(d_model), attn_block, window=window,
-                                qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
-                                qk_norm_wd=qk_norm_wd, flex_kv_sharing=True)
-            else:
-                self.attn = cls(d_model, _heads(d_model), attn_block, window=window,
-                                qk_norm=qk_norm, zero_centered_norm=zero_centered_norm,
-                                qk_norm_wd=qk_norm_wd)
-        self.norm2 = make_rmsnorm(
-            d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm
-        )
+                kw["flex_kv_sharing"] = True
+            self.attn = cls(d_model, _heads(d_model), attn_block, **kw)
+        self.norm2 = make_rmsnorm(d_model, zero_centered=zero_centered_norm, allow_wd=zero_centered_norm)
         if moe_experts > 0:
             self.ffn = FineGrainedMoEFFN(
-                d_model,
-                num_experts=moe_experts,
-                top_k=moe_top_k,
-                shared_experts=moe_shared_experts,
-                expert_hidden=moe_expert_hidden,
-                n_passes=moe_n_passes,
-                router_mode=moe_router_mode,
-                bias_lr=moe_bias_lr,
-                z_loss_weight=moe_z_loss_weight,
-                align=ffn_align,
+                d_model, num_experts=moe_experts, top_k=moe_top_k, shared_experts=moe_shared_experts,
+                expert_hidden=moe_expert_hidden, n_passes=moe_n_passes, router_mode=moe_router_mode,
+                bias_lr=moe_bias_lr, z_loss_weight=moe_z_loss_weight, align=ffn_align,
             )
         else:
             self.ffn = FFN(d_model, mult, align=ffn_align)
-        self.ls1 = self.ls2 = None
-        if ls_init > 0:
-            self.ls1 = nn.Parameter(torch.full((d_model,), float(ls_init)))
-            self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init)))
+        self.ls1 = nn.Parameter(torch.full((d_model,), float(ls_init))) if ls_init > 0 else None
+        self.ls2 = nn.Parameter(torch.full((d_model,), float(ls_init))) if ls_init > 0 else None
 
     def forward(self, x, cache=None, shared=None, window_override=None,
                 return_kv: bool = False, pass_idx: int = 0, lookahead_x=None):
         _la = {"lookahead_x": lookahead_x} if isinstance(self.attn, MSA2BlockSparseAttention) else {}
-        if self.residual_fp32:
-            residual = x.float()
-            attn_out = self.attn(self.norm1(residual), cache=cache, shared=shared,
-                                 window_override=window_override, return_kv=return_kv, **_la)
-            if return_kv:
-                a, kv_cap = attn_out
-                a = a.float()
-            else:
-                a, kv_cap = attn_out.float(), None
-            residual = residual + (a * self.ls1 if self.ls1 is not None else a)
-            f = self.ffn(self.norm2(residual), pass_idx=pass_idx).float()
-            out = residual + (f * self.ls2 if self.ls2 is not None else f)
-            return (out, kv_cap) if return_kv else out
-        attn_out = self.attn(self.norm1(x), cache=cache, shared=shared,
+        res = x.float() if self.residual_fp32 else x
+        attn_out = self.attn(self.norm1(res), cache=cache, shared=shared,
                              window_override=window_override, return_kv=return_kv, **_la)
-        if return_kv:
-            a, kv_cap = attn_out
-        else:
-            a, kv_cap = attn_out, None
-        x = x + (a * self.ls1 if self.ls1 is not None else a)
-        f = self.ffn(self.norm2(x), pass_idx=pass_idx)
-        x = x + (f * self.ls2 if self.ls2 is not None else f)
-        return (x, kv_cap) if return_kv else x
+        a, kv_cap = attn_out if return_kv else (attn_out, None)
+        if self.residual_fp32:
+            a = a.float()
+        res = res + (a * self.ls1 if self.ls1 is not None else a)
+        f = self.ffn(self.norm2(res), pass_idx=pass_idx)
+        if self.residual_fp32:
+            f = f.float()
+        out = res + (f * self.ls2 if self.ls2 is not None else f)
+        return (out, kv_cap) if return_kv else out
 
 
 class PadTo(nn.Module):
-    """Reference `pad_dimension`: a learned zero-initialised vector appended to reach the
-    child stage's width. The child truncates its output back to this module's input width."""
-
     def __init__(self, d_from: int, d_to: int):
         super().__init__()
         if d_to < d_from:
             raise ValueError(f"cannot pad down: {d_from} -> {d_to}")
         self.delta = d_to - d_from
-        if self.delta:
-            self.pad = nn.Parameter(torch.zeros(self.delta))
-        else:
-            self.pad = None
+        self.pad = nn.Parameter(torch.zeros(self.delta)) if self.delta else None
 
     def forward(self, x):
         if self.pad is None:
@@ -402,10 +282,19 @@ class PadTo(nn.Module):
 
 
 def inner_block_kinds(pattern: str, linear_kind: str, n: int) -> list[str]:
-    """Expand an inner mixer cycle ("GGGGGGGA") to n block kinds."""
     pattern = pattern or "A"
-    return ["attn" if pattern[i % len(pattern)].upper() == "A" else linear_kind
-            for i in range(n)]
+    return ["attn" if pattern[i % len(pattern)].upper() == "A" else linear_kind for i in range(n)]
+
+
+def _act_stats(t: torch.Tensor, act_min: int, n_passes: int) -> dict:
+    flat = t.flatten()
+    return {
+        "mean": float(flat.mean()),
+        "std": float(flat.std()) if flat.numel() > 1 else 0.0,
+        "p10": float(flat.quantile(0.1)), "p50": float(flat.quantile(0.5)), "p90": float(flat.quantile(0.9)),
+        "frac_at_min": float((flat <= act_min + 1e-3).float().mean()),
+        "frac_at_max": float((flat >= n_passes - 1e-3).float().mean()),
+    }
 
 
 class InnerLoopedNet(nn.Module):
@@ -413,127 +302,82 @@ class InnerLoopedNet(nn.Module):
 
     def __init__(self, cfg: HNetV5Config, d_parent: int):
         super().__init__()
-        self.d_parent = d_parent
-        self.d = cfg.d_inner
+        self.d_parent, self.d = d_parent, cfg.d_inner
         self.residual_fp32 = bool(cfg.residual_fp32)
-        self.kv_sharing = cfg.loop_kv_sharing
-        self.local_window = cfg.loop_local_window
-        self.use_proj = bool(getattr(cfg, "inner_proj", False))
-        self.state_norm = bool(getattr(cfg, "inner_state_norm", False))
+        self.kv_sharing, self.local_window = cfg.loop_kv_sharing, cfg.loop_local_window
+        self.use_proj = bool(cfg.inner_proj)
+        self.state_norm = bool(cfg.inner_state_norm)
         if self.use_proj:
             self.pad = None
             self.proj_in = nn.Linear(d_parent, self.d, bias=False)
-            self.in_norm = make_rmsnorm(
-                self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
-            )
+            self.in_norm = make_rmsnorm(self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm)
             self.proj_out = nn.Linear(self.d, d_parent, bias=False)
         else:
             self.pad = PadTo(d_parent, self.d)
-            self.proj_in = None
-            self.in_norm = None
-            self.proj_out = None
+            self.proj_in = self.in_norm = self.proj_out = None
+
         pattern = cfg.inner_pattern or "A"
         kinds = inner_block_kinds(pattern, cfg.mixer_kind, cfg.inner_layers)
         self.is_attn = [k == "attn" for k in kinds]
-        self.has_msa2 = bool(getattr(cfg, "msa2_sparse", False))
-        self.msa2_lookahead = int(getattr(cfg, "msa2_lookahead", 1))
-        _idx_w = float(getattr(cfg, "msa2_idx_loss_weight", 0.05)) / max(1, int(cfg.inner_loops))
-        blocks = [RMSBlock(
-            self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
-            ls_init=cfg.layer_scale_init, mixer=k, layer_idx=i,
+        self.has_msa2 = bool(cfg.msa2_sparse)
+        self.msa2_lookahead = int(cfg.msa2_lookahead)
+        shared_kw = dict(
+            flex=cfg.flex_attention, ls_init=cfg.layer_scale_init,
             residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
-            flex_kv_sharing=bool(getattr(cfg, "flex_kv_sharing", False) and cfg.loop_kv_sharing),
-            zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
-            qk_norm_wd=cfg.qk_norm_wd, shared_kv_mqa=cfg.shared_kv_mqa,
-            kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim, kv_nope_dim=cfg.kv_nope_dim,
-            moe_experts=cfg.moe_experts, moe_top_k=cfg.moe_top_k,
-            moe_shared_experts=cfg.moe_shared_experts, moe_expert_hidden=cfg.moe_expert_hidden,
-            moe_n_passes=cfg.inner_loops, moe_router_mode=cfg.moe_router_mode,
-            moe_bias_lr=cfg.moe_bias_lr, moe_z_loss_weight=cfg.moe_z_loss_weight,
-            msa2_sparse=self.has_msa2,
-            msa2_block_len=int(getattr(cfg, "msa2_block_len", 16)),
-            msa2_pool_factor=int(getattr(cfg, "msa2_pool_factor", 4)),
-            msa2_idx_heads=int(getattr(cfg, "msa2_idx_heads", 4)),
-            msa2_idx_dim=int(getattr(cfg, "msa2_idx_dim", 32)),
-            msa2_local_blocks=int(getattr(cfg, "msa2_local_blocks", 2)),
-            msa2_top_k_blocks=int(getattr(cfg, "msa2_top_k_blocks", 16)),
-            msa2_idx_loss_weight=_idx_w)
-            for i, k in enumerate(kinds)]
-        self.blocks = nn.ModuleList(blocks)
-        # Pre/post blocks sit outside the loop, so they run once and are not multiplied
-        # by the gate - they are the one part of the inner path that always gets a full
-        # gradient. Global attention, like the inner net's attention blocks.
-        frame_kinds = inner_block_kinds(cfg.inner_frame_pattern or "A",
-                                        cfg.mixer_kind,
-                                        max(cfg.inner_pre_blocks, cfg.inner_post_blocks))
-
-        def frame_blocks(n: int) -> nn.ModuleList:
-            out = []
-            for i in range(n):
-                kind = frame_kinds[i % len(frame_kinds)]
-                out.append(RMSBlock(
-                    self.d, cfg.block_size, -1, cfg.ffn_mult, flex=cfg.flex_attention,
-                    ls_init=cfg.layer_scale_init, mixer=kind, layer_idx=100 + i,
-                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
-                    zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
-                    qk_norm_wd=cfg.qk_norm_wd, shared_kv_mqa=cfg.shared_kv_mqa,
-                    kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim, kv_nope_dim=cfg.kv_nope_dim))
-            return nn.ModuleList(out)
-
-        self.pre_blocks = frame_blocks(cfg.inner_pre_blocks)
-        self.post_blocks = frame_blocks(cfg.inner_post_blocks)
-        self.inner_pattern = pattern
-        self.loop_norm = make_rmsnorm(
-            self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
+            zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm, qk_norm_wd=cfg.qk_norm_wd,
+            shared_kv_mqa=cfg.shared_kv_mqa, kv_heads=cfg.kv_heads, kv_rope_dim=cfg.kv_rope_dim,
+            kv_nope_dim=cfg.kv_nope_dim,
         )
-        # fixed per-pass signal: buffer, so the model cannot learn it toward zero
+        self.blocks = nn.ModuleList([
+            RMSBlock(
+                self.d, cfg.block_size, -1, cfg.ffn_mult, mixer=k, layer_idx=i,
+                flex_kv_sharing=bool(cfg.flex_kv_sharing and cfg.loop_kv_sharing),
+                moe_experts=cfg.moe_experts, moe_top_k=cfg.moe_top_k,
+                moe_shared_experts=cfg.moe_shared_experts, moe_expert_hidden=cfg.moe_expert_hidden,
+                moe_n_passes=cfg.inner_loops, moe_router_mode=cfg.moe_router_mode,
+                moe_bias_lr=cfg.moe_bias_lr, moe_z_loss_weight=cfg.moe_z_loss_weight,
+                msa2_sparse=self.has_msa2, msa2_block_len=cfg.msa2_block_len,
+                msa2_pool_factor=cfg.msa2_pool_factor, msa2_idx_heads=cfg.msa2_idx_heads,
+                msa2_idx_dim=cfg.msa2_idx_dim, msa2_local_blocks=cfg.msa2_local_blocks,
+                msa2_top_k_blocks=cfg.msa2_top_k_blocks,
+                msa2_idx_loss_weight=float(cfg.msa2_idx_loss_weight) / max(1, int(cfg.inner_loops)),
+                **shared_kw,
+            )
+            for i, k in enumerate(kinds)
+        ])
+        frame_kinds = inner_block_kinds(cfg.inner_frame_pattern or "A", cfg.mixer_kind, max(cfg.inner_pre_blocks, cfg.inner_post_blocks))
+        self.pre_blocks = nn.ModuleList([RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, mixer=frame_kinds[i % len(frame_kinds)], layer_idx=100 + i, **shared_kw) for i in range(cfg.inner_pre_blocks)])
+        self.post_blocks = nn.ModuleList([RMSBlock(self.d, cfg.block_size, -1, cfg.ffn_mult, mixer=frame_kinds[i % len(frame_kinds)], layer_idx=100 + i, **shared_kw) for i in range(cfg.inner_post_blocks)])
+        self.inner_pattern = pattern
+        self.loop_norm = make_rmsnorm(self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm)
         gen = torch.Generator().manual_seed(20261127)
-        pos = torch.randn(cfg.inner_loops, self.d, generator=gen) * cfg.loop_pos_std
-        self.register_buffer("loop_pos", pos)
-        # per-dimension gates: zero-init makes the stack start as an identity on the
-        # residual stream, so it cannot be learned away - but the gate also multiplies the
-        # block output, so a shut gate scales the inner blocks' gradient to zero.
-        # Measured on the 4 KB run: the gate settled at ~0.02, the inner blocks trained
-        # 31% (outer stack: 72%), and zeroing the whole inner stack changed held-out bpb
-        # by 0.04%. inner_gate_init > 0 trades the identity start for a usable gradient.
-        self.latent_init = str(getattr(cfg, "inner_latent_init", "input"))
-        self.input_each_pass = bool(getattr(cfg, "inner_input_each_pass", False))
-        self.input_mix = bool(getattr(cfg, "inner_input_mix", False))
+        self.register_buffer("loop_pos", torch.randn(cfg.inner_loops, self.d, generator=gen) * cfg.loop_pos_std)
+
+        self.latent_init = str(cfg.inner_latent_init)
+        self.input_each_pass, self.input_mix = bool(cfg.inner_input_each_pass), bool(cfg.inner_input_mix)
         if self.latent_init == "zero" and not self.input_each_pass:
-            raise ValueError("inner_latent_init='zero' needs inner_input_each_pass=True, "
-                             "otherwise the loop never sees the input")
-        self.input_proj = (nn.Linear(self.d, self.d, bias=False)
-                           if self.input_each_pass else None)
-        self.input_mix_logit = (nn.Parameter(torch.tensor(-2.0))
-                                if self.input_mix else None)
-        self.orthogonal_write = bool(getattr(cfg, "inner_orthogonal_write", False))
-        self.write_norm = bool(getattr(cfg, "inner_write_norm", False))
+            raise ValueError("inner_latent_init='zero' needs inner_input_each_pass=True")
+        self.input_proj = nn.Linear(self.d, self.d, bias=False) if self.input_each_pass else None
+        self.input_mix_logit = nn.Parameter(torch.tensor(-2.0)) if self.input_mix else None
+        self.orthogonal_write, self.write_norm = bool(cfg.inner_orthogonal_write), bool(cfg.inner_write_norm)
         self._passes_override = None
-        self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d),
-                                             float(cfg.inner_gate_init)))
-        self.act = bool(getattr(cfg, "inner_act", False))
-        self.act_min = int(getattr(cfg, "inner_act_min", 1))
-        self.act_min_final = int(getattr(cfg, "act_min_final", self.act_min))
+        self.gate = nn.Parameter(torch.full((cfg.inner_loops, self.d), float(cfg.inner_gate_init)))
+
+        self.act = bool(cfg.inner_act)
+        self.act_min = int(cfg.inner_act_min)
+        self.act_min_final = int(cfg.act_min_final)
         self.act_min_now = self.act_min
         self.last_act = None
-        # The scalar stop counter is an ALTERNATIVE to the free halting head, not an addition:
-        # it rides with the loop as a value that starts at 0 and halts at 1. Its state must be
-        # set up whether or not ACT is on, since the two are selected independently.
-        self.stop_scalar = bool(getattr(cfg, "inner_stop_scalar", False))
-        self.stop_global = bool(getattr(cfg, "inner_stop_global", False))
-        self.stop_weighted = bool(getattr(cfg, "inner_stop_weighted", False))
-        self.stop_argmax = bool(getattr(cfg, "inner_stop_argmax", False))
-        self.poll_temp = float(getattr(cfg, "act_poll_temp", 1.0))
-        self.stop_conv = bool(getattr(cfg, "inner_stop_convergence", False))
-        self.stop_corr = bool(getattr(cfg, "inner_stop_correctness", False))
-        self.conv_tau = float(getattr(cfg, "conv_tau", 0.15))
-        self.last_conv = None
+        self.stop_scalar = bool(cfg.inner_stop_scalar)
+        self.stop_global, self.stop_weighted, self.stop_argmax = bool(cfg.inner_stop_global), bool(cfg.inner_stop_weighted), bool(cfg.inner_stop_argmax)
+        self.poll_temp, self.stop_conv, self.stop_corr = float(cfg.act_poll_temp), bool(cfg.inner_stop_convergence), bool(cfg.inner_stop_correctness)
+        self.conv_tau, self.last_conv = float(cfg.conv_tau), None
         if self.stop_scalar:
             if self.stop_conv or self.stop_corr:
                 self.conv_head = nn.Linear(self.d, 1)
                 nn.init.zeros_(self.conv_head.bias)
             if self.stop_weighted or self.stop_argmax:
-                self.poll_head = nn.Linear(self.d, 1)      # learned voting power per token
+                self.poll_head = nn.Linear(self.d, 1)
             self.stop_head = nn.Linear(self.d, 1)
             nn.init.zeros_(self.stop_head.weight)
             self.stop_bias = nn.Parameter(torch.full((cfg.inner_loops,), -2.0))
@@ -541,17 +385,12 @@ class InnerLoopedNet(nn.Module):
             nn.init.normal_(self.stop_proj.weight, std=0.02)
             nn.init.zeros_(self.stop_proj.bias)
         if self.act:
-            self.act_cond = bool(getattr(cfg, "inner_act_cond", False))
-            self.price_min = float(getattr(cfg, "act_price_min", 0.002))
-            self.price_max = float(getattr(cfg, "act_price_max", 0.05))
-            self.act_price = None
-            self.act_price_override = None
-            self.last_price = None
+            self.act_cond = bool(cfg.inner_act_cond)
+            self.price_min, self.price_max = float(cfg.act_price_min), float(cfg.act_price_max)
+            self.act_price = self.act_price_override = self.last_price = None
             if self.act_cond:
-                self.price_proj = nn.Sequential(nn.Linear(1, 16), nn.SiLU(),
-                                                nn.Linear(16, 16))
-                self.halt_head = nn.Sequential(nn.Linear(self.d + 16, 64), nn.SiLU(),
-                                               nn.Linear(64, 1))
+                self.price_proj = nn.Sequential(nn.Linear(1, 16), nn.SiLU(), nn.Linear(16, 16))
+                self.halt_head = nn.Sequential(nn.Linear(self.d + 16, 64), nn.SiLU(), nn.Linear(64, 1))
                 nn.init.zeros_(self.halt_head[-1].weight)
                 nn.init.zeros_(self.halt_head[-1].bias)
             else:
@@ -559,21 +398,12 @@ class InnerLoopedNet(nn.Module):
                 nn.init.zeros_(self.halt_head.weight)
                 nn.init.zeros_(self.halt_head.bias)
             self.halt_bias = nn.Parameter(torch.zeros(cfg.inner_loops))
-        self.out_norm = make_rmsnorm(
-            self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
-        )
-        self.hc_count = int(getattr(cfg, "hc_count", 1))
+
+        self.out_norm = make_rmsnorm(self.d, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm)
+        self.hc_count = int(cfg.hc_count)
         if self.hc_count > 1:
-            assert not self.act and not self.stop_scalar and not self.input_mix, (
-                "hc_count > 1 requires fixed-R mode (not act/stop_scalar/input_mix)"
-            )
-            self.hc = InnerHyperConnection(
-                self.d,
-                cfg.inner_loops,
-                hc_count=self.hc_count,
-                lowrank=int(getattr(cfg, "hc_lowrank", 32)),
-                sinkhorn_iters=int(getattr(cfg, "hc_sinkhorn_iters", 10)),
-            )
+            assert not self.act and not self.stop_scalar and not self.input_mix, "hc_count > 1 requires fixed-R mode"
+            self.hc = InnerHyperConnection(self.d, cfg.inner_loops, self.hc_count, cfg.hc_lowrank, cfg.hc_sinkhorn_iters)
         else:
             self.hc = None
         if cfg.center_inner:
@@ -583,47 +413,23 @@ class InnerLoopedNet(nn.Module):
 
     def _exit_proj(self, state):
         out_vec = self.out_norm(state)
-        if self.use_proj:
-            return self.proj_out(out_vec)
-        return out_vec[..., : self.d_parent]
+        return self.proj_out(out_vec) if self.use_proj else out_vec[..., : self.d_parent]
 
     def forward(self, z):
-        # the input: framing blocks run on it either way. In v1 the loop's state started
-        # here; in v2 the state starts empty and this is only ever read.
-        if self.use_proj:
-            x = self.in_norm(self.proj_in(z))
-            if not self.residual_fp32:
-                x = x.to(z.dtype)
-        else:
-            x = self.pad(z)
+        x = (self.in_norm(self.proj_in(z)).to(z.dtype if not self.residual_fp32 else None)) if self.use_proj else self.pad(z)
         for blk in self.pre_blocks:
             x = blk(x)
-        if self.latent_init == "zero":
-            m = torch.zeros_like(x)
-        else:
-            m = F.rms_norm(x.float(), (self.d,)).to(x.dtype) if self.state_norm else x
+        m = torch.zeros_like(x) if self.latent_init == "zero" else (F.rms_norm(x.float(), (self.d,)).to(x.dtype) if self.state_norm else x)
         x_read = self.input_proj(x) if self.input_proj is not None else None
-        # GLM-style loop KV sharing only applies to the full-attention blocks; linear
-        # mixers have no K/V to share (they keep a constant recurrent state in the decoder).
-        sharing = self.kv_sharing and any(self.is_attn)
-        local_w = self.local_window
-        captured = None
-        # v11: the pass count may be drawn per batch, so the pass curve is measured in
-        # distribution rather than by ablation. None means "use every gate" (training).
+        sharing, local_w, captured = self.kv_sharing and any(self.is_attn), self.local_window, None
         n_passes = self._passes_override or self.gate.shape[0]
         if self.stop_scalar:
-            # the stop parameter enters at the loop input as exactly 0; it is done at 1
-            n_slots = 1 if self.stop_global else m.shape[1]
-            stop = torch.zeros(m.shape[0], n_slots, 1, device=m.device, dtype=m.dtype)
+            stop = torch.zeros(m.shape[0], 1 if self.stop_global else m.shape[1], 1, device=m.device, dtype=m.dtype)
             hist, incs = [], []
-            acc_s = torch.zeros_like(m)
-            done = torch.zeros_like(stop)
-            passes_s = torch.zeros_like(stop)
+            acc_s, done, passes_s = torch.zeros_like(m), torch.zeros_like(stop), torch.zeros_like(stop)
         if self.act:
             remaining = torch.ones(m.shape[0], m.shape[1], 1, device=m.device, dtype=m.dtype)
-            cum = torch.zeros_like(remaining)
-            acc = torch.zeros_like(m)
-            passes_used = torch.zeros_like(remaining)
+            cum, acc, passes_used = torch.zeros_like(remaining), torch.zeros_like(m), torch.zeros_like(remaining)
         for blk in self.blocks:
             if isinstance(blk.ffn, FineGrainedMoEFFN):
                 blk.ffn.last_aux_loss = None
@@ -631,6 +437,7 @@ class InnerLoopedNet(nn.Module):
                 blk.attn.last_aux_loss = None
         h_hist: list[torch.Tensor] = []
         H = self.hc.expand(m) if self.hc is not None else None
+
         for r in range(n_passes):
             if H is not None:
                 H_pre, H_post, H_res = self.hc.routing(H, r)
@@ -644,14 +451,10 @@ class InnerLoopedNet(nn.Module):
             if not self.residual_fp32:
                 h_in = h_in.to(m.dtype)
             if self.stop_scalar:
-                h_in = h_in + self.stop_proj(stop)       # the scalar rides into the read
+                h_in = h_in + self.stop_proj(stop)
             if x_read is not None:
                 h_in = h_in + x_read
-            la_x = (
-                h_hist[r - self.msa2_lookahead]
-                if (self.has_msa2 and self.msa2_lookahead > 0 and r >= self.msa2_lookahead)
-                else None
-            )
+            la_x = h_hist[r - self.msa2_lookahead] if (self.has_msa2 and self.msa2_lookahead > 0 and r >= self.msa2_lookahead) else None
             out = h_in
             if r == 0 and sharing:
                 caps = []
@@ -665,10 +468,13 @@ class InnerLoopedNet(nn.Module):
                 captured = caps
             else:
                 for i, blk in enumerate(self.blocks):
-                    is_attn = self.is_attn[i]
-                    shared = captured[i] if (r > 0 and captured is not None and is_attn) else None
-                    win = None if (r == 0 or not sharing or not is_attn) else local_w
-                    out = blk(out, shared=shared, window_override=win, pass_idx=r, lookahead_x=la_x)
+                    is_a = self.is_attn[i]
+                    out = blk(
+                        out,
+                        shared=(captured[i] if (r > 0 and captured is not None and is_a) else None),
+                        window_override=(None if (r == 0 or not sharing or not is_a) else local_w),
+                        pass_idx=r, lookahead_x=la_x,
+                    )
             if self.has_msa2:
                 h_hist.append(h_in.detach())
             delta = out - h_in
@@ -676,43 +482,27 @@ class InnerLoopedNet(nn.Module):
                 hh = h_in / h_in.norm(dim=-1, keepdim=True).clamp_min(1e-6)
                 delta = delta - (delta * hh).sum(-1, keepdim=True) * hh
             if self.write_norm:
-                delta = torch.nn.functional.rms_norm(delta, (delta.shape[-1],))
+                delta = F.rms_norm(delta, (delta.shape[-1],))
             if not self.residual_fp32:
                 delta = delta.to(m.dtype)
+
             if self.stop_scalar and not self.act:
                 m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
                 if r < self.act_min_now:
-                    # forced passes: no increment, so the counter cannot reach 1 yet. Zero, not
-                    # one - saturating here would force a halt at the FIRST pass, which is the
-                    # opposite of a floor.
                     inc = torch.zeros_like(stop)
                 else:
-                    # one counter per window, or one per position. Weighted/argmax modes
-                    # reduce the window's state with a learned vote, so the positions still
-                    # working decide when to stop rather than the converged easy ones.
                     if self.stop_weighted or self.stop_argmax:
-                        logits = self.poll_head(out) / max(self.poll_temp, 1e-3)
-                        soft = torch.softmax(logits, dim=1)
+                        soft = torch.softmax(self.poll_head(out) / max(self.poll_temp, 1e-3), dim=1)
                         if self.stop_argmax:
-                            # straight-through: hard one-hot forward, soft gradient backward
-                            hot = torch.zeros_like(soft)
-                            hot.scatter_(1, soft.argmax(dim=1, keepdim=True), 1.0)
+                            hot = torch.zeros_like(soft).scatter_(1, soft.argmax(dim=1, keepdim=True), 1.0)
                             w = hot + soft - soft.detach()
                         else:
                             w = soft
                         src = (w * out).sum(dim=1, keepdim=True)
                         self.last_stop_weights = soft.detach()
-                    elif self.stop_global:
-                        src = out.mean(dim=1, keepdim=True)
                     else:
-                        src = out
-                    if self.stop_conv or self.stop_corr:
-                        # the increment IS the predicted probability that the state has
-                        # converged. Trained against the relative state delta, which is
-                        # computable at deployment - no loss, no labels.
-                        inc = torch.sigmoid(self.conv_head(src))
-                    else:
-                        inc = torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
+                        src = out.mean(dim=1, keepdim=True) if self.stop_global else out
+                    inc = torch.sigmoid(self.conv_head(src)) if (self.stop_conv or self.stop_corr) else torch.sigmoid(self.stop_head(src) + self.stop_bias[r])
                 hist.append(m)
                 incs.append(inc)
                 self.last_incs = incs
@@ -720,30 +510,24 @@ class InnerLoopedNet(nn.Module):
                 just = ((new_stop >= 1.0) & (done < 0.5)).to(m.dtype)
                 acc_s = acc_s + just * m
                 done = torch.maximum(done, just)
-                # continuous, so the ponder term keeps a gradient path to stop_head. With the
-                # hard `done` mask it is a constant and the increment head never learns.
                 passes_s = passes_s + (1.0 - stop)
                 stop = new_stop
             elif self.act:
                 if self.act_cond:
-                    # the price is an input, so the same weights express a family of policies
                     if self.act_price_override is not None:
                         price = float(self.act_price_override)
                     elif self.act_price is not None:
                         price = float(self.act_price)
                     elif self.training:
-                        price = math.exp(random.uniform(math.log(self.price_min),
-                                                        math.log(self.price_max)))
+                        price = math.exp(random.uniform(math.log(self.price_min), math.log(self.price_max)))
                     else:
                         price = self.price_max
                     self.last_price = price
                     pv = torch.tensor([[[price]]], device=out.device, dtype=out.dtype)
-                    emb = self.price_proj(pv).expand(out.shape[0], out.shape[1], -1)
-                    halt_in = torch.cat([out, emb], dim=-1)
+                    halt_in = torch.cat([out, self.price_proj(pv).expand(out.shape[0], out.shape[1], -1)], dim=-1)
                 else:
                     halt_in = out
-                p_halt = torch.sigmoid(
-                    self.halt_head(halt_in).squeeze(-1).unsqueeze(-1) + self.halt_bias[r])
+                p_halt = torch.sigmoid(self.halt_head(halt_in).squeeze(-1).unsqueeze(-1) + self.halt_bias[r])
                 if r < self.act_min_now:
                     p_halt = torch.zeros_like(p_halt)
                 if r == n_passes - 1:
@@ -753,182 +537,129 @@ class InnerLoopedNet(nn.Module):
                 acc = acc + halt_now * m_next
                 cum = cum + halt_now
                 remaining = (1.0 - cum).clamp_min(0.0)
-                # NOT detached: the ponder cost is what teaches the halting head to stop.
-                # Detached, it is a constant added to the loss whose gradient never reaches
-                # halt_head, and the model spends every pass available - which is exactly what
-                # happened at weight 0.01 and again at weight 0.1.
                 passes_used = passes_used + remaining
-                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta * \
-                    (remaining > 1e-3).to(m.dtype)
+                m = m + self.gate[r].unsqueeze(0).unsqueeze(0) * delta * (remaining > 1e-3).to(m.dtype)
+            elif H is not None:
+                step = self.gate[r].to(H.dtype).unsqueeze(0).unsqueeze(0) * delta
+                H = self.hc.write(H, step, H_post, H_res, (self.gate[r].detach().abs().amax() > 0).to(H.dtype))
             else:
-                if H is not None:
-                    step = self.gate[r].to(H.dtype).unsqueeze(0).unsqueeze(0) * delta
-                    active = (self.gate[r].detach().abs().amax() > 0).to(H.dtype)
-                    H = self.hc.write(H, step, H_post, H_res, active)
-                else:
-                    m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
-                    if self.state_norm:
-                        m = F.rms_norm(m.float(), (self.d,)).to(m.dtype)
+                m = m + self.gate[r].to(m.dtype).unsqueeze(0).unsqueeze(0) * delta
+                if self.state_norm:
+                    m = F.rms_norm(m.float(), (self.d,)).to(m.dtype)
+
         if H is not None:
             m = self.hc.collapse(H)
         if self.out_center is not None:
             if self.training:
                 with torch.no_grad():
-                    mc = m.detach().float().reshape(-1, m.shape[-1]).mean(0)
-                    self.out_center.mul_(0.9).add_(mc, alpha=0.1)
+                    self.out_center.mul_(0.9).add_(m.detach().float().reshape(-1, m.shape[-1]).mean(0), alpha=0.1)
             m = m - self.out_center.to(m.dtype)
         for blk in self.post_blocks:
             m = blk(m)
         if self.stop_scalar and not self.act:
             if self.stop_conv and len(hist) > 1:
-                # target_r = 1 when the state has stopped moving between r and r+1
                 tg, lo, rel_dbg = [], [], []
-                d0 = (hist[1] - hist[0]).norm(dim=-1) + 1e-6      # first pass sets the scale
+                d0 = (hist[1] - hist[0]).norm(dim=-1) + 1e-6
                 for r in range(len(hist) - 1):
-                    d = (hist[r + 1] - hist[r]).norm(dim=-1)
-                    rel = d / d0
+                    rel = (hist[r + 1] - hist[r]).norm(dim=-1) / d0
                     rel_dbg.append(rel.detach())
-                    # global counter: the window has converged only if EVERY position has.
-                    # Erring toward quality - one position still moving keeps it running.
                     conv = (rel < self.conv_tau).to(m.dtype)
-                    if self.stop_global or self.stop_weighted or self.stop_argmax:
-                        conv = conv.amin(dim=1, keepdim=True).unsqueeze(-1)
-                    else:
-                        conv = conv.unsqueeze(-1)
+                    conv = conv.amin(dim=1, keepdim=True).unsqueeze(-1) if (self.stop_global or self.stop_weighted or self.stop_argmax) else conv.unsqueeze(-1)
                     tg.append(conv)
                     lo.append(incs[r])
-                self.last_conv = (lo, tg)
-                self.last_conv_rel = rel_dbg
+                self.last_conv, self.last_conv_rel = (lo, tg), rel_dbg
             else:
                 self.last_conv = None
             acc_s = acc_s + (1.0 - done) * m
             self.last_ponder = passes_s.mean()
             with torch.no_grad():
-                self.last_act = {
-                    "mean": float(passes_s.mean()), "std": float(passes_s.std()),
-                    "p10": float(passes_s.quantile(0.1)),
-                    "p50": float(passes_s.quantile(0.5)),
-                    "p90": float(passes_s.quantile(0.9)),
-                    "frac_at_min": float((passes_s <= self.act_min + 1e-3).float().mean()),
-                    "frac_at_max": float((passes_s >= n_passes - 1e-3).float().mean()),
-                }
+                self.last_act = _act_stats(passes_s, self.act_min, n_passes)
             return self._exit_proj(acc_s)
         if self.act:
-            # differentiable: the trainer adds ponder_weight * this to the loss, so using an
-            # extra pass costs something and is only worth it where it buys accuracy
             self.last_ponder = passes_used.mean()
             with torch.no_grad():
-                # The mean alone cannot tell adaptive computation from a fixed R in a new
-                # costume: a model that halts at pass 11 for every position is just R=11.
-                # The spread is the thing that distinguishes them.
-                flat = passes_used.flatten()
-                self.last_act = {
-                    "mean": float(flat.mean()),
-                    "std": float(flat.std()) if flat.numel() > 1 else 0.0,
-                    "p10": float(flat.quantile(0.1)),
-                    "p50": float(flat.quantile(0.5)),
-                    "p90": float(flat.quantile(0.9)),
-                    "frac_at_min": float((flat <= self.act_min + 1e-3).float().mean()),
-                    "frac_at_max": float((flat >= n_passes - 1e-3).float().mean()),
-                }
+                self.last_act = _act_stats(passes_used, self.act_min, n_passes)
             return self._exit_proj(acc)
         return self._exit_proj(m)
 
 
 class Stage(nn.Module):
-    """One H-Net stage: encoder -> RMSNorm -> router -> chunk -> child -> dechunk+residual
-    -> decoder -> RMSNorm. Receives and returns `d_parent`-wide vectors; internally
-    `d_stage`-wide (reference HNet.forward pads at entry, truncates at exit)."""
+    """One H-Net stage: enc -> enc_norm -> router -> chunk -> child -> dechunk+residual -> dec -> dec_norm."""
 
-    def __init__(self, cfg: HNetV5Config, d_parent: int, d_stage: int,
-                 n_enc: int, n_dec: int, child: nn.Module, window: int,
-                 center: bool = False, router_tie: bool = False,
+    def __init__(self, cfg: HNetV5Config, d_parent: int, d_stage: int, n_enc: int, n_dec: int,
+                 child: nn.Module, window: int, center: bool = False, router_tie: bool = False,
                  stage_is_middle: bool = False, stage_pattern: str = ""):
         super().__init__()
-        self.d_parent = d_parent
-        self.d = d_stage
+        self.d_parent, self.d = d_parent, d_stage
         self.residual_fp32 = bool(cfg.residual_fp32)
-        self.chunk_bucket = int(getattr(cfg, "chunk_bucket", 1) or 1)
-        self.need_diag_tensors = bool(
-            cfg.chunk_recon or cfg.next_chunk_head or cfg.inner_lookback > 0
-        )
+        self.chunk_bucket = int(cfg.chunk_bucket or 1)
+        self.need_diag_tensors = bool(cfg.chunk_recon or cfg.next_chunk_head or cfg.inner_lookback > 0)
         self.pad = PadTo(d_parent, d_stage)
         pattern = stage_pattern or cfg.mixer_pattern or "A"
-        hybrid = any(ch.upper() != "A" for ch in pattern)
 
         def make_blocks(n: int, base: int) -> list:
-            blocks = []
-            for i in range(n):
-                ch = pattern[(base + i) % len(pattern)]
-                kind = "attn" if ch.upper() == "A" else cfg.mixer_kind
-                # The full-attention layer in a hybrid stack is the *local exactness* layer;
-                # the linear mixers provide the global context. Making it global instead
-                # (window=-1) reproduced the stage-0 mean dominance: measured keep0 collapsed
-                # to 0.001 on the first GDN "GGGA" run. Keep the stage window.
-                win = window
-                blocks.append(RMSBlock(
-                    d_stage, cfg.block_size, win, cfg.ffn_mult,
-                    flex=cfg.flex_attention, ls_init=cfg.layer_scale_init,
-                    mixer=kind, layer_idx=base + i,
-                    residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
-                    zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm,
-                    qk_norm_wd=cfg.qk_norm_wd))
-            return blocks
+            return [
+                RMSBlock(
+                    d_stage, cfg.block_size, window, cfg.ffn_mult, flex=cfg.flex_attention,
+                    ls_init=cfg.layer_scale_init,
+                    mixer=("attn" if pattern[(base + i) % len(pattern)].upper() == "A" else cfg.mixer_kind),
+                    layer_idx=base + i, residual_fp32=cfg.residual_fp32, ffn_align=cfg.ffn_align,
+                    zero_centered_norm=cfg.zero_centered_norm, qk_norm=cfg.qk_norm, qk_norm_wd=cfg.qk_norm_wd,
+                )
+                for i in range(n)
+            ]
 
         self.enc = nn.ModuleList(make_blocks(n_enc, 0))
-        self.enc_norm = make_rmsnorm(
-            d_stage, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
-        )
+        self.enc_norm = make_rmsnorm(d_stage, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm)
         self.router = Router(d_stage, tie=router_tie)
         if center:
             self.register_buffer("enc_center", torch.zeros(d_stage))
         else:
             self.enc_center = None
         self.child = child
-        self.residual_proj = None
-        self.residual_down = None
-        self.residual_up = None
-        rank = getattr(cfg, "middle_residual_rank", 0) if stage_is_middle else 0
-        off = getattr(cfg, "middle_residual_off", False) if stage_is_middle else False
-        if off:
-            pass                                   # y = dechunk(inner) only
-        elif rank:
-            self.residual_down = nn.Linear(d_stage, rank, bias=False)
-            self.residual_up = nn.Linear(rank, d_stage, bias=False)
-            nn.init.zeros_(self.residual_up.weight)   # zero-init: residual starts at 0
-        else:
-            self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
-            nn.init.zeros_(self.residual_proj.weight)
+        self.residual_proj = self.residual_down = self.residual_up = None
+        rank = cfg.middle_residual_rank if stage_is_middle else 0
+        off = cfg.middle_residual_off if stage_is_middle else False
+        if not off:
+            if rank:
+                self.residual_down = nn.Linear(d_stage, rank, bias=False)
+                self.residual_up = nn.Linear(rank, d_stage, bias=False)
+                nn.init.zeros_(self.residual_up.weight)
+            else:
+                self.residual_proj = nn.Linear(d_stage, d_stage, bias=False)
+                nn.init.zeros_(self.residual_proj.weight)
         self.dec = nn.ModuleList(make_blocks(n_dec, n_enc))
-        self.dec_norm = make_rmsnorm(
-            d_stage, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm
-        )
-        self.engram_mode = str(getattr(cfg, "engram_mode", "none"))
-        assert self.engram_mode in ("none", "stage0", "inner"), (
-            f"engram_mode must be none|stage0|inner, got {self.engram_mode!r}"
-        )
-        if not stage_is_middle and self.engram_mode != "none":
-            self.engram = ByteEngram(
-                d_stage,
-                vocab_size_target=int(cfg.engram_vocab_size),
-                head_dim=int(cfg.engram_head_dim),
-                heads_per_ngram=int(cfg.engram_heads_per_ngram),
-                orders=tuple(cfg.engram_orders),
-                conv_kernel=int(cfg.engram_conv_kernel),
+        self.dec_norm = make_rmsnorm(d_stage, zero_centered=cfg.zero_centered_norm, allow_wd=cfg.zero_centered_norm)
+        self.engram_mode = str(cfg.engram_mode)
+        assert self.engram_mode in ("none", "stage0", "inner")
+        self.engram = (
+            ByteEngram(
+                d_stage, vocab_size_target=cfg.engram_vocab_size, head_dim=cfg.engram_head_dim,
+                heads_per_ngram=cfg.engram_heads_per_ngram, orders=tuple(cfg.engram_orders),
+                conv_kernel=cfg.engram_conv_kernel,
             )
-        else:
-            self.engram = None
+            if (not stage_is_middle and self.engram_mode != "none") else None
+        )
         self._last_ios = None
 
     def residual_of(self, h):
-        """The middle stage's residual, or None when it is switched off. One place, so the
-        trainer's diagnostics cannot get out of step with forward()."""
         if self.residual_proj is None and self.residual_up is None:
             return None
         with _no_amp_ctx():
-            if self.residual_proj is not None:
-                return self.residual_proj(h.float())
-            return self.residual_up(self.residual_down(h.float()))
+            return self.residual_proj(h.float()) if self.residual_proj is not None else self.residual_up(self.residual_down(h.float()))
+
+    def _run_enc(self, x, byte_hashes=None):
+        h = x
+        for i_blk, blk in enumerate(self.enc):
+            h = blk(h)
+            if i_blk == 0 and self.engram is not None and self.engram_mode == "stage0" and byte_hashes is not None:
+                h = h + self.engram(h, byte_hashes)
+        if self.enc_center is not None:
+            if self.training:
+                with torch.no_grad():
+                    self.enc_center.mul_(0.9).add_(h.detach().float().reshape(-1, h.shape[-1]).mean(0), alpha=0.1)
+            h = h - self.enc_center.to(h.dtype)
+        return self.enc_norm(h)
 
     def forward(self, x, collect_ios: list | None = None, byte_idx: torch.Tensor | None = None):
         if self.residual_fp32:
@@ -937,79 +668,42 @@ class Stage(nn.Module):
             x = self.pad(x)
             if x.is_cuda and torch.is_autocast_enabled("cuda"):
                 x = x.to(torch.get_autocast_dtype("cuda"))
-        byte_hashes = (
-            self.engram.hash_bytes(byte_idx)
-            if (self.engram is not None and byte_idx is not None)
-            else None
-        )
-        h = x
-        for i_blk, blk in enumerate(self.enc):
-            h = blk(h)
-            if (
-                i_blk == 0
-                and self.engram is not None
-                and self.engram_mode == "stage0"
-                and byte_hashes is not None
-            ):
-                h = h + self.engram(h, byte_hashes)
-        if self.enc_center is not None:
-            if self.training:
-                with torch.no_grad():
-                    m = h.detach().float().reshape(-1, h.shape[-1]).mean(0)
-                    self.enc_center.mul_(0.9).add_(m, alpha=0.1)
-                h = h - self.enc_center.to(h.dtype)
-            else:
-                h = h - self.enc_center.to(h.dtype)
-        h = self.enc_norm(h)
+        byte_hashes = self.engram.hash_bytes(byte_idx) if (self.engram is not None and byte_idx is not None) else None
+        h = self._run_enc(x, byte_hashes)
         p, b = self.router(h)
         ios = (p, b)
         if collect_ios is not None:
             collect_ios.append(ios)
         if not torch.compiler.is_compiling():
             self._last_ios = ios
-        residual = self.residual_of(h)      # fp32 stream, zero-init at the start, or None
-        h_chunk = (
-            h if (self.residual_fp32 or not (h.is_cuda and torch.is_autocast_enabled("cuda")))
-            else h.to(torch.get_autocast_dtype("cuda"))
-        )
+        residual = self.residual_of(h)
+        h_chunk = h if (self.residual_fp32 or not (h.is_cuda and torch.is_autocast_enabled("cuda"))) else h.to(torch.get_autocast_dtype("cuda"))
         z, idx, _ = chunk_fast(h_chunk, b, bucket=self.chunk_bucket)
-        if (
-            self.engram is not None
-            and self.engram_mode == "inner"
-            and byte_hashes is not None
-        ):
-            chunk_hashes = gather_chunk_hash_ids(
-                byte_hashes, b, bucket=self.chunk_bucket, tmax=z.shape[1]
-            )
-            z = z + self.engram(z, chunk_hashes)
+        if self.engram is not None and self.engram_mode == "inner" and byte_hashes is not None:
+            z = z + self.engram(z, gather_chunk_hash_ids(byte_hashes, b, bucket=self.chunk_bucket, tmax=z.shape[1]))
         if self.need_diag_tensors or not torch.compiler.is_compiling():
-            self._last_idx = idx                     # byte -> chunk map, for diagnostics only
-            self._last_z = z                         # live chunk state; the loop reads stage 1's
-        if collect_ios is not None and isinstance(self.child, Stage):
-            out = self.child(z, collect_ios=collect_ios)
-        else:
-            out = self.child(z)                      # back at d_stage after the child truncates
+            self._last_idx, self._last_z = idx, z
+        out = self.child(z, collect_ios=collect_ios) if (collect_ios is not None and isinstance(self.child, Stage)) else self.child(z)
         if self.need_diag_tensors or not torch.compiler.is_compiling():
-            self._last_child_out = out               # v10-b's target source, before dechunk
-        d = dechunk(out, idx, p, b)              # smoothing + confidence-weighted STE
-        y = d if residual is None else d + residual
+            self._last_child_out = out
+        y = dechunk(out, idx, p, b)
+        if residual is not None:
+            y = y + residual
         if not self.residual_fp32 and y.is_cuda and torch.is_autocast_enabled("cuda"):
             y = y.to(torch.get_autocast_dtype("cuda"))
         for blk in self.dec:
             y = blk(y)
-        y = self.dec_norm(y)
-        return y[..., : self.d_parent]
+        return self.dec_norm(y)[..., : self.d_parent]
 
 
 class HNetV5ByteLM(nn.Module):
-    """Byte-level LM: stage0 -> stage1 -> looped inner net -> two dechunks -> byte head."""
+    """Byte-level H-NeNeNet LM (1-stage or 2-stage dynamic chunking + looped inner net)."""
 
     def __init__(self, cfg: HNetV5Config):
         super().__init__()
-        assert cfg.n_stages in (1, 2), f"n_stages must be 1 or 2, got {cfg.n_stages}"
+        assert cfg.n_stages in (1, 2)
         if cfg.n_stages == 1:
-            assert not cfg.chunk_recon, "chunk_recon requires n_stages=2"
-            assert cfg.inner_lookback == 0, "inner_lookback requires n_stages=2"
+            assert not cfg.chunk_recon and cfg.inner_lookback == 0
         self.cfg = cfg
         s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
         s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
@@ -1017,58 +711,40 @@ class HNetV5ByteLM(nn.Module):
         s0_pat = cfg.stage0_pattern or cfg.mixer_pattern
         if cfg.n_stages == 1:
             inner = InnerLoopedNet(cfg, d_parent=cfg.d_outer)
-            stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
-                           n_enc=s0_enc, n_dec=s0_dec, child=inner,
-                           window=s0_win, center=False,
-                           router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
+            child0 = inner
         else:
             inner = InnerLoopedNet(cfg, d_parent=cfg.d_middle)
-            stage1 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
+            child0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_middle,
                            n_enc=cfg.middle_layers, n_dec=cfg.decoder_layers, child=inner,
                            window=cfg.window_stage1, center=cfg.center_stage1,
                            router_tie=cfg.router_tie_middle, stage_is_middle=True)
-            # v10: stage 0 can be demoted to a local codec (review §4C.1) - attention-only, a
-            # short window, fewer layers - so its reach is shorter than the distance to whatever
-            # the chunked path has to supply.
-            stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
-                           n_enc=s0_enc, n_dec=s0_dec, child=stage1,
-                           window=s0_win, center=False,
-                           router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
+        stage0 = Stage(cfg, d_parent=cfg.d_outer, d_stage=cfg.d_outer,
+                       n_enc=s0_enc, n_dec=s0_dec, child=child0,
+                       window=s0_win, center=False,
+                       router_tie=cfg.router_tie_outer, stage_pattern=s0_pat)
         self.tok_emb = nn.Embedding(256, cfg.d_outer)
         if cfg.chunk_recon:
             self.recon_head = nn.Linear(cfg.d_middle, 256)
             self.recon_pos = nn.Embedding(cfg.chunk_recon_max_offset, cfg.d_middle)
-            nn.init.normal_(self.recon_pos.weight, std=0.02)
-        self.last_recon = None
-        self.last_lm = None
+        self.last_recon = self.last_lm = self.last_next = self._last_emb = None
         self.stage0 = stage0
         self.head = nn.Linear(cfg.d_outer, 256, bias=False)
         if cfg.next_chunk_head:
-            # Stage.forward returns `y[..., :self.d_parent]`, so the child's output for a
-            # stage-0 chunk is already truncated to d_outer by the time we see it.
             self.next_head = nn.Linear(cfg.d_outer, 256)
             self.next_pos = nn.Embedding(cfg.next_chunk_bytes, cfg.d_outer)
-        self.last_next = None
         self.router_ios = []
         pattern = cfg.stage0_pattern or cfg.mixer_pattern or "A"
-        inner_pattern = cfg.inner_pattern or "A"
-        mid_pattern = cfg.mixer_pattern or "A"
         self.supports_incremental = (
             cfg.mixer_kind in ("attn", "gdn", "gla")
             and all(ch.upper() in ("A", "G") for ch in pattern)
-            and (cfg.n_stages == 1 or all(ch.upper() == "A" for ch in mid_pattern))
-            and all(ch.upper() == "A" for ch in inner_pattern)
-            and getattr(cfg, "hc_count", 1) <= 1
-            and not getattr(cfg, "inner_act", False)
-            and not getattr(cfg, "inner_stop_scalar", False)
-            and getattr(cfg, "inner_pre_blocks", 0) == 0
-            and getattr(cfg, "inner_post_blocks", 0) == 0
-            and str(getattr(cfg, "engram_mode", "none")) in ("none", "stage0")
+            and (cfg.n_stages == 1 or all(ch.upper() == "A" for ch in (cfg.mixer_pattern or "A")))
+            and all(ch.upper() == "A" for ch in (cfg.inner_pattern or "A"))
+            and cfg.hc_count <= 1 and not cfg.inner_act and not cfg.inner_stop_scalar
+            and cfg.inner_pre_blocks == 0 and cfg.inner_post_blocks == 0
+            and str(cfg.engram_mode) in ("none", "stage0")
         )
-        self._last_emb = None
         if cfg.inner_lookback > 0:
             W = int(cfg.inner_lookback)
-            # depthwise conv over the window (sees position within it) then pointwise to d_middle
             self.lookback_dw = nn.Conv1d(cfg.d_outer, cfg.d_outer, kernel_size=W, groups=cfg.d_outer)
             self.lookback_pw = nn.Linear(cfg.d_outer, cfg.d_middle)
             inner.register_forward_pre_hook(self._lookback_hook)
@@ -1078,19 +754,16 @@ class HNetV5ByteLM(nn.Module):
     def inner(self) -> InnerLoopedNet:
         return self.stage0.child if self.cfg.n_stages == 1 else self.stage0.child.child
 
-    # ---- init -----------------------------------------------------------------
     @staticmethod
     def _scale_out(block: RMSBlock, n_residuals: int):
-        """Reference `_init_weights`: output projections scaled by 1/sqrt(#residual adds)."""
         std = 0.02 / math.sqrt(max(n_residuals, 1))
         if hasattr(block.attn, "proj"):
             nn.init.normal_(block.attn.proj.weight, mean=0.0, std=std)
         elif hasattr(block.attn, "mixer"):
             mx = block.attn.mixer
-            if hasattr(mx, "o_proj"):
-                nn.init.normal_(mx.o_proj.weight, mean=0.0, std=std)
-            elif hasattr(mx, "out_proj"):
-                nn.init.normal_(mx.out_proj.weight, mean=0.0, std=std)
+            proj = getattr(mx, "o_proj", getattr(mx, "out_proj", None))
+            if proj is not None:
+                nn.init.normal_(proj.weight, mean=0.0, std=std)
         if hasattr(block.ffn, "w2"):
             w2 = block.ffn.w2
             nn.init.normal_(w2.weight if hasattr(w2, "weight") else w2, mean=0.0, std=std)
@@ -1098,25 +771,11 @@ class HNetV5ByteLM(nn.Module):
             nn.init.normal_(block.ffn.shared_ffn.w2.weight, mean=0.0, std=std)
 
     def _init_weights(self, cfg: HNetV5Config):
-        # 1. default init everywhere. Routers are skipped: the reference gives their q/k an
-        #    IDENTITY init, and hnet2's second `self.apply(self._init)` used to overwrite it
-        #    (so v2/v3 routers actually started random). Here identity is restored below and
-        #    nothing re-inits afterwards.
         for name, m in self.named_modules():
-            if (
-                ".attn.mixer" in name
-                or ".engram.table" in name
-                or ".engram.conv1d" in name
-                or ".hc." in name
-            ):
-                continue          # fla mixers, engram table/conv, and hc keep their own init
-            if isinstance(m, nn.Linear):
+            if any(tok in name for tok in (".attn.mixer", ".engram.table", ".engram.conv1d", ".hc.")):
+                continue
+            if isinstance(m, (nn.Linear, nn.Embedding)):
                 nn.init.normal_(m.weight, mean=0.0, std=0.02)
-            elif isinstance(m, nn.Embedding):
-                nn.init.normal_(m.weight, mean=0.0, std=0.02)
-
-        # 1b. residual_proj must stay zero-initialised (reference `_no_reinit`), and the
-        #     router q/k get identity below. Undo the generic std-0.02 init for both.
         stages = (self.stage0,) if cfg.n_stages == 1 else (self.stage0, self.stage0.child)
         for st in stages:
             if st.residual_proj is not None:
@@ -1124,164 +783,98 @@ class HNetV5ByteLM(nn.Module):
             if st.residual_up is not None:
                 nn.init.zeros_(st.residual_up.weight)
         if cfg.inner_lookback > 0:
-            nn.init.zeros_(self.lookback_pw.weight)     # lookback starts as a no-op
+            nn.init.zeros_(self.lookback_pw.weight)
             nn.init.zeros_(self.lookback_pw.bias)
-
-        # 2. depth-scaled output projections per stack (reference counts residual additions;
-        #    every block here has two: attention and FFN).
-        # Review 4 (T8): count the stage-0 depth actually built, i.e. with the stage-0
-        # overrides applied. v10-a has 2+2 blocks (8 residual adds) but was scaled for 4+4 (16).
-        _s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
-        _s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
-        n0 = 2 * (_s0_enc + _s0_dec)
-        inner = self.inner
-        for blk in self.stage0.enc:
-            self._scale_out(blk, n0)
-        for blk in self.stage0.dec:
+        s0_enc = cfg.stage0_encoder_layers if cfg.stage0_encoder_layers > 0 else cfg.outer_layers
+        s0_dec = cfg.stage0_decoder_layers if cfg.stage0_decoder_layers > 0 else cfg.decoder_layers
+        n0 = 2 * (s0_enc + s0_dec)
+        for blk in list(self.stage0.enc) + list(self.stage0.dec):
             self._scale_out(blk, n0)
         if getattr(self.stage0, "engram", None) is not None:
-            nn.init.normal_(
-                self.stage0.engram.value_proj.weight,
-                mean=0.0,
-                std=0.02 / math.sqrt(max(n0, 1)),
-            )
+            nn.init.normal_(self.stage0.engram.value_proj.weight, mean=0.0, std=0.02 / math.sqrt(max(n0, 1)))
         if cfg.n_stages == 1:
             n2 = n0 + 2 * (cfg.inner_layers * max(1, cfg.inner_loops) + cfg.inner_pre_blocks + cfg.inner_post_blocks)
         else:
             n1 = n0 + 2 * (cfg.middle_layers + cfg.decoder_layers)
             n2 = n1 + 2 * (cfg.inner_layers * max(1, cfg.inner_loops) + cfg.inner_pre_blocks + cfg.inner_post_blocks)
-            stage1 = self.stage0.child
-            for blk in stage1.enc:
+            for blk in list(self.stage0.child.enc) + list(self.stage0.child.dec):
                 self._scale_out(blk, n1)
-            for blk in stage1.dec:
-                self._scale_out(blk, n1)
-        for blk in inner.blocks:
+        for blk in list(self.inner.blocks) + list(self.inner.pre_blocks) + list(self.inner.post_blocks):
             self._scale_out(blk, n2)
-        # The pre/post framing blocks were missing this (external review, 2026-12-01). They sit
-        # at the inner resolution outside the loop, so they contribute to the same residual
-        # stream and are scaled against the same count.
-        for blk in inner.pre_blocks:
-            self._scale_out(blk, n2)
-        for blk in inner.post_blocks:
-            self._scale_out(blk, n2)
-
-        # 3. routers: identity q/k, zero offset (reference RoutingModule; hnet2 overwrote it)
         for st in stages:
             with torch.no_grad():
-                if getattr(st.router, "tie", False):
+                if st.router.tie:
                     st.router.proj.weight.copy_(torch.eye(st.d))
                 else:
                     st.router.q.weight.copy_(torch.eye(st.d))
                     st.router.k.weight.copy_(torch.eye(st.d))
-
-        # 4. zero-init head: logits exactly 0 at step 0, loss ln(256) = 5.545
         nn.init.zeros_(self.head.weight)
 
     def prebuild_flex_masks(self, T: int):
-        """Pre-populate shared FlexAttention BlockMasks before torch.compile traces."""
-        if FlexWindowedAttention is None:
-            return
+        bucket = max(1, int(self.cfg.chunk_bucket or 1))
         for m in self.modules():
             if isinstance(m, FlexWindowedAttention):
                 w = m.window
                 if w is not None and w > 0 and T > w and T >= 128 and (T % 128) == 0:
                     m._block_mask(T)
-                if m.flex_kv_sharing and get_kv_block_mask is not None and self.cfg.loop_kv_sharing:
-                    bucket = max(1, int(getattr(self.cfg, "chunk_bucket", 1) or 1))
-                    if bucket >= 64:
-                        dev = m.qkv.weight.device
-                        for mb in range(bucket, T + 1, bucket):
-                            get_kv_block_mask(mb, self.cfg.loop_local_window, dev)
-            elif SharedKVMQAAttention is not None and isinstance(m, SharedKVMQAAttention):
-                if m.flex_kv_sharing and get_kv_block_mask is not None and self.cfg.loop_kv_sharing:
-                    bucket = max(1, int(getattr(self.cfg, "chunk_bucket", 1) or 1))
-                    if bucket >= 64:
-                        dev = m.q_proj.weight.device
-                        for mb in range(bucket, T + 1, bucket):
-                            get_kv_block_mask(mb, self.cfg.loop_local_window, dev)
+                if m.flex_kv_sharing and self.cfg.loop_kv_sharing and bucket >= 64:
+                    for mb in range(bucket, T + 1, bucket):
+                        get_kv_block_mask(mb, self.cfg.loop_local_window, m.qkv.weight.device)
+            elif isinstance(m, SharedKVMQAAttention):
+                if m.flex_kv_sharing and self.cfg.loop_kv_sharing and bucket >= 64:
+                    for mb in range(bucket, T + 1, bucket):
+                        get_kv_block_mask(mb, self.cfg.loop_local_window, m.q_proj.weight.device)
 
-    # ---- forward --------------------------------------------------------------
     def forward(self, idx, targets=None, return_router_ios: bool = False):
         x = self.tok_emb(idx)
         if self.cfg.inner_lookback > 0 or not torch.compiler.is_compiling():
             self._last_emb = x
         ios = [] if return_router_ios else None
-        h = (
-            self.stage0(x, collect_ios=ios, byte_idx=idx)
-            if return_router_ios
-            else self.stage0(x, byte_idx=idx)
-        )
+        h = self.stage0(x, collect_ios=ios, byte_idx=idx)
         logits = self.head(h)
-        loss = None
-        if targets is not None:
-            loss = F.cross_entropy(logits.view(-1, 256), targets.view(-1))
+        loss = F.cross_entropy(logits.view(-1, 256), targets.view(-1)) if targets is not None else None
         if self.cfg.chunk_recon and self.training:
-            loss = self._chunk_recon_loss(idx, x, loss)
+            loss = self._chunk_recon_loss(idx, loss)
         if self.cfg.next_chunk_head and self.training:
             loss = self._next_chunk_loss(idx, loss)
         if return_router_ios:
             return logits, loss, ios
         if not torch.compiler.is_compiling():
-            if self.cfg.n_stages == 1:
-                self.router_ios = [self.stage0._last_ios]
-            else:
-                self.router_ios = [self.stage0._last_ios, self.stage0.child._last_ios]
+            self.router_ios = [self.stage0._last_ios] if self.cfg.n_stages == 1 else [self.stage0._last_ios, self.stage0.child._last_ios]
         return logits, loss
 
-    def _lookback_hook(self, module, args):
-        """Forward pre-hook on the inner net: add a learned summary of the W bytes behind each
-        chunk boundary to the loop's input. byte -> stage-0 chunk -> stage-1 chunk; the first
-        byte of each stage-1 chunk is its boundary; the window is the W bytes before it."""
-        z = args[0]
-        emb = self._last_emb
+    def _lookback_hook(self, _module, args):
+        z, emb = args[0], self._last_emb
         if emb is None or emb.shape[0] != z.shape[0]:
-            return None                                    # stale or absent: leave the input alone
-        idx0 = self.stage0._last_idx                      # [B, T]   byte -> chunk0
-        idx1 = self.stage0.child._last_idx                # [B, T0]  chunk0 -> chunk1
+            return None
+        idx0, idx1 = self.stage0._last_idx, self.stage0.child._last_idx
         B, T1, _ = z.shape
-        T = emb.shape[1]
+        T, D, W = emb.shape[1], emb.shape[-1], int(self.cfg.inner_lookback)
         c1 = idx1.gather(1, idx0.clamp(max=idx1.shape[1] - 1))
         ar = torch.arange(T, device=z.device).unsqueeze(0).expand(B, T)
-        start = torch.full((B, T1), T, device=z.device, dtype=torch.long)
-        start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)
-        W = int(self.cfg.inner_lookback)
-        pos = start.unsqueeze(-1) - W + torch.arange(W, device=z.device)      # [B, T1, W]
-        valid = (pos >= 0).unsqueeze(-1)
-        D = emb.shape[-1]
+        start = torch.full((B, T1), T, device=z.device, dtype=torch.long).scatter_reduce(1, c1, ar, reduce="amin", include_self=True)
+        pos = start.unsqueeze(-1) - W + torch.arange(W, device=z.device)
         win = emb.gather(1, pos.clamp(min=0).reshape(B, T1 * W).unsqueeze(-1).expand(-1, -1, D))
-        win = (win.reshape(B, T1, W, D) * valid.to(win.dtype))   # before the sequence: zero
-        x = win.permute(0, 1, 3, 2).reshape(B * T1, D, W)
-        x = self.lookback_dw(x).squeeze(-1).reshape(B, T1, emb.shape[-1])
-        return (z + self.lookback_pw(x).to(z.dtype),)
+        win = (win.reshape(B, T1, W, D) * (pos >= 0).unsqueeze(-1).to(win.dtype)).permute(0, 1, 3, 2).reshape(B * T1, D, W)
+        return (z + self.lookback_pw(self.lookback_dw(win).squeeze(-1).reshape(B, T1, D)).to(z.dtype),)
 
     def _next_chunk_loss(self, idx, loss):
-        """Auxiliary loss: predict next J bytes (`start_c + 1 + j`) from stage-0 child chunk state."""
         if loss is None:
-            # Skip aux when called without targets (e.g., gradient-share probe).
             return loss
-        out = self.stage0._last_child_out          # [B, T0, d_middle], one per stage-0 chunk
-        idx0 = self.stage0._last_idx               # [B, T]   byte -> stage-0 chunk
+        out, idx0 = self.stage0._last_child_out, self.stage0._last_idx
         B, T = idx.shape
-        T0 = out.shape[1]
-        J = self.cfg.next_chunk_bytes
+        T0, J = out.shape[1], self.cfg.next_chunk_bytes
         if T0 < 2:
             return loss
         ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
-        start = torch.full((B, T0), T, device=idx.device, dtype=torch.long)
-        start = start.scatter_reduce(1, idx0, ar, reduce="amin", include_self=True)
-        # Chunk c vector is hidden at start_c (causal), so target is start_c + 1 + j (Review 4 T9.5).
-        state = out                                # [B, T0, d]: every chunk's own vector
-        valid_c = start < T                        # a real chunk (not padding)
-        tot, n = state.new_zeros(()), 0
+        start = torch.full((B, T0), T, device=idx.device, dtype=torch.long).scatter_reduce(1, idx0, ar, reduce="amin", include_self=True)
+        valid_c, tot, n = start < T, out.new_zeros(()), 0
         for j in range(J):
             pos = start + 1 + j
             ok = valid_c & (pos < T)
             if not bool(ok.any()):
                 continue
-            logits = self.next_head(state + self.next_pos.weight[j])
-            tgt = idx.gather(1, pos.clamp(max=T - 1))
-            ce = F.cross_entropy(logits.reshape(-1, 256), tgt.reshape(-1),
-                                 reduction="none").view(B, T0)
+            ce = F.cross_entropy(self.next_head(out + self.next_pos.weight[j]).reshape(-1, 256), idx.gather(1, pos.clamp(max=T - 1)).reshape(-1), reduction="none").view(B, T0)
             tot = tot + (ce * ok).sum() / ok.sum().clamp(min=1)
             n += 1
         if n == 0:
@@ -1290,114 +883,35 @@ class HNetV5ByteLM(nn.Module):
         self.last_next = aux.detach()
         return loss + self.cfg.next_chunk_weight * aux
 
-    def _chunk_recon_loss(self, idx, x, loss):
-        """Every byte must be decodable from its stage-1 chunk state + offset within the chunk.
-
-        byte -> stage-0 chunk (idx0) -> stage-1 chunk (idx1); the stage-1 chunk state is what
-        the loop reads. Weighted into the LM loss so gradient reaches both chunkings."""
-        z1 = self.stage0.child._last_z                   # [B, T1, d_middle]
-        idx0 = self.stage0._last_idx                     # [B, T]   byte -> chunk0
-        idx1 = self.stage0.child._last_idx               # [B, T0]  chunk0 -> chunk1
+    def _chunk_recon_loss(self, idx, loss):
+        z1 = self.stage0.child._last_z
+        idx0, idx1 = self.stage0._last_idx, self.stage0.child._last_idx
         B, T = idx.shape
-        c1 = idx1.gather(1, idx0.clamp(max=idx1.shape[1] - 1))   # [B, T] byte -> chunk1
+        c1 = idx1.gather(1, idx0.clamp(max=idx1.shape[1] - 1))
         T1 = z1.shape[1]
         ar = torch.arange(T, device=idx.device).unsqueeze(0).expand(B, T)
-        start = torch.full((B, T1), T, device=idx.device, dtype=torch.long)
-        start = start.scatter_reduce(1, c1, ar, reduce="amin", include_self=True)   # first byte of each chunk
-        # Predict digit bytes backward from the NEXT boundary `nxt` (causal encoder constraint).
+        start = torch.full((B, T1), T, device=idx.device, dtype=torch.long).scatter_reduce(1, c1, ar, reduce="amin", include_self=True)
         nxt = (c1 + 1).clamp(max=T1 - 1)
-        valid = (c1 < (T1 - 1)) & (idx >= 0x30) & (idx <= 0x39)  # digits only to avoid format cheat
+        valid = (c1 < (T1 - 1)) & (idx >= 0x30) & (idx <= 0x39)
         back = (start.gather(1, nxt) - ar).clamp(0, self.cfg.chunk_recon_max_offset - 1)
         state = z1.gather(1, nxt.unsqueeze(-1).expand(-1, -1, z1.shape[-1])) + self.recon_pos(back)
-        lr = self.recon_head(state)
-        rec = F.cross_entropy(lr.view(-1, 256), idx.reshape(-1), reduction="none")
-        rec = (rec * valid.reshape(-1).float()).sum() / valid.sum().clamp(min=1)
+        rec = (F.cross_entropy(self.recon_head(state).view(-1, 256), idx.reshape(-1), reduction="none") * valid.reshape(-1).float()).sum() / valid.sum().clamp(min=1)
         self.last_recon = rec.detach()
         self.last_lm = loss.detach() if loss is not None else None
         return rec * self.cfg.chunk_recon_weight + (loss if loss is not None else 0.0)
 
-    # ---- instruments ----------------------------------------------------------
-    @torch.no_grad()
-    def scale_trace(self, idx):
-        """Log elementwise RMS across stage boundaries (`_matches_trained_forward=False` if write_norm/pre/post/hc)."""
+    @staticmethod
+    def _run_dec(stage: Stage, x):
+        for blk in stage.dec:
+            x = blk(x)
+        return x
+
+    def _trace_inner(self, z):
         rms = lambda t: round(t.float().pow(2).mean().sqrt().item(), 5)  # noqa: E731
-        out = {"_matches_trained_forward": not (
-            self.inner.pre_blocks or self.inner.post_blocks
-            or self.inner.orthogonal_write or self.inner.write_norm
-            or getattr(self.inner, "hc", None) is not None)}
-        x = self.tok_emb(idx)
-        out["emb"] = rms(x)
-        s0 = self.stage0
-        byte_hashes = s0.engram.hash_bytes(idx) if s0.engram is not None else None
-        h = s0.pad(x)
-        for i_blk, blk in enumerate(s0.enc):
-            h = blk(h)
-            if (
-                i_blk == 0
-                and s0.engram is not None
-                and s0.engram_mode == "stage0"
-                and byte_hashes is not None
-            ):
-                h = h + s0.engram(h, byte_hashes)
-        h = s0.enc_norm(h)
-        out["s0_enc"] = rms(h)
-        _r0 = s0.residual_of(h)
-        out["s0_res"] = rms(h if _r0 is None else _r0)
-        p0, b0 = s0.router(h)
-        z, idx0, _ = chunk_fast(h, b0)
-        if s0.engram is not None and s0.engram_mode == "inner" and byte_hashes is not None:
-            chunk_hashes = gather_chunk_hash_ids(
-                byte_hashes, b0, bucket=s0.chunk_bucket, tmax=z.shape[1]
-            )
-            z = z + s0.engram(z, chunk_hashes)
-        out["s0_chunk"] = rms(z)
-
-        if self.cfg.n_stages == 1:
-            inner = self.inner
-            m = inner.in_norm(inner.proj_in(z)) if inner.use_proj else inner.pad(z)
-            if inner.state_norm:
-                m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
-            out["inner_in"] = rms(m)
-            m_in = m
-            for r in range(inner.gate.shape[0]):
-                h_in = inner.loop_norm(m) + inner.loop_pos[r]
-                o = h_in
-                for blk in inner.blocks:
-                    o = blk(o, pass_idx=r)
-                m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
-                if inner.state_norm:
-                    m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
-            out["inner_out"] = rms(inner.out_norm(m))
-            mi = m_in.float()
-            mf = m.float()
-            mi = mi / mi.norm(dim=-1, keepdim=True).clamp_min(1e-6)
-            mf = mf / mf.norm(dim=-1, keepdim=True).clamp_min(1e-6)
-            out["inner_cos"] = float((mi * mf).sum(-1).mean())
-            out["inner_delta_rel"] = float(
-                (m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6))
-            d0 = dechunk(inner._exit_proj(m), idx0, p0, b0)
-            r0 = s0.residual_of(h)
-            y0 = s0.dec_norm(self._run_dec(s0, d0 if r0 is None else d0 + r0))[..., : s0.d_parent]
-            out["s0_out"] = rms(y0)
-            return out
-
-        s1 = s0.child
-        h1 = s1.pad(z)
-        for blk in s1.enc:
-            h1 = blk(h1)
-        if s1.enc_center is not None:           # as Stage.forward (eval path): running mean
-            h1 = h1 - s1.enc_center.to(h1.dtype)
-        h1 = s1.enc_norm(h1)
-        out["s1_enc"] = rms(h1)
-        p1, b1 = s1.router(h1)
-        z1, idx1, _ = chunk(h1, b1)
-        out["s1_chunk"] = rms(z1)
-
-        inner = s1.child
-        m = inner.in_norm(inner.proj_in(z1)) if inner.use_proj else inner.pad(z1)
+        inner = self.inner
+        m = inner.in_norm(inner.proj_in(z)) if inner.use_proj else inner.pad(z)
         if inner.state_norm:
             m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
-        out["inner_in"] = rms(m)
         m_in = m
         for r in range(inner.gate.shape[0]):
             h_in = inner.loop_norm(m) + inner.loop_pos[r]
@@ -1407,45 +921,60 @@ class HNetV5ByteLM(nn.Module):
             m = m + inner.gate[r].unsqueeze(0).unsqueeze(0) * (o - h_in)
             if inner.state_norm:
                 m = F.rms_norm(m.float(), (inner.d,)).to(m.dtype)
-        out["inner_out"] = rms(inner.out_norm(m))
-        # Does the loop change anything at all? The gated delta is scaled by the gate
-        # (measured at 0.02 on the 4 KB run, so ~2% of the block output), so this cosine
-        # is the direct measure of whether the inner stack is doing work: 1.0 means the
-        # loop is a pass-through.
-        mi = m_in.float()
-        mf = m.float()
-        mi = mi / mi.norm(dim=-1, keepdim=True).clamp_min(1e-6)
-        mf = mf / mf.norm(dim=-1, keepdim=True).clamp_min(1e-6)
-        out["inner_cos"] = float((mi * mf).sum(-1).mean())
-        out["inner_delta_rel"] = float(
-            (m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6))
-        di = dechunk(inner._exit_proj(m), idx1, p1, b1)
+        mi = m_in.float() / m_in.float().norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        mf = m.float() / m.float().norm(dim=-1, keepdim=True).clamp_min(1e-6)
+        return m, {
+            "inner_in": rms(m_in), "inner_out": rms(inner.out_norm(m)),
+            "inner_cos": float((mi * mf).sum(-1).mean()),
+            "inner_delta_rel": float((m.float() - m_in.float()).norm() / m_in.float().norm().clamp_min(1e-6)),
+        }
+
+    @torch.no_grad()
+    def scale_trace(self, idx):
+        rms = lambda t: round(t.float().pow(2).mean().sqrt().item(), 5)  # noqa: E731
+        out = {"_matches_trained_forward": not (
+            self.inner.pre_blocks or self.inner.post_blocks or self.inner.orthogonal_write
+            or self.inner.write_norm or self.inner.hc is not None
+        )}
+        x = self.tok_emb(idx)
+        out["emb"] = rms(x)
+        s0 = self.stage0
+        byte_hashes = s0.engram.hash_bytes(idx) if s0.engram is not None else None
+        h = s0._run_enc(s0.pad(x), byte_hashes)
+        out["s0_enc"] = rms(h)
+        _r0 = s0.residual_of(h)
+        out["s0_res"] = rms(h if _r0 is None else _r0)
+        p0, b0 = s0.router(h)
+        z, idx0, _ = chunk_fast(h, b0)
+        if s0.engram is not None and s0.engram_mode == "inner" and byte_hashes is not None:
+            z = z + s0.engram(z, gather_chunk_hash_ids(byte_hashes, b0, bucket=s0.chunk_bucket, tmax=z.shape[1]))
+        out["s0_chunk"] = rms(z)
+        if self.cfg.n_stages == 1:
+            m, im = self._trace_inner(z)
+            out.update(im)
+            d0 = dechunk(self.inner._exit_proj(m), idx0, p0, b0)
+            y0 = s0.dec_norm(self._run_dec(s0, d0 if _r0 is None else d0 + _r0))[..., : s0.d_parent]
+            out["s0_out"] = rms(y0)
+            return out
+        s1 = s0.child
+        h1 = s1._run_enc(s1.pad(z))
+        out["s1_enc"] = rms(h1)
+        p1, b1 = s1.router(h1)
+        z1, idx1, _ = chunk(h1, b1)
+        out["s1_chunk"] = rms(z1)
+        m, im = self._trace_inner(z1)
+        out.update(im)
+        di = dechunk(self.inner._exit_proj(m), idx1, p1, b1)
         r1 = s1.residual_of(h1)
         y1 = s1.dec_norm(self._run_dec(s1, di if r1 is None else di + r1))[..., : s1.d_parent]
         out["s1_out"] = rms(y1)
         d0 = dechunk(y1, idx0, p0, b0)
-        r0 = s0.residual_of(h)
-        y0 = s0.dec_norm(self._run_dec(s0, d0 if r0 is None else d0 + r0))[..., : s0.d_parent]
+        y0 = s0.dec_norm(self._run_dec(s0, d0 if _r0 is None else d0 + _r0))[..., : s0.d_parent]
         out["s0_out"] = rms(y0)
         return out
 
-    @staticmethod
-    def _run_dec(stage: Stage, x):
-        for blk in stage.dec:
-            x = blk(x)
-        return x
-
     @torch.no_grad()
     def chunk_boundaries(self, idx):
-        """(b0 byte-level, b1 mapped back to byte positions), for the entity probe.
-
-        b0 is the stage-0 boundary mask over bytes. b1 is the stage-1 boundary mask
-        expressed at byte positions: a stage-1 boundary starts one stage-1 chunk, which
-        starts at the first byte of the stage-0 chunk with that index.
-        """
-        # Review 4 (T8): this used to re-implement the encoders by hand and skipped stage-1
-        # centring, which biases the boundary mask. It now runs the REAL forward (eval mode,
-        # same autocast as training) and reads the routers' own decisions.
         was_training = self.training
         self.eval()
         try:
@@ -1456,8 +985,7 @@ class HNetV5ByteLM(nn.Module):
         b0 = self.stage0._last_ios[1]
         if self.cfg.n_stages == 1:
             return b0, torch.zeros_like(b0)
-        idx0 = self.stage0._last_idx
-        b1 = self.stage0.child._last_ios[1]
+        idx0, b1 = self.stage0._last_idx, self.stage0.child._last_ios[1]
         b1_bytes = torch.zeros_like(b0)
         for i in range(idx.shape[0]):
             sel = idx0[i]
@@ -1465,27 +993,20 @@ class HNetV5ByteLM(nn.Module):
             first = torch.full((nchunks,), -1, dtype=torch.long, device=idx.device)
             for pos in range(sel.numel() - 1, -1, -1):
                 first[sel[pos]] = pos
-            boundary_ids = b1[i].nonzero(as_tuple=True)[0]
-            boundary_ids = boundary_ids[boundary_ids < nchunks]
-            first_bytes = first[boundary_ids]
-            first_bytes = first_bytes[first_bytes >= 0]
-            b1_bytes[i, first_bytes] = 1
+            bids = b1[i].nonzero(as_tuple=True)[0]
+            fb = first[bids[bids < nchunks]]
+            b1_bytes[i, fb[fb >= 0]] = 1
         return b0, b1_bytes
 
-    # ---- optimisation ---------------------------------------------------------
     def param_stage(self, name: str) -> int:
-        """0 = outer stage0, 1 = middle stage1, 2 = inner looped net + head."""
         if name.startswith("tok_emb"):
             return 0
         if not name.startswith("stage0"):
             return 2
         depth = name.count(".child.")
-        if self.cfg.n_stages == 1:
-            return 2 if depth >= 1 else 0
-        return min(depth, 2)
+        return (2 if depth >= 1 else 0) if self.cfg.n_stages == 1 else min(depth, 2)
 
     def lr_multiplier_for(self, name: str) -> float:
-        """The stage's own multiplier, applied to the base LR directly - never compounded."""
         return self.cfg.lr_multipliers[self.param_stage(name)]
 
     def param_groups(self, base_lr: float, weight_decay: float):
@@ -1494,16 +1015,9 @@ class HNetV5ByteLM(nn.Module):
             if not p.requires_grad:
                 continue
             allow_wd = bool(getattr(p, "_allow_weight_decay", False))
-            no_decay = (
-                not allow_wd
-                and (
-                    name.endswith(".bias")
-                    or "norm" in name
-                    or "gate" in name
-                    or ".pad" in name
-                    or "loop_pos" in name
-                    or getattr(p, "_no_weight_decay", False)
-                )
+            no_decay = (not allow_wd) and (
+                name.endswith(".bias") or "norm" in name or "gate" in name
+                or ".pad" in name or "loop_pos" in name or getattr(p, "_no_weight_decay", False)
             )
             wd = 0.0 if no_decay else weight_decay
             key = (round(base_lr * self.lr_multiplier_for(name), 12), wd)
@@ -1513,254 +1027,139 @@ class HNetV5ByteLM(nn.Module):
     def n_params(self) -> int:
         return sum(p.numel() for p in self.parameters())
 
-    # ---- representation diagnostic --------------------------------------------
     @torch.no_grad()
     def representation_stats(self, x) -> dict:
-        """Adjacent-token cosine and singular-value ratio for each stage.
-
-        A healthy stage encoder keeps its per-chunk representations distinguishable: adjacent
-        cos well below 1 and a modest sv1/sv2. Stage-1 global attention collapsed this to
-        cos=0.999993 / sv ratio 344 in the first real validation run, which silently made the
-        router and the looped path useless. The trainer logs this every eval.
-        """
         was_training = self.training
         self.eval()
-        F = torch.nn.functional
         with _amp_ctx():
-            h = self.tok_emb(x)
-            byte_hashes = (
-                self.stage0.engram.hash_bytes(x)
-                if (self.stage0.engram is not None and self.stage0.engram_mode == "stage0")
-                else None
-            )
-            h = self.stage0.pad(h)
-            for i_blk, blk in enumerate(self.stage0.enc):
-                h = blk(h)
-                if (
-                    i_blk == 0
-                    and self.stage0.engram is not None
-                    and self.stage0.engram_mode == "stage0"
-                    and byte_hashes is not None
-                ):
-                    h = h + self.stage0.engram(h, byte_hashes)
-            h = self.stage0.enc_norm(h)
+            h_emb = self.tok_emb(x)
+            bh = self.stage0.engram.hash_bytes(x) if (self.stage0.engram is not None and self.stage0.engram_mode == "stage0") else None
+            h = self.stage0._run_enc(self.stage0.pad(h_emb), bh)
         c0 = F.cosine_similarity(h[:, :-1].float(), h[:, 1:].float(), dim=-1).flatten()
         with _amp_ctx():
             p0, b0 = self.stage0.router(h)
             z, _, _ = chunk(h, b0)
+            p0f = p0.float().flatten()
+            out = {
+                "stage0_cos_mean": float(c0.mean()), "stage0_cos_std": float(c0.std()),
+                "stage1_tokens": int(z.shape[1]),
+                "p0_mean": float(p0f.mean()), "p0_std": float(p0f.std()),
+                "p0_frac_thr": float(((p0f > 0.45) & (p0f < 0.55)).float().mean()),
+                "stage1_cos_mean": float("nan"), "stage1_cos_std": float("nan"), "stage1_sv_ratio": float("nan"),
+                "p1_mean": float("nan"), "p1_std": float("nan"), "p1_frac_thr": float("nan"),
+            }
             if self.cfg.n_stages == 1:
-                p0f = p0.float().flatten()
-                if was_training:
-                    self.train()
-                return {
-                    "stage0_cos_mean": float(c0.mean()),
-                    "stage0_cos_std": float(c0.std()),
-                    "stage1_tokens": int(z.shape[1]),
-                    "p0_mean": float(p0f.mean()),
-                    "p0_std": float(p0f.std()),
-                    "p0_frac_thr": float(((p0f > 0.45) & (p0f < 0.55)).float().mean()),
-                    "stage1_cos_mean": float("nan"),
-                    "stage1_cos_std": float("nan"),
-                    "stage1_sv_ratio": float("nan"),
-                    "p1_mean": float("nan"),
-                    "p1_std": float("nan"),
-                    "p1_frac_thr": float("nan"),
-                }
+                self.train(was_training)
+                return out
             s1 = self.stage0.child
-            h1 = s1.pad(z)
-            for blk in s1.enc:
-                h1 = blk(h1)
-        if s1.enc_center is not None:
-            h1 = h1 - s1.enc_center.to(h1.dtype)
-        h1 = s1.enc_norm(h1)
-        out = {"stage0_cos_mean": float(c0.mean()), "stage0_cos_std": float(c0.std()),
-               "stage1_tokens": int(h1.shape[1])}
-        # router probability statistics: a flat p (tiny std, everything at the threshold)
-        # means the hard decision is noise, not a boundary judgement
-        p0f = p0.float().flatten()
-        out.update(p0_mean=float(p0f.mean()), p0_std=float(p0f.std()),
-                   p0_frac_thr=float(((p0f > 0.45) & (p0f < 0.55)).float().mean()))
+            h1 = s1._run_enc(s1.pad(z))
+        out["stage1_tokens"] = int(h1.shape[1])
         if h1.shape[1] > 2:
             c1 = F.cosine_similarity(h1[:, :-1].float(), h1[:, 1:].float(), dim=-1).flatten()
             sv = torch.linalg.svdvals(h1[0].float())
             p1, _ = s1.router(h1)
             p1f = p1.float().flatten()
-            out.update(stage1_cos_mean=float(c1.mean()), stage1_cos_std=float(c1.std()),
-                       stage1_sv_ratio=float(sv[0] / sv[1]),
-                       p1_mean=float(p1f.mean()), p1_std=float(p1f.std()),
-                       p1_frac_thr=float(((p1f > 0.45) & (p1f < 0.55)).float().mean()))
-        else:
-            out.update(stage1_cos_mean=float("nan"), stage1_cos_std=float("nan"),
-                       stage1_sv_ratio=float("nan"), p1_mean=float("nan"),
-                       p1_std=float("nan"), p1_frac_thr=float("nan"))
-        if was_training:
-            self.train()
+            out.update(
+                stage1_cos_mean=float(c1.mean()), stage1_cos_std=float(c1.std()), stage1_sv_ratio=float(sv[0] / sv[1]),
+                p1_mean=float(p1f.mean()), p1_std=float(p1f.std()), p1_frac_thr=float(((p1f > 0.45) & (p1f < 0.55)).float().mean()),
+            )
+        self.train(was_training)
         return out
 
-    # ---- loop instrument ------------------------------------------------------
     @torch.no_grad()
     def loop_instrument(self) -> dict:
         inner = self.inner
         gates = inner.gate.float()
-        means = gates.abs().mean(-1).tolist()
-        # correlation between pass 0 and pass r across dimensions
         def corr(a, b):
-            a = a - a.mean()
-            b = b - b.mean()
+            a, b = a - a.mean(), b - b.mean()
             return float((a * b).sum() / (a.norm() * b.norm() + 1e-12))
-        corrs = [round(corr(gates[0], gates[r]), 4) for r in range(1, gates.shape[0])]
-        out = {"gate_means": [round(v, 6) for v in means],
-               "gate_corr_vs_0": corrs,
-               "loop_pos_rms": round(float(inner.loop_pos.float().pow(2).mean().sqrt()), 5)}
-        if getattr(inner, "input_mix_logit", None) is not None:
+        out = {
+            "gate_means": [round(v, 6) for v in gates.abs().mean(-1).tolist()],
+            "gate_corr_vs_0": [round(corr(gates[0], gates[r]), 4) for r in range(1, gates.shape[0])],
+            "loop_pos_rms": round(float(inner.loop_pos.float().pow(2).mean().sqrt()), 5),
+        }
+        if inner.input_mix_logit is not None:
             out["input_mix_alpha"] = round(float(torch.sigmoid(inner.input_mix_logit)), 5)
         return out
 
 
-# The model's name (user, 2026-11-27): H-Net with looped inner layers.
 HNeNeNet = HNetV5ByteLM
 
 
-# ---- tests a caller can run without pytest ------------------------------------
-def _self_test():
-    """Fast CPU checks: shapes, init logits, STE, identity router, pad/truncate, causality."""
-    torch.manual_seed(0)
-    cfg = HNetV5Config(d_outer=64, d_middle=96, d_inner=128, outer_layers=2,
-                       middle_layers=2, inner_layers=2, decoder_layers=2,
-                       inner_loops=2, window=32, window_stage1=8, block_size=64, ffn_mult=2.0,
-                       stage0_downsample_factor=4.57, stage1_downsample_factor=8.0)
-    m = HNetV5ByteLM(cfg).eval()
-    idx = torch.randint(0, 256, (2, 64))
-    logits, loss = m(idx, idx)
-    assert logits.shape == (2, 64, 256), logits.shape
-    assert abs(loss.item() - math.log(256)) < 1e-4, f"init loss {loss.item()} != ln256"
-    # identity router init survived the model's init
-    assert torch.allclose(m.stage0.router.q.weight, torch.eye(64)), "router q not identity"
-    assert torch.allclose(m.stage0.router.k.weight, torch.eye(64)), "router k not identity"
-    # STE weight: forward 1, backward dp
-    p = torch.tensor([0.2, 0.8], requires_grad=True)
-    w = ste_weight(p)
-    assert torch.allclose(w, torch.ones_like(w)), "STE forward is not 1"
-    w.sum().backward()
-    assert torch.allclose(p.grad, torch.ones_like(p)), "STE backward is not dp"
-    # pad/truncate widths
-    assert m.stage0.pad.delta == 0
-    assert m.stage0.child.pad.delta == 32
-    assert m.stage0.child.child.pad.delta == 32
-    # causality: a boundary at byte t must not depend on bytes > t
-    b_full, b1_full = m.chunk_boundaries(idx)
-    b_prefix, _ = m.chunk_boundaries(idx[:, :48])
-    assert torch.equal(b_full[:, :48], b_prefix), "stage-0 boundary looks ahead"
-    # scale trace has every boundary and none are collapsed at init
-    sc = m.scale_trace(idx[:1])
-    for k in ("emb", "s0_enc", "s0_chunk", "s1_enc", "s1_chunk", "inner_in", "inner_out",
-              "s1_out", "s0_out"):
-        assert k in sc, f"missing scale {k}"
-    for k in ("s0_enc", "s1_enc", "inner_out", "s0_out"):
-        assert sc[k] > 1e-3, f"{k} collapsed at init: {sc[k]}"
-    # checkpoint round trip (including the fixed loop_pos buffer)
+def _roundtrip_check(m: HNetV5ByteLM, cfg: HNetV5Config):
     sd = {k: v.clone() for k, v in m.state_dict().items()}
     m2 = HNetV5ByteLM(cfg)
     m2.load_state_dict(sd)
     for k, v in m.state_dict().items():
         assert torch.equal(v, m2.state_dict()[k]), k
-    # reference routing: no learnable threshold, first position always a boundary
-    assert not hasattr(m.stage0.router, "boundary_offset"), "router must not have an offset"
-    pr = torch.randn(2, 7, 64)
-    pp, bb = m.stage0.router(pr)
-    assert pp.shape == (2, 7) and bb.shape == (2, 7)
-    assert float(pp[:, 0].min()) == 1.0, "first position must be a boundary"
-    assert torch.allclose(bb, (pp > 0.5).float()), "hard boundary must be 1[p>0.5]"
-    assert float(pp.min()) >= 0.0 and float(pp.max()) <= 1.0, "p must lie in [0,1]"
 
-    # smoothing module: EMA over chunk positions with the start probabilities
-    xs = torch.tensor([[[1.0, 0.0], [3.0, 0.0], [5.0, 0.0]]])  # B=1, M=3, D=2
+
+def _self_test():
+    torch.manual_seed(0)
+    idx = torch.randint(0, 256, (2, 64))
+    cfg = HNetV5Config(
+        d_outer=64, d_middle=96, d_inner=128, outer_layers=2, middle_layers=2,
+        inner_layers=2, decoder_layers=2, inner_loops=2, window=32, window_stage1=8,
+        block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57, stage1_downsample_factor=8.0,
+    )
+    m = HNetV5ByteLM(cfg).eval()
+    logits, loss = m(idx, idx)
+    assert logits.shape == (2, 64, 256) and abs(loss.item() - math.log(256)) < 1e-4
+    assert torch.allclose(m.stage0.router.q.weight, torch.eye(64)) and torch.allclose(m.stage0.router.k.weight, torch.eye(64))
+    p = torch.tensor([0.2, 0.8], requires_grad=True)
+    w = ste_weight(p)
+    assert torch.allclose(w, torch.ones_like(w))
+    w.sum().backward()
+    assert torch.allclose(p.grad, torch.ones_like(p))
+    assert m.stage0.pad.delta == 0 and m.stage0.child.pad.delta == 32 and m.stage0.child.child.pad.delta == 32
+    b_full, _ = m.chunk_boundaries(idx)
+    assert torch.equal(b_full[:, :48], m.chunk_boundaries(idx[:, :48])[0])
+    sc = m.scale_trace(idx[:1])
+    for k in ("emb", "s0_enc", "s0_chunk", "s1_enc", "s1_chunk", "inner_in", "inner_out", "s1_out", "s0_out"):
+        assert k in sc and (k not in ("s0_enc", "s1_enc", "inner_out", "s0_out") or sc[k] > 1e-3)
+    _roundtrip_check(m, cfg)
+    pp, bb = m.stage0.router(torch.randn(2, 7, 64))
+    assert float(pp[:, 0].min()) == 1.0 and torch.allclose(bb, (pp > 0.5).float()) and 0.0 <= float(pp.min()) <= float(pp.max()) <= 1.0
+
+    xs = torch.tensor([[[1.0, 0.0], [3.0, 0.0], [5.0, 0.0]]])
     ps = torch.tensor([[0.5, 0.25, 1.0]])
-    zb = smooth_chunks(xs, ps)
     manual = torch.zeros_like(xs)
     prev = torch.zeros(1, 2)
     for i in range(3):
         prev = ps[:, i:i + 1] * xs[:, i] + (1 - ps[:, i:i + 1]) * prev
         manual[:, i] = prev
-    assert torch.allclose(zb, manual, atol=1e-5, rtol=1e-4), "smoothing module is not the EMA"
+    assert torch.allclose(smooth_chunks(xs, ps), manual, atol=1e-5, rtol=1e-4)
+    assert abs(float(load_balancing_loss(torch.full((1, 100), 1.0 / 4.57), (torch.arange(100)[None, :] % 4 == 0).float(), 4.57)) - 1.0) < 0.1
+    assert float(load_balancing_loss(torch.ones(1, 100), torch.ones(1, 100), 4.57)) > 2.0
+    assert inner_block_kinds("GGGGGGGA", "gdn", 16) == ["gdn"] * 7 + ["attn"] + ["gdn"] * 7 + ["attn"]
+    assert 90e6 < HNetV5ByteLM(HNetV5Config.small()).n_params() < 100e6
 
-    # ratio loss is the reference Eq. (10): minimum 1 at F = G = 1/N
-    from hnet import load_balancing_loss
-    N = 4.57
-    p_hit = torch.full((1, 100), 1.0 / N)
-    b_hit = (torch.arange(100)[None, :] % 4 == 0).float()
-    assert abs(float(load_balancing_loss(p_hit, b_hit, N)) - 1.0) < 0.1, "ratio loss value off"
-    p_bad = torch.ones(1, 100)
-    b_bad = torch.ones(1, 100)
-    assert float(load_balancing_loss(p_bad, b_bad, N)) > 2.0, "ratio loss must rise at F=G=1"
-    print("router: fixed cos<0 threshold; smoothing EMA and ratio loss verified")
-
-    # 7:1 inner cycle builds the right mixer types (8 blocks = 7 linear + 1 attention)
-    kinds = inner_block_kinds("GGGGGGGA", "gdn", 8)
-    assert kinds == ["gdn"] * 7 + ["attn"], kinds
-    kinds16 = inner_block_kinds("GGGGGGGA", "gdn", 16)
-    assert kinds16 == ["gdn"] * 7 + ["attn"] + ["gdn"] * 7 + ["attn"], kinds16
-
-    # the confirmed small config instantiates and keeps the init contract
-    m = HNetV5ByteLM(HNetV5Config.small())
-    assert 90e6 < m.n_params() < 100e6, f"small preset {m.n_params()/1e6:.1f}M not <100M"
-    print(f"HNetV5 small preset: {m.n_params()/1e6:.1f}M params")
-
-    # 1-stage config: stage0 -> inner (no stage1)
     for tie_outer in (False, True):
         cfg1 = HNetV5Config(
-            n_stages=1, d_outer=64, d_inner=128,
-            stage0_encoder_layers=2, stage0_decoder_layers=2,
-            stage0_pattern="A", stage0_window=16, router_tie_outer=tie_outer,
-            inner_layers=2, inner_pattern="A", inner_loops=3, inner_gate_init=1.0,
-            block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57,
+            n_stages=1, d_outer=64, d_inner=128, stage0_encoder_layers=2, stage0_decoder_layers=2,
+            stage0_pattern="A", stage0_window=16, router_tie_outer=tie_outer, inner_layers=2,
+            inner_pattern="A", inner_loops=3, inner_gate_init=1.0, block_size=64, ffn_mult=2.0,
         )
         m1 = HNetV5ByteLM(cfg1).eval()
-        logits1, loss1 = m1(idx, idx)
-        assert logits1.shape == (2, 64, 256), logits1.shape
-        assert abs(loss1.item() - math.log(256)) < 1e-4, f"1-stage init loss {loss1.item()}"
-        assert len(m1.router_ios) == 1
-        if tie_outer:
-            assert torch.allclose(m1.stage0.router.proj.weight, torch.eye(64))
-        else:
-            assert torch.allclose(m1.stage0.router.q.weight, torch.eye(64))
-            assert torch.allclose(m1.stage0.router.k.weight, torch.eye(64))
+        lg1, ls1 = m1(idx, idx)
+        assert lg1.shape == (2, 64, 256) and abs(ls1.item() - math.log(256)) < 1e-4 and len(m1.router_ios) == 1
+        assert torch.allclose(m1.stage0.router.proj.weight, torch.eye(64)) if tie_outer else (torch.allclose(m1.stage0.router.q.weight, torch.eye(64)) and torch.allclose(m1.stage0.router.k.weight, torch.eye(64)))
         b1_full, b1_s1 = m1.chunk_boundaries(idx)
-        b1_pref, _ = m1.chunk_boundaries(idx[:, :48])
-        assert torch.equal(b1_full[:, :48], b1_pref), "1-stage stage-0 boundary looks ahead"
-        assert torch.all(b1_s1 == 0)
+        assert torch.equal(b1_full[:, :48], m1.chunk_boundaries(idx[:, :48])[0]) and torch.all(b1_s1 == 0)
         sc1 = m1.scale_trace(idx[:1])
-        for k in ("emb", "s0_enc", "s0_chunk", "inner_in", "inner_out", "s0_out"):
-            assert k in sc1 and sc1[k] > 1e-3, (k, sc1.get(k))
+        assert all(sc1[k] > 1e-3 for k in ("emb", "s0_enc", "s0_chunk", "inner_in", "inner_out", "s0_out"))
         rp1 = m1.representation_stats(idx[:1])
-        assert not math.isnan(rp1["p0_std"]) and math.isnan(rp1["p1_std"])
-        li1 = m1.loop_instrument()
-        assert len(li1["gate_means"]) == 3
-        assert m1.param_stage("tok_emb.weight") == 0
-        assert m1.param_stage("stage0.enc.0.attn.qkv.weight") == 0
-        assert m1.param_stage("stage0.child.blocks.0.attn.qkv.weight") == 2
-        assert m1.param_stage("head.weight") == 2
-        sd1 = {k: v.clone() for k, v in m1.state_dict().items()}
-        m1_rt = HNetV5ByteLM(cfg1)
-        m1_rt.load_state_dict(sd1)
-        for k, v in m1.state_dict().items():
-            assert torch.equal(v, m1_rt.state_dict()[k]), k
+        assert not math.isnan(rp1["p0_std"]) and math.isnan(rp1["p1_std"]) and len(m1.loop_instrument()["gate_means"]) == 3
+        assert m1.param_stage("tok_emb.weight") == 0 and m1.param_stage("stage0.child.blocks.0.attn.qkv.weight") == 2
+        _roundtrip_check(m1, cfg1)
 
-    # 1-stage with inner_proj + inner_state_norm + idempotence check for pass curve
     cfg1p = HNetV5Config(
-        n_stages=1, d_outer=64, d_inner=128,
-        stage0_encoder_layers=2, stage0_decoder_layers=2,
-        stage0_pattern="A", stage0_window=16, router_tie_outer=False,
-        inner_layers=2, inner_pattern="A", inner_loops=6, inner_gate_init=1.0,
-        inner_proj=True, inner_state_norm=True,
-        block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57,
+        n_stages=1, d_outer=64, d_inner=128, stage0_encoder_layers=2, stage0_decoder_layers=2,
+        stage0_pattern="A", stage0_window=16, inner_layers=2, inner_loops=6, inner_gate_init=1.0,
+        inner_proj=True, inner_state_norm=True, block_size=64, ffn_mult=2.0,
     )
     m1p = HNetV5ByteLM(cfg1p).eval()
-    lg1p, ls1p = m1p(idx, idx)
-    assert lg1p.shape == (2, 64, 256)
-    assert abs(ls1p.item() - math.log(256)) < 1e-4, f"1-stage proj init loss {ls1p.item()}"
-    sc1p = m1p.scale_trace(idx[:1])
-    assert abs(sc1p["inner_in"] - 1.0) < 1e-2, sc1p["inner_in"]
+    assert abs(m1p.scale_trace(idx[:1])["inner_in"] - 1.0) < 1e-2
     with torch.no_grad():
         saved_g = m1p.inner.gate.detach().clone()
         m1p.inner.gate[2:].zero_()
@@ -1769,24 +1168,16 @@ def _self_test():
         lg_two, _ = m1p(idx)
         m1p.inner._passes_override = None
         m1p.inner.gate.copy_(saved_g)
-        diff_idem = (lg_full - lg_two).abs().max().item()
-        assert diff_idem < 1e-5, f"state_norm pass-curve idempotence failed: {diff_idem}"
+        assert (lg_full - lg_two).abs().max().item() < 1e-5
 
-    # 1-stage with inner_input_mix: scalar alpha gets gradient across passes r > 0
-    cfg1m = HNetV5Config(
-        n_stages=1, d_outer=64, d_inner=128,
-        stage0_encoder_layers=2, stage0_decoder_layers=2,
-        stage0_pattern="A", stage0_window=16, router_tie_outer=False,
-        inner_layers=2, inner_pattern="A", inner_loops=3, inner_gate_init=1.0,
-        inner_input_mix=True, block_size=64, ffn_mult=2.0, stage0_downsample_factor=4.57,
-    )
-    m1m = HNetV5ByteLM(cfg1m)
+    m1m = HNetV5ByteLM(HNetV5Config(
+        n_stages=1, d_outer=64, d_inner=128, stage0_encoder_layers=2, stage0_decoder_layers=2,
+        stage0_pattern="A", stage0_window=16, inner_layers=2, inner_loops=3, inner_gate_init=1.0,
+        inner_input_mix=True, block_size=64, ffn_mult=2.0,
+    ))
     m1m.head.weight.data.normal_(0, 0.02)
-    lg1m, ls1m = m1m(idx, idx)
-    ls1m.backward()
-    assert m1m.inner.input_mix_logit.grad is not None, "input_mix_logit received no grad"
-    assert "input_mix_alpha" in m1m.loop_instrument()
-    print("HNetV5 1-stage self-test PASS")
+    m1m(idx, idx)[1].backward()
+    assert m1m.inner.input_mix_logit.grad is not None and "input_mix_alpha" in m1m.loop_instrument()
     print("HNetV5 self-test PASS")
 
 

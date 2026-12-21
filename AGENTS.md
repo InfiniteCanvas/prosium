@@ -95,6 +95,6 @@ Rules learned from caught measurement bugs (details in [`docs/seeds.md`](docs/se
 - [`README.md`](README.md) — quickstart commands and current state.
 - [`docs/`](docs/README.md) — active truth (`findings.md` §1–§46, `report-what-works.md`, `provenance.md`, `seeds.md`, `corpus-status.md`), `docs/todo/` (active/deferred plans), `docs/archive/` (superseded specs/goals/audits).
 - [`versions/`](versions/README.md) — milestone notes (`flat-pointer/`, `v12`–`v14/`) and `versions/archive/` (`v1`–`v11`).
-- [`experiments/`](experiments/README.md) — active model, training, SFT/DPO/MOPD, decode, and probe scripts (`train/`) + `archive/`.
-- [`tools/`](tools/) — corpus cleaning (`collect/`), RPG & ambient SFT generators (`sft/`), diagrammer (`viz/`), `hnet_ref/`.
+- [`experiments/`](experiments/README.md) — consolidated model, training, post-training (`posttrain.py`), eval (`eval_suite.py`), decode (`incremental.py`), bench (`bench.py`), probes (`probes.py`), and verification (`verify.py`) scripts under `train/` (retired scripts live in git history).
+- [`tools/`](tools/) — corpus tools (`collect/corpus.py`, `collect/normalise.py`), SFT generators & pipeline (`sft/ambient_pipeline.py`, `sft/gen_*.py`), and diagrammer (`viz/architecture.py`).
 - [`benchmarks/`](benchmarks/README.md) — promoted metrics JSONs and generation samples (`samples/`).
